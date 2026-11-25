@@ -168,6 +168,11 @@ pub struct ClipRegion {
     /// frame playing at clip tick `t` is `src` plus its `phase` and the
     /// ticks from `start` at this tempo, not the song's.
     pub bpm: f64,
+    /// How far its audio has been slipped inside it (phase 6.1), in its
+    /// recording's frames, later positive: `src` and `phase` have it
+    /// already; this keeps the total for the reading, 0 where it was
+    /// recorded (`mpfree_audiotracks::Region::slip`).
+    pub slip: f64,
 }
 
 impl ClipRegion {
@@ -188,6 +193,20 @@ impl ClipRegion {
             follow: FollowTempo::Off,
             keep_pitch: false,
             bpm: 0.0,
+            slip: 0.0,
+        }
+    }
+
+    /// Slip its audio by `frames` of its recording (later positive): what
+    /// plays from its start moves, its place, length and fades don't; the
+    /// fraction stays in `phase` (`mpfree_audiotracks::Region::slip_by`).
+    pub fn slip_by(&mut self, frames: f64) {
+        let x = self.src as f64 + f64::from(self.phase) - frames;
+        let src = x.round();
+        (self.src, self.phase) = (src as i64, (x - src) as f32);
+        self.slip += frames;
+        if self.slip.abs() < 1e-6 {
+            self.slip = 0.0;
         }
     }
 
@@ -296,6 +315,7 @@ impl AudioClip {
             (r.src, r.phase) = (x.round() as i64, (x - x.round()) as f32);
             (r.fade_in, r.fade_out) = (frames(r.fade_in), frames(r.fade_out));
             (r.into, r.left) = (frames(r.into), frames(r.left));
+            r.slip = r.slip * f64::from(to) / f64::from(from);
         }
         self.last_frame = scale(self.last_frame as f64) as i64;
     }
@@ -392,6 +412,7 @@ mod tests {
         let mut a = two_regions();
         a.regions[1].fade_in = 441;
         a.regions[1].into = 4410;
+        a.regions[0].slip_by(-441.0);
         a.convert(44_100, 48_000);
         let r = a.regions[1];
         assert_eq!((r.start, r.end), (BAR, 2 * BAR));
@@ -399,6 +420,8 @@ mod tests {
             (r.src, r.fade_in, r.into, a.last_frame),
             (48_000, 480, 4800, 96_000)
         );
+        // A slip (phase 6.1) is frames too: 10 ms earlier stays 10 ms.
+        assert_eq!((a.regions[0].src, a.regions[0].slip), (480, -480.0));
         let again = a.clone();
         a.convert(48_000, 48_000);
         assert_eq!(a, again);

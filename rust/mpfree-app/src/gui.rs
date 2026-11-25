@@ -41682,6 +41682,7 @@ mod tests {
                     bpm: 0.0,
                     follow: Default::default(),
                     keep_pitch: false,
+                    slip: 0.0,
                 }],
             }],
             takes: vec![mpfree_audiotracks::save::TakeFile {

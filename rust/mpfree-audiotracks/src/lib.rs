@@ -320,6 +320,14 @@ pub enum Command {
         at: Tick,
         bpm: f64,
     },
+    /// Slip the audio inside the region of `track` playing at `at` (phase
+    /// 6.1, [`Region::slip_by`]): its place, length and fades stay. One
+    /// edit, one UNDO step.
+    Slip {
+        track: usize,
+        at: Tick,
+        by: Slip,
+    },
     Undo,
     Redo,
     /// Give a take's memory back. Refused while it records or while a
@@ -614,6 +622,20 @@ pub struct Region {
     /// tempo change, a sound brought in with no tempo), which plays it
     /// Off whatever `follow` says.
     pub bpm: f64,
+    /// How far its audio has been slipped inside it (phase 6.1), in its
+    /// recording's frames, later audio positive. `src` and `phase` have it
+    /// already; this keeps the total for the reading ([`Region::slip_words`])
+    /// and so that 0 is where it was recorded. A part cut from it keeps it.
+    pub slip: f64,
+}
+
+/// How far a slip moves a region's audio inside it (phase 6.1): a musical
+/// amount in song ticks, through the region's own mapping
+/// ([`Region::slip_frames`]), or a time in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Slip {
+    Ticks(i64),
+    Ms(f64),
 }
 
 impl Region {
@@ -631,6 +653,7 @@ impl Region {
         follow: FollowTempo::Off,
         keep_pitch: false,
         bpm: 0.0,
+        slip: 0.0,
     };
 
     /// A region of `take` on song ticks `start..end`, its tick `start`
@@ -705,6 +728,67 @@ impl Region {
     /// the tempo; None when it plays Off.
     pub fn speed(&self, bpm: f64) -> Option<f64> {
         (self.follow != FollowTempo::Off && valid_bpm(self.bpm)).then(|| bpm / self.bpm)
+    }
+
+    /// The recording's frames slip `by` moves its audio, later positive:
+    /// ticks through its own mapping ([`Region::src_pos`], from its start:
+    /// its made-at tempo when it follows the tempo, else the song's tempo
+    /// map), so regions at different tempos move the same musical amount;
+    /// milliseconds as they are.
+    pub fn slip_frames(&self, by: Slip, map: &TempoMap, rate: u32) -> f64 {
+        match by {
+            Slip::Ticks(n) => {
+                let at = self.start as f64;
+                let d = self.src_pos(map, at, at + n.unsigned_abs() as f64, rate)
+                    - self.src_pos(map, at, at, rate);
+                if n < 0 {
+                    -d
+                } else {
+                    d
+                }
+            }
+            Slip::Ms(ms) => ms * f64::from(rate) / 1000.0,
+        }
+    }
+
+    /// Slip its audio by `frames` (later positive, so its start plays an
+    /// earlier frame of its recording): what plays from its start moves,
+    /// its place, length and fades don't. The fraction stays in `phase`,
+    /// so a slip and back is exactly where it was.
+    pub fn slip_by(&mut self, frames: f64) {
+        let x = self.src as f64 + f64::from(self.phase) - frames;
+        let src = x.round();
+        (self.src, self.phase) = (src as i64, (x - src) as f32);
+        self.slip += frames;
+        if self.slip.abs() < 1e-6 {
+            self.slip = 0.0;
+        }
+    }
+
+    /// Its slip as the Edit card reads it: "0"; a whole number of 16ths
+    /// (to half a frame) in beats, "+1 beat", "–2 beats", "+3/16"; else
+    /// in milliseconds, "+12 ms".
+    pub fn slip_words(&self, map: &TempoMap, rate: u32) -> String {
+        if self.slip == 0.0 {
+            return "0".to_string();
+        }
+        let sign = if self.slip < 0.0 { "\u{2013}" } else { "+" };
+        let sixteenth = i64::from(PPQ) / 4;
+        let one = self.slip_frames(Slip::Ticks(sixteenth), map, rate);
+        if one > 0.0 {
+            let n = (self.slip / one).round() as i64;
+            let exact = self.slip_frames(Slip::Ticks(n * sixteenth), map, rate);
+            if n != 0 && (exact - self.slip).abs() <= 0.5 {
+                let n = n.unsigned_abs();
+                return match (n % 4, n / 4) {
+                    (0, 1) => format!("{sign}1 beat"),
+                    (0, b) => format!("{sign}{b} beats"),
+                    _ => format!("{sign}{n}/16"),
+                };
+            }
+        }
+        let ms = (self.slip.abs() * 1000.0 / f64::from(rate)).round();
+        format!("{sign}{ms} ms")
     }
 }
 
@@ -2268,6 +2352,13 @@ impl AudioTracks {
         self.active
     }
 
+    /// The song's tempo map as the last period had it: what an edit sent
+    /// now goes through (a slip by ticks, [`Command::Slip`]), so the app
+    /// can say what it will be.
+    pub fn tempo_map(&self) -> &TempoMap {
+        &self.last_map
+    }
+
     /// The regions of a track, in order (empty past the last track).
     pub fn regions(&self, track: usize) -> &[Region] {
         self.tracks.get(track).map_or(&[], Track::regions)
@@ -3184,6 +3275,24 @@ impl AudioTracks {
                     map,
                 );
             }
+            Command::Slip { track, at, by } if ok_track(track) => {
+                let Some(i) = self.tracks[track].at(at) else {
+                    return self.refuse();
+                };
+                self.edit(
+                    track,
+                    |t, m, rate| {
+                        let r = &mut t.regions[i];
+                        let d = r.slip_frames(by, m, rate);
+                        if !d.is_finite() || d == 0.0 {
+                            return false;
+                        }
+                        r.slip_by(d);
+                        true
+                    },
+                    map,
+                );
+            }
             Command::SetFades {
                 track,
                 at,
@@ -3326,6 +3435,7 @@ impl AudioTracks {
                                 r.take = new;
                                 let x = (r.src as f64 + f64::from(r.phase)) * ratio;
                                 (r.src, r.phase) = (x.round() as i64, (x - x.round()) as f32);
+                                r.slip *= ratio;
                                 let scale = |n: u32| (f64::from(n) * ratio).round() as u32;
                                 (r.into, r.left) = (scale(r.into), scale(r.left));
                                 any = true;

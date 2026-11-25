@@ -5037,6 +5037,7 @@ mod tests {
             bpm: 0.0,
             follow: Default::default(),
             keep_pitch: false,
+            slip: 0.0,
         };
         // Take 0 was recorded to its file, which holds all of it: copied
         // whole. Take 1 has no file: written from its samples, named for

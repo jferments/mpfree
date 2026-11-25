@@ -1776,6 +1776,8 @@ fn audio_hash(a: &AudioView) -> u64 {
             follow,
             keep_pitch,
             bpm,
+            // Only the reading: `src` and `phase` have the slip.
+            slip: _,
         } = *r;
         h.word(start as u64);
         h.word(end as u64);

@@ -6607,6 +6607,7 @@ mod tests {
             bpm: 0.0,
             follow: Default::default(),
             keep_pitch: false,
+            slip: 0.0,
         }];
         let lanes = take_lanes(0, &regions, &takes, &map, 44_100);
         let shown: Vec<_> = lanes.iter().map(|l| (l.take, l.name.as_str())).collect();
@@ -6841,6 +6842,7 @@ mod tests {
             bpm: 0.0,
             follow: Default::default(),
             keep_pitch: false,
+            slip: 0.0,
         };
         // Track 0's takes: 4 (group 0), 2 (group 1, pass 0), 9 (group 1,
         // pass 1, the newest). Take 1 is another track's.

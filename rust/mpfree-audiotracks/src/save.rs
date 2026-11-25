@@ -29,6 +29,11 @@
 //! regions Off, so the project names the needs word `audio-tempo` while
 //! any is there ([`Saved::needs_tempo`]) and such a build refuses it.
 //!
+//! A slipped region (phase 6.1) has `slip=`, the total its audio was
+//! slipped in its take's frames ([`crate::Region::slip`]). Its `src=` and
+//! `phase=` have the slip already, so a build from before plays it right
+//! and only loses the reading: it needs no needs word.
+//!
 //! Where a render made a take from (phase 6.0.1,
 //! [`crate::render::Provenance`]): its take line has `made=`, `for=`,
 //! `ver=`, `at=` and, when it read anything, `reads=`, before `file=`, as
@@ -213,6 +218,7 @@ impl Saved {
                     let x = (g.src as f64 + f64::from(g.phase)) * f64::from(rate) / f64::from(from);
                     g.src = x.round() as i64;
                     g.phase = (x - x.round()) as f32;
+                    g.slip = g.slip * f64::from(rate) / f64::from(from);
                     g.fade_in = scale(f64::from(g.fade_in)) as u32;
                     g.fade_out = scale(f64::from(g.fade_out)) as u32;
                     g.into = scale(f64::from(g.into)) as u32;
@@ -308,7 +314,7 @@ pub fn to_text(saved: &Saved) -> String {
                 format!(" phase={}", r.phase)
             };
             s.push_str(&format!(
-                "region start={} end={} take={} src={}{phase} gain={} fade_in={} fade_out={} into={} left={}{}\n",
+                "region start={} end={} take={} src={}{phase} gain={} fade_in={} fade_out={} into={} left={}{}{}\n",
                 r.start,
                 r.end,
                 r.take,
@@ -319,6 +325,7 @@ pub fn to_text(saved: &Saved) -> String {
                 r.into,
                 r.left,
                 tempo_words(r, saved.made_at(r.take)),
+                slip_word(r),
             ));
         }
     }
@@ -369,6 +376,18 @@ fn tempo_words(r: &Region, take_bpm: f64) -> String {
         w.push_str(&format!(" bpm={}", r.bpm));
     }
     w
+}
+
+/// A region's slip word ([`to_text`]): `slip=` in its take's frames when
+/// it has been slipped (phase 6.1). Its `src` and `phase` have the slip
+/// already, so a build from before plays it right and only loses the
+/// reading: no needs word.
+fn slip_word(r: &Region) -> String {
+    if r.slip == 0.0 {
+        String::new()
+    } else {
+        format!(" slip={}", r.slip)
+    }
 }
 
 /// The `key=value` words of a line, and the `file=` rest if any.
@@ -487,6 +506,13 @@ pub fn from_text(text: &str) -> Result<Saved, String> {
                         .ok()
                         .filter(|b| *b == 0.0 || valid_bpm(*b))
                         .ok_or_else(|| format!("line {n}: a bad bpm"))?,
+                },
+                slip: match get(&kv, "slip") {
+                    None => 0.0,
+                    Some(_) => num::<f64>(&kv, "slip", n)
+                        .ok()
+                        .filter(|s| s.is_finite())
+                        .ok_or_else(|| format!("line {n}: a bad slip"))?,
                 },
             };
             if r.end <= r.start || t.regions.last().is_some_and(|p| p.end > r.start) {
@@ -893,6 +919,23 @@ mod tests {
             RecordingId::parse(one).map(|r| r.to_string()),
             Some(one.into())
         );
+    }
+
+    /// Phase 6.1: a region's slip comes back as it was, written only when
+    /// it has one, and needs no needs word (its `src` has it). A bad one
+    /// is refused.
+    #[test]
+    fn a_regions_slip_comes_back() {
+        let plain = to_text(&saved());
+        assert!(!plain.contains("slip="), "{plain}");
+        let mut s = saved();
+        s.tracks[0].regions[1].slip_by(-220.5);
+        let t = to_text(&s);
+        assert!(t.contains(" slip=-220.5"), "{t}");
+        assert_eq!(from_text(&t), Ok(s.clone()));
+        assert!(!s.needs_tempo() && !s.needs_provenance());
+        let e = from_text(&t.replace("slip=-220.5", "slip=inf")).unwrap_err();
+        assert!(e.contains("a bad slip"), "{e}");
     }
 
     /// Phase 5: a region's Follow tempo, Keep pitch and a tempo of its

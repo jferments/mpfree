@@ -24,7 +24,7 @@ use std::cell::Cell;
 
 use mpfree_audiotracks::save::TakeFile;
 use mpfree_audiotracks::{
-    AudioTracks, Command as A, FollowTempo, Input, Monitor, Piece, Retime, CHUNK, MAX_TRACKS,
+    AudioTracks, Command as A, FollowTempo, Input, Monitor, Piece, Retime, Slip, CHUNK, MAX_TRACKS,
 };
 use mpfree_transport::{Block, Command as T, Transport};
 
@@ -131,6 +131,17 @@ fn commands_and_periods_never_allocate() {
                         at: 500,
                         follow: FollowTempo::Stretch,
                         keep_pitch: true,
+                    },
+                    // Slip (phase 6.1): a beat later, and a few ms back.
+                    A::Slip {
+                        track: 0,
+                        at: 5000,
+                        by: Slip::Ticks(960),
+                    },
+                    A::Slip {
+                        track: 1,
+                        at: 500,
+                        by: Slip::Ms(-3.5),
                     },
                 ],
                 vec![T::PlayStart],

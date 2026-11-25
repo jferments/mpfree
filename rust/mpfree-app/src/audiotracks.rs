@@ -61,8 +61,8 @@ use mpfree_audiotracks::save::{Saved, TrackFile};
 use mpfree_audiotracks::streaming::StreamConfig;
 use mpfree_audiotracks::{
     Answer, Change, ClipPlay, ClipRegion, Command, FollowTempo, Input, LoopPlay, LoopPlayer,
-    Monitor, Plays, RecordingId, Region, Retime, RetimeRefused, SongStep, TakeInfo, MAX_CHANGES,
-    MAX_CLIP_REGIONS, MAX_REGIONS, MAX_TAKES, MAX_TRACKS, PEAK_BLOCK,
+    Monitor, Plays, RecordingId, Region, Retime, RetimeRefused, Slip, SongStep, TakeInfo,
+    MAX_CHANGES, MAX_CLIP_REGIONS, MAX_REGIONS, MAX_TAKES, MAX_TRACKS, PEAK_BLOCK,
 };
 use mpfree_play::{AudioAnswer, AudioPlays};
 use mpfree_seq::{RecId, TrackId};
@@ -333,6 +333,7 @@ fn clip_region_of(r: &Region, rec: RecId, made_at: f64) -> mpfree_seq::ClipRegio
         },
         keep_pitch: r.keep_pitch && !none,
         bpm: if r.bpm == made_at { 0.0 } else { r.bpm },
+        slip: r.slip,
     }
 }
 
@@ -2852,7 +2853,45 @@ impl TrackHost {
             follow: follow_in(r.follow),
             keep_pitch: r.keep_pitch,
             bpm: if r.bpm == 0.0 { made_at } else { r.bpm },
+            slip: r.slip,
         })
+    }
+
+    /// Slip clip `a`'s audio by `by` (phase 6.1, the clip card's Slip
+    /// row): every region the same musical amount, each through its own
+    /// mapping, at the tempo its audio was made at when it follows the
+    /// tempo, else at `bpm`, the tempo playing (a clip plays at the tempo
+    /// now). Their places, lengths and fades stay. False, nothing
+    /// changed, when a region's take isn't here.
+    #[cfg_attr(not(test), allow(dead_code))] // the clip card's Slip row calls it (6.1 screens)
+    pub fn slip_clip(&self, a: &mut mpfree_seq::AudioClip, by: Slip, bpm: f64) -> bool {
+        let Some(map) = TempoMap::constant(bpm) else {
+            return false;
+        };
+        let Some(d) = a
+            .regions
+            .iter()
+            .map(|r| {
+                let d = self.played(r)?.slip_frames(by, &map, self.rate);
+                d.is_finite().then_some(d)
+            })
+            .collect::<Option<Vec<f64>>>()
+        else {
+            return false;
+        };
+        for (r, d) in a.regions.iter_mut().zip(d) {
+            r.slip_by(d);
+        }
+        true
+    }
+
+    /// Clip `a`'s Slip row at `bpm`, the tempo playing: its first
+    /// region's reading, as its regions slip together ("+1 beat",
+    /// "–3/16", "+12 ms", "0").
+    #[cfg_attr(not(test), allow(dead_code))] // the clip card's Slip row calls it (6.1 screens)
+    pub fn clip_slip_words(&self, a: &mpfree_seq::AudioClip, bpm: f64) -> Option<String> {
+        let map = TempoMap::constant(bpm)?;
+        Some(self.played(a.regions.first()?)?.slip_words(&map, self.rate))
     }
 
     /// An audio clip's small wave over one pass of `length` clip ticks
@@ -3112,6 +3151,37 @@ impl TrackHost {
                 format!(
                     "{}: region's tempo {said} (Undo takes it back)",
                     self.who(r.track)
+                )
+            }
+            // Slip (phase 6.1): a step of the region edits', its ticks
+            // through the region's own mapping on the map the edit will
+            // see; the line says where it is then.
+            AudioAction::Slip {
+                region: r,
+                steps,
+                fine,
+            } => {
+                let mut reg = region(tr, r)?;
+                let by = if fine {
+                    Slip::Ms(f64::from(steps))
+                } else {
+                    Slip::Ticks(i64::from(steps) * GRID)
+                };
+                let map = *tr.tempo_map();
+                let d = reg.slip_frames(by, &map, self.rate);
+                if steps == 0 || !d.is_finite() || d == 0.0 {
+                    return Err("nothing to slip".into());
+                }
+                self.send(Command::Slip {
+                    track: r.track,
+                    at: reg.start,
+                    by,
+                })?;
+                reg.slip_by(d);
+                format!(
+                    "{}: Slip {} (Undo takes it back)",
+                    self.who(r.track),
+                    reg.slip_words(&map, self.rate)
                 )
             }
             AudioAction::Fades(r) => {
@@ -5348,6 +5418,90 @@ mod tests {
         assert_eq!(r.h.host.tracks.regions(0)[0], first);
     }
 
+    /// Slip (phase 6.1): a region edit by 16ths or, SHIFT held, by ms,
+    /// the line saying where it is then, each step one Undo; a clip's
+    /// slip moves its regions the same musical amount, each by its own
+    /// mapping.
+    #[test]
+    fn a_slip_is_a_region_edit_and_a_clips_regions_slip_the_same_musical_amount() {
+        let mut r = Rig::with(3);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        let reg = RegionId { track: 0, index: 0 };
+        let first = r.h.host.tracks.regions(0)[0];
+        let slip = |r: &mut Rig, steps, fine| {
+            let a = AudioAction::Slip {
+                region: reg,
+                steps,
+                fine,
+            };
+            let line = r.h.action(a, &r.info(), true);
+            r.periods(2);
+            line
+        };
+        // Four 16ths later: a beat, 22 050 frames at 120 BPM; the region
+        // stays where it was.
+        assert_eq!(
+            slip(&mut r, 4, false).unwrap(),
+            "Vocal: Slip +1 beat (Undo takes it back)"
+        );
+        let now = r.h.host.tracks.regions(0)[0];
+        assert_eq!(
+            (now.start, now.end, now.src, now.slip),
+            (first.start, first.end, first.src - 22_050, 22_050.0)
+        );
+        assert_eq!(
+            slip(&mut r, -12, true).unwrap(),
+            "Vocal: Slip +488 ms (Undo takes it back)"
+        );
+        assert!(slip(&mut r, 0, false).is_err(), "nothing to slip");
+        for _ in 0..2 {
+            r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+            r.periods(2);
+        }
+        assert_eq!(r.h.host.tracks.regions(0)[0], first);
+
+        // A clip of the take made at 120 BPM (its take's) and at 90, both
+        // on Repitch: a beat is 22 050 frames of one, 29 400 of the other.
+        let k = r.h.host.tracks.takes().next().expect("a take");
+        let rec = RecId(k.rec.0);
+        let mut a = mpfree_seq::AudioClip::of(rec, 0, k.frames as i64, 3840, 120.0);
+        a.regions[0].end = 1920;
+        let mut second = mpfree_seq::ClipRegion::new(1920, 3840, rec, 1000);
+        second.bpm = 90.0;
+        a.regions.push(second);
+        a.set_follow(mpfree_seq::FollowTempo::Repitch, false);
+        assert!(r.h.slip_clip(&mut a, Slip::Ticks(960), 100.0));
+        let (x, y) = (a.regions[0], a.regions[1]);
+        assert_eq!((x.src, x.slip), (-22_050, 22_050.0));
+        assert_eq!((y.src, y.slip), (1000 - 29_400, 29_400.0));
+        assert_eq!((x.start, x.end, y.start, y.end), (0, 1920, 1920, 3840));
+        assert_eq!(r.h.clip_slip_words(&a, 100.0).as_deref(), Some("+1 beat"));
+        // Off, a beat is the tempo playing's: 29 400 frames at 90 BPM.
+        a.set_follow(mpfree_seq::FollowTempo::Off, false);
+        assert!(r.h.slip_clip(&mut a, Slip::Ticks(-960), 90.0));
+        assert_eq!((a.regions[0].slip, a.regions[1].slip), (-7_350.0, 0.0));
+        assert_eq!(
+            r.h.clip_slip_words(&a, 90.0).as_deref(),
+            Some("\u{2013}1/16")
+        );
+        // A region whose take isn't here: nothing changes.
+        a.regions[1].rec = RecId(12_345);
+        let gone = a.clone();
+        assert!(!r.h.slip_clip(&mut a, Slip::Ms(5.0), 90.0));
+        assert_eq!(a, gone);
+    }
+
     #[test]
     fn the_q_links_turn_level_pan_gain_and_fades_and_the_cards_say_them() {
         let mut r = Rig::with(3);
@@ -5965,6 +6119,7 @@ mod tests {
                     bpm: 0.0,
                     follow: Default::default(),
                     keep_pitch: false,
+                    slip: 0.0,
                 }],
             }],
             takes: vec![TakeFile {

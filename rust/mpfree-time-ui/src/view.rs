@@ -2783,6 +2783,15 @@ pub enum AudioAction {
         region: RegionId,
         centi_bpm: u32,
     },
+    /// Slip the region's audio inside it (audio tracks phase 6.1,
+    /// `mpfree_audiotracks::Command::Slip`): `steps` 16ths later (fewer
+    /// than 0, earlier) by its own mapping, or with `fine` (SHIFT held)
+    /// `steps` ms. The region and its fades stay put; one region edit.
+    Slip {
+        region: RegionId,
+        steps: i32,
+        fine: bool,
+    },
     /// UNDO on Arrange while the region edits changed last (the app sends
     /// it, layout spec 4c): take back the last.
     Undo,

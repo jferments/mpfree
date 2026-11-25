@@ -412,6 +412,9 @@ impl Set {
                 follow: r.follow,
                 keep_pitch: r.keep_pitch,
                 bpm: if r.bpm == 0.0 { made_at } else { r.bpm },
+                // The clip's model keeps its regions' slip for the reading;
+                // `src` and `phase` have it, which is all the player reads.
+                slip: 0.0,
             };
         }
         self.origin = c.origin;
