@@ -328,6 +328,15 @@ pub enum Command {
         at: Tick,
         by: Slip,
     },
+    /// Play the region of `track` playing at `at` backwards, or forwards
+    /// again (phase 6.1, [`Region::reverse_it`]): its place, length, gain
+    /// and fades stay. One edit, one UNDO step. Refused when its take
+    /// isn't wholly in memory (it plays from its file, which is only ever
+    /// read forwards).
+    Reverse {
+        track: usize,
+        at: Tick,
+    },
     Undo,
     Redo,
     /// Give a take's memory back. Refused while it records or while a
@@ -627,6 +636,14 @@ pub struct Region {
     /// already; this keeps the total for the reading ([`Region::slip_words`])
     /// and so that 0 is where it was recorded. A part cut from it keeps it.
     pub slip: f64,
+    /// Whether it plays its audio backwards (phase 6.1,
+    /// [`Region::reverse_it`]). Then `src` and `phase` are in its
+    /// recording reversed, whose frame `y` is the recording's frame
+    /// `-1 - y` ([`Region::rec_frame`]), and it plays forwards through
+    /// them as any region does, so Split, Slip, song time edits and the
+    /// join rule are the same either way. It reads its recording
+    /// backwards from memory: no reversed copy is made.
+    pub reverse: bool,
 }
 
 /// How far a slip moves a region's audio inside it (phase 6.1): a musical
@@ -654,6 +671,7 @@ impl Region {
         keep_pitch: false,
         bpm: 0.0,
         slip: 0.0,
+        reverse: false,
     };
 
     /// A region of `take` on song ticks `start..end`, its tick `start`
@@ -763,6 +781,62 @@ impl Region {
         if self.slip.abs() < 1e-6 {
             self.slip = 0.0;
         }
+    }
+
+    /// Its recording's frames from its start to its end, phase left out,
+    /// to the nearest frame: what Reverse turns it about. It is the same
+    /// either way round, so Reverse twice is exactly the region it was.
+    pub fn span(&self, map: &TempoMap, rate: u32) -> i64 {
+        let (a, b) = (self.start as f64, self.end as f64);
+        (self.src_pos(map, a, b, rate) - f64::from(self.phase)).round() as i64
+    }
+
+    /// Reverse it (phase 6.1): the same stretch of its recording played
+    /// backwards, or forwards again. Its place, length, gain and fades
+    /// stay; its slip reads the other way (later audio, played backwards,
+    /// is earlier in the reversed recording). The frames it played first
+    /// it plays last, frame for frame, when its start falls on a frame.
+    pub fn reverse_it(&mut self, map: &TempoMap, rate: u32) {
+        let n = self.span(map, rate);
+        self.src = -n - self.src;
+        self.phase = if self.phase == 0.0 { 0.0 } else { -self.phase };
+        self.slip = if self.slip == 0.0 { 0.0 } else { -self.slip };
+        self.reverse = !self.reverse;
+    }
+
+    /// The frame of its recording that its own frame `k` is: `k` itself,
+    /// or played backwards `-1 - k`.
+    pub fn rec_frame(&self, k: i64) -> i64 {
+        if self.reverse {
+            -1 - k
+        } else {
+            k
+        }
+    }
+
+    /// Where its recording, `frames` long, starts and ends in its own
+    /// frames: `0..frames`, or played backwards `-frames..0`.
+    pub fn rec_range(&self, frames: usize) -> (i64, i64) {
+        if self.reverse {
+            (-(frames as i64), 0)
+        } else {
+            (0, frames as i64)
+        }
+    }
+
+    /// Its `src` and `phase` with its recording's frames scaled by `num /
+    /// den` (a take swapped for one made at another rate, or opened at
+    /// another rate): forwards `x` becomes `x num / den`; backwards the
+    /// frame `-1 - y` is scaled, so `y + 1` is.
+    pub fn scale_src(&mut self, num: f64, den: f64) {
+        let x = self.src as f64 + f64::from(self.phase);
+        let x = if self.reverse {
+            (x + 1.0) * num / den - 1.0
+        } else {
+            x * num / den
+        };
+        let src = x.round();
+        (self.src, self.phase) = (src as i64, (x - src) as f32);
     }
 
     /// Its slip as the Edit card reads it: "0"; a whole number of 16ths
@@ -1013,6 +1087,50 @@ const NO_TAKE: Take = Take {
 };
 
 impl Take {
+    /// Whether all of it is in memory (not played from its file, not even
+    /// in part): what a region playing it backwards needs.
+    fn in_memory(&self) -> bool {
+        self.live && matches!(self.store, Store::Pool | Store::Part { freed: 0, .. })
+    }
+
+    /// [`Take::add_into`] backwards (phase 6.1): frame `j` of `out` gets
+    /// the take's frame `-1 - (k + j)`, frame `k + j` of the take reversed
+    /// ([`Region::reverse`]), from memory; frames the take does not have
+    /// add nothing.
+    fn add_into_rev(
+        &self,
+        pool: &Pool,
+        id: u16,
+        k: i64,
+        out: &mut [f32],
+        gain: &impl Fn(usize) -> f32,
+    ) {
+        let n = out.len() / 2;
+        let ch = self.channels as usize;
+        // Out frame `j` reads take frame `top - j`.
+        let top = -1 - k;
+        let frames = self.frames as i64;
+        let mut j = (top - frames + 1).clamp(0, n as i64) as usize;
+        while j < n {
+            let at = top - j as i64;
+            if at < 0 {
+                break;
+            }
+            let at = at as usize;
+            let s = at * ch;
+            let off = s % CHUNK;
+            // Frames of this chunk at or below `at`.
+            let count = (off / ch + 1).min(n - j).min(at + 1);
+            let Some(slot) = pool.readable(id, (s / CHUNK) as u32) else {
+                j += count;
+                continue;
+            };
+            let b = slot * CHUNK + off;
+            add_frames_rev(&pool.data[b + ch - count * ch..b + ch], ch, out, j, gain);
+            j += count;
+        }
+    }
+
     /// The tempo a region of it was made at: its own, or 0 (none) when not
     /// known or when the tempo changed while it recorded.
     fn made_at(&self) -> f64 {
@@ -1179,6 +1297,30 @@ fn add_frames(src: &[f32], ch: usize, out: &mut [f32], j: usize, gain: &impl Fn(
         }
     } else {
         for (i, (d, s)) in dst.chunks_exact_mut(2).zip(src.chunks_exact(2)).enumerate() {
+            let g = gain(j + i);
+            d[0] += g * s[0];
+            d[1] += g * s[1];
+        }
+    }
+}
+
+/// [`add_frames`] backwards: `src`'s last frame goes to `out`'s frame
+/// `j`, its first to the last.
+fn add_frames_rev(src: &[f32], ch: usize, out: &mut [f32], j: usize, gain: &impl Fn(usize) -> f32) {
+    let count = src.len() / ch;
+    let dst = &mut out[2 * j..2 * (j + count)];
+    if ch == 1 {
+        for (i, (d, s)) in dst.chunks_exact_mut(2).zip(src.iter().rev()).enumerate() {
+            let g = gain(j + i) * *s;
+            d[0] += g;
+            d[1] += g;
+        }
+    } else {
+        for (i, (d, s)) in dst
+            .chunks_exact_mut(2)
+            .zip(src.chunks_exact(2).rev())
+            .enumerate()
+        {
             let g = gain(j + i);
             d[0] += g * s[0];
             d[1] += g * s[1];
@@ -1464,6 +1606,7 @@ fn join_run(a: &Region, len_a: i64, b: &Region, len_b: i64, rate: u32) -> Join {
 /// long as it plays, would play next, on the same mapping.
 fn runs_on(a: &Region, len_a: i64, b: &Region, rate: u32) -> bool {
     b.take == a.take
+        && b.reverse == a.reverse
         && b.per_tick(rate) == a.per_tick(rate)
         && b.src == a.src + a.src_len(len_a, rate)
 }
@@ -1722,7 +1865,7 @@ impl Reader<'_> {
                 // Switching from Repitch at a tempo point (5d.2).
                 let sp = r.speed(bpm).unwrap_or(1.0);
                 let x = r.src as f64 + r.src_pos(map, p.at, tick0, rate);
-                let missed = self.add_pitched(r.take, x, sp, &mut dst[..2 * b], &g);
+                let missed = self.add_pitched(r.take, r.reverse, x, sp, &mut dst[..2 * b], &g);
                 if missed > 0 {
                     let m = &mut self.takes[r.take as usize];
                     m.missed += missed;
@@ -1762,7 +1905,7 @@ impl Reader<'_> {
                 // begins, or its copy for the tempo there isn't here.
                 let sp = r.speed(bpm).unwrap_or(1.0);
                 let x = r.src as f64 + r.src_pos(map, p.at, tick0, rate) + a as f64 * sp;
-                let missed = self.add_pitched(r.take, x, sp, &mut dst[2 * a..], &g);
+                let missed = self.add_pitched(r.take, r.reverse, x, sp, &mut dst[2 * a..], &g);
                 if missed > 0 {
                     let m = &mut self.takes[r.take as usize];
                     m.missed += missed;
@@ -1776,6 +1919,39 @@ impl Reader<'_> {
             if d.to.is_some() {
                 self.stats.copied += (n - a) as u64;
             }
+        }
+    }
+
+    /// Adds take `id` played backwards from frame `k` of it reversed into
+    /// `dst` (a run's frames, at song tick `tick0`), at one `plain` gain or
+    /// at `gain(j)` on frame `j` (phase 6.1, [`Region::reverse`]): from
+    /// memory, which Reverse needs. A take that has gone to its file plays
+    /// silence, counted as missed. Never inlined, so [`Reader::add`] costs
+    /// what it did for a region played forwards.
+    #[inline(never)]
+    fn add_backwards(
+        &mut self,
+        id: u16,
+        k: i64,
+        tick0: f64,
+        dst: &mut [f32],
+        plain: Option<f32>,
+        gain: &impl Fn(usize) -> f32,
+    ) {
+        let Some(tk) = self.takes.get(id as usize).filter(|t| !t.loading) else {
+            return;
+        };
+        if !tk.in_memory() {
+            let missed = (dst.len() / 2) as u64;
+            let m = &mut self.takes[id as usize];
+            m.missed += missed;
+            m.miss_tick = tick0;
+            self.stats.missed += missed;
+            return;
+        }
+        match plain {
+            Some(g) => tk.add_into_rev(self.pool, id, k, dst, &|_| g),
+            None => tk.add_into_rev(self.pool, id, k, dst, gain),
         }
     }
 
@@ -1794,6 +1970,7 @@ impl Reader<'_> {
     ) {
         match slot {
             Some(slot) => self.copies.add(slot, e, dst, gain),
+            None if r.reverse => self.add_backwards(r.take, r.src + e, tick0, dst, None, gain),
             None => self.add_take(r.take, r.src + e, tick0, dst, gain),
         }
     }
@@ -1958,7 +2135,7 @@ impl Reader<'_> {
                     gain_at(e0 + j as i64) * heard(j)
                 }
             };
-            let missed = self.add_pitched(r.take, x, sp, dst, &gain);
+            let missed = self.add_pitched(r.take, r.reverse, x, sp, dst, &gain);
             let m = &mut self.takes[r.take as usize];
             // Read between its frames, it ends on no frame a plain read
             // could go on from.
@@ -1974,6 +2151,12 @@ impl Reader<'_> {
             Some(_) => r.src + r.src_frames_to(map, p.at, tick0, rate),
             None => r.src + e0,
         };
+        if r.reverse {
+            self.add_backwards(r.take, k, tick0, dst, plain.then_some(g), &|j| {
+                gain_at(e0 + j as i64) * heard(j)
+            });
+            return;
+        }
         let (pool, reads) = (self.pool, &mut *self.reads);
         let (missed, after) = match tk.store {
             Store::File { gen } => {
@@ -2031,6 +2214,7 @@ impl Reader<'_> {
     fn add_pitched(
         &mut self,
         id: u16,
+        rev: bool,
         x: f64,
         speed: f64,
         dst: &mut [f32],
@@ -2070,6 +2254,7 @@ impl Reader<'_> {
             let m = fetch(
                 &tk,
                 id,
+                rev,
                 self.pool,
                 p,
                 first + from as i64,
@@ -2105,6 +2290,7 @@ const READ: mpfree_stream::cursor::Read = mpfree_stream::cursor::Read::Sinc8;
 fn fetch(
     tk: &Take,
     id: u16,
+    rev: bool,
     pool: &Pool,
     player: Option<&mut Player>,
     k: i64,
@@ -2112,6 +2298,15 @@ fn fetch(
     scratch: &mut [f32],
 ) -> u64 {
     let one = |_: usize| 1.0;
+    if rev {
+        // Backwards (phase 6.1): frames `k..` of it reversed, from memory
+        // only; gone to its file, missed.
+        if !tk.in_memory() {
+            return (out.len() / 2) as u64;
+        }
+        tk.add_into_rev(pool, id, k, out, &one);
+        return 0;
+    }
     match tk.store {
         Store::File { gen } => {
             tk.add_from_file(player, id, gen, tk.frames, k, out, scratch, &one)
@@ -2350,6 +2545,12 @@ impl AudioTracks {
 
     pub fn active(&self) -> bool {
         self.active
+    }
+
+    /// Whether take `id` is wholly in memory, not played from its file
+    /// even in part: what Reverse needs ([`Command::Reverse`]).
+    pub fn in_memory(&self, id: u16) -> bool {
+        self.takes.get(id as usize).is_some_and(Take::in_memory)
     }
 
     /// The song's tempo map as the last period had it: what an edit sent
@@ -2672,6 +2873,21 @@ impl AudioTracks {
             || (0..self.h_done + self.h_redo).any(|i| {
                 let s = &self.hist[(self.h_base + i) % HISTORY];
                 uses(&s.regions[..s.n])
+            })
+    }
+
+    /// Whether a region plays take `id` backwards (phase 6.1), or one
+    /// Undo or Redo could bring back does, or a clip playing: it then
+    /// stays wholly in memory, since a take is read backwards only from
+    /// there.
+    fn played_backwards(&self, id: u16) -> bool {
+        let back = |rs: &[Region]| rs.iter().any(|r| r.take == id && r.reverse);
+        self.tracks
+            .iter()
+            .any(|t| back(t.regions()) || t.lane.plays_backwards(id))
+            || (0..self.h_done + self.h_redo).any(|i| {
+                let s = &self.hist[(self.h_base + i) % HISTORY];
+                back(&s.regions[..s.n])
             })
     }
 
@@ -3293,6 +3509,23 @@ impl AudioTracks {
                     map,
                 );
             }
+            Command::Reverse { track, at } if ok_track(track) => {
+                let Some(i) = self.tracks[track].at(at) else {
+                    return self.refuse();
+                };
+                let take = self.tracks[track].regions()[i].take;
+                if !self.takes.get(take as usize).is_some_and(Take::in_memory) {
+                    return self.refuse();
+                }
+                self.edit(
+                    track,
+                    |t, m, rate| {
+                        t.regions[i].reverse_it(m, rate);
+                        true
+                    },
+                    map,
+                );
+            }
             Command::SetFades {
                 track,
                 at,
@@ -3433,8 +3666,7 @@ impl AudioTracks {
                         for r in &mut t.regions[..t.n] {
                             if r.take == old {
                                 r.take = new;
-                                let x = (r.src as f64 + f64::from(r.phase)) * ratio;
-                                (r.src, r.phase) = (x.round() as i64, (x - x.round()) as f32);
+                                r.scale_src(ratio, 1.0);
                                 r.slip *= ratio;
                                 let scale = |n: u32| (f64::from(n) * ratio).round() as u32;
                                 (r.into, r.left) = (scale(r.into), scale(r.left));
@@ -4517,6 +4749,11 @@ impl AudioTracks {
                 }
             }
             for (r, at, more, slot) in next.into_iter().flatten() {
+                // Played backwards (phase 6.1): read only from memory,
+                // never from its file.
+                if r.reverse {
+                    continue;
+                }
                 let Some(tk) = self
                     .takes
                     .get(r.take as usize)
@@ -4594,7 +4831,7 @@ impl AudioTracks {
     /// the file. One whose file doesn't match it (other channels; a
     /// finished file of another length, or a growing one longer than the
     /// take) stays in the pool (counted in [`Stats::mismatched`]), and its
-    /// source is closed.
+    /// source is closed. A take a region plays backwards stays in memory.
     fn free_to_files(&mut self) {
         if self.player.is_none() || self.keep {
             return;
@@ -4609,6 +4846,10 @@ impl AudioTracks {
             else {
                 continue;
             };
+            // Read backwards only from memory (phase 6.1).
+            if freed == 0 && self.played_backwards(id) {
+                continue;
+            }
             let Some(p) = self.player.as_ref() else {
                 return;
             };

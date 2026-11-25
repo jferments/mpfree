@@ -288,6 +288,7 @@ const NO_CLIP_REGION: ClipRegion = ClipRegion {
     follow: FollowTempo::Off,
     keep_pitch: false,
     bpm: 0.0,
+    reverse: false,
 };
 
 /// A clip region's Follow tempo in the engine's words.
@@ -334,6 +335,7 @@ fn clip_region_of(r: &Region, rec: RecId, made_at: f64) -> mpfree_seq::ClipRegio
         keep_pitch: r.keep_pitch && !none,
         bpm: if r.bpm == made_at { 0.0 } else { r.bpm },
         slip: r.slip,
+        reverse: r.reverse,
     }
 }
 
@@ -391,6 +393,7 @@ fn clip_region_in(r: &mpfree_seq::ClipRegion) -> ClipRegion {
         follow: follow_in(r.follow),
         keep_pitch: r.keep_pitch,
         bpm: r.bpm,
+        reverse: r.reverse,
     }
 }
 
@@ -2817,6 +2820,7 @@ impl TrackHost {
                         // Its recording's frames under it: along the song,
                         // or following the tempo at its own.
                         frames: er.src_pos(map, from, to, self.rate) - f64::from(r.phase),
+                        reverse: r.reverse,
                     })
                 })
                 .collect();
@@ -2854,6 +2858,7 @@ impl TrackHost {
             keep_pitch: r.keep_pitch,
             bpm: if r.bpm == 0.0 { made_at } else { r.bpm },
             slip: r.slip,
+            reverse: r.reverse,
         })
     }
 
@@ -2883,6 +2888,36 @@ impl TrackHost {
             r.slip_by(d);
         }
         true
+    }
+
+    /// Play clip `a` backwards, or forwards again (phase 6.1, the clip
+    /// card's Reverse row), at `bpm`, the tempo playing: its one region
+    /// turned about its frames at that tempo, and its ring, past its end,
+    /// as long as it was. Refused, nothing changed, for a clip of several
+    /// regions (which can't reverse as one), a take that isn't here, or
+    /// one playing from its file.
+    #[cfg_attr(not(test), allow(dead_code))] // the clip card's Reverse row calls it (6.1 screens)
+    pub fn reverse_clip(
+        &self,
+        a: &mut mpfree_seq::AudioClip,
+        bpm: f64,
+    ) -> Result<(), &'static str> {
+        if a.regions.len() != 1 {
+            return Err("Consolidate it first (Tools)");
+        }
+        let map = TempoMap::constant(bpm).ok_or("MPFree doesn't play at that tempo")?;
+        let er = self
+            .played(&a.regions[0])
+            .ok_or("its recording isn't here")?;
+        if !self.host.tracks.in_memory(er.take) {
+            return Err(REVERSE_ON_FILE);
+        }
+        let n = er.span(&map, self.rate);
+        let r = &mut a.regions[0];
+        let ring = a.last_frame - (r.src + n);
+        r.reverse_about(n);
+        a.last_frame = r.src + n + ring;
+        Ok(())
     }
 
     /// Clip `a`'s Slip row at `bpm`, the tempo playing: its first
@@ -2922,6 +2957,9 @@ impl TrackHost {
                 let per_tick = er.per_tick(self.rate).unwrap_or(per_tick);
                 let f0 = r.src as f64 + (a0 - r.start as f64) * per_tick;
                 let f1 = r.src as f64 + (a1 - r.start as f64) * per_tick;
+                // Played backwards (phase 6.1): its frames `f0..f1` are its
+                // take's `-f1..-f0`.
+                let (f0, f1) = if r.reverse { (-f1, -f0) } else { (f0, f1) };
                 let fpc = w.frames_per_column.max(1) as f64;
                 let (k0, k1) = (
                     (f0.max(0.0) / fpc) as usize,
@@ -3183,6 +3221,20 @@ impl TrackHost {
                     self.who(r.track),
                     reg.slip_words(&map, self.rate)
                 )
+            }
+            // Reverse (phase 6.1): a step of the region edits', at once,
+            // as it reads its take backwards from memory.
+            AudioAction::Reverse(r) => {
+                let reg = region(tr, r)?;
+                if !tr.in_memory(reg.take) {
+                    return Err(REVERSE_ON_FILE.into());
+                }
+                self.send(Command::Reverse {
+                    track: r.track,
+                    at: reg.start,
+                })?;
+                let now = if reg.reverse { "Off" } else { "On" };
+                format!("{}: Reverse {now} (Undo takes it back)", self.who(r.track))
             }
             AudioAction::Fades(r) => {
                 region(tr, r)?;
@@ -3877,6 +3929,10 @@ pub fn audio_knobs(st: &TimeState) -> Option<AudioKnobs> {
         cards: [level, pan, gain, fades],
     })
 }
+
+/// Why Reverse is refused for a take playing from its file (phase 6.1):
+/// it is read backwards only from memory.
+const REVERSE_ON_FILE: &str = "Reverse needs its take in memory, and it plays from its file";
 
 /// The rate the cards turn frames into milliseconds at (the app's).
 const RATE_FOR_TEXT: f64 = crate::RATE as f64;
@@ -5502,6 +5558,68 @@ mod tests {
         assert_eq!(a, gone);
     }
 
+    /// Reverse (phase 6.1): a region edit, at once, the line saying it is
+    /// On or Off, one Undo taking it back; a clip of one region turns
+    /// round with its ring, and back exactly; a clip of several is
+    /// refused.
+    #[test]
+    fn a_reverse_is_a_region_edit_and_a_one_region_clip_turns_round() {
+        let mut r = Rig::with(3);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        let reg = RegionId { track: 0, index: 0 };
+        let first = r.h.host.tracks.regions(0)[0];
+        let reverse = |r: &mut Rig| {
+            let line = r.h.action(AudioAction::Reverse(reg), &r.info(), true);
+            r.periods(2);
+            line.unwrap()
+        };
+        assert_eq!(reverse(&mut r), "Vocal: Reverse On (Undo takes it back)");
+        let now = r.h.host.tracks.regions(0)[0];
+        assert!(now.reverse);
+        assert_eq!((now.start, now.end), (first.start, first.end));
+        assert_eq!(reverse(&mut r), "Vocal: Reverse Off (Undo takes it back)");
+        assert_eq!(r.h.host.tracks.regions(0)[0], first);
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert!(r.h.host.tracks.regions(0)[0].reverse);
+
+        // A clip of the take: its one region turned round at the tempo
+        // playing, its ring as long, and back exactly.
+        let k = r.h.host.tracks.takes().next().expect("a take");
+        let rec = RecId(k.rec.0);
+        let mut a = mpfree_seq::AudioClip::of(rec, 0, k.frames as i64, 3840, 120.0);
+        a.regions[0].end = 1920;
+        a.last_frame = 30_000;
+        let before = a.clone();
+        assert_eq!(r.h.reverse_clip(&mut a, 120.0), Ok(()));
+        // Half a bar at 120 BPM is 44 100 frames at 44.1 kHz.
+        let x = a.regions[0];
+        assert!(x.reverse);
+        assert_eq!((x.src, a.last_frame), (-44_100, -44_100 + 30_000));
+        assert_eq!(r.h.reverse_clip(&mut a, 120.0), Ok(()));
+        assert_eq!(a, before);
+        a.regions
+            .push(mpfree_seq::ClipRegion::new(1920, 3840, rec, 1000));
+        assert_eq!(
+            r.h.reverse_clip(&mut a, 120.0),
+            Err("Consolidate it first (Tools)")
+        );
+        a.regions.truncate(1);
+        a.regions[0].rec = RecId(12_345);
+        assert!(r.h.reverse_clip(&mut a, 120.0).is_err());
+    }
+
     #[test]
     fn the_q_links_turn_level_pan_gain_and_fades_and_the_cards_say_them() {
         let mut r = Rig::with(3);
@@ -6120,6 +6238,7 @@ mod tests {
                     follow: Default::default(),
                     keep_pitch: false,
                     slip: 0.0,
+                    reverse: false,
                 }],
             }],
             takes: vec![TakeFile {

@@ -39019,6 +39019,7 @@ mod tests {
                 tag: String::new(),
                 src: 0,
                 frames: 88_200.0,
+                reverse: false,
                 gain: 2.0,
                 fade_in: 441,
                 fade_out: 0,
@@ -41683,6 +41684,7 @@ mod tests {
                     follow: Default::default(),
                     keep_pitch: false,
                     slip: 0.0,
+                    reverse: false,
                 }],
             }],
             takes: vec![mpfree_audiotracks::save::TakeFile {

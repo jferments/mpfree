@@ -173,6 +173,10 @@ pub struct ClipRegion {
     /// already; this keeps the total for the reading, 0 where it was
     /// recorded (`mpfree_audiotracks::Region::slip`).
     pub slip: f64,
+    /// Played backwards (phase 6.1): `src` and `phase` are in its
+    /// recording reversed, whose frame `y` is the recording's frame
+    /// `-1 - y` (`mpfree_audiotracks::Region::reverse`).
+    pub reverse: bool,
 }
 
 impl ClipRegion {
@@ -194,6 +198,7 @@ impl ClipRegion {
             keep_pitch: false,
             bpm: 0.0,
             slip: 0.0,
+            reverse: false,
         }
     }
 
@@ -208,6 +213,18 @@ impl ClipRegion {
         if self.slip.abs() < 1e-6 {
             self.slip = 0.0;
         }
+    }
+
+    /// Play it backwards, or forwards again (phase 6.1), turned about `n`,
+    /// its recording's frames from its start to its end at the tempo
+    /// playing (`mpfree_audiotracks::Region::span`, which the app works
+    /// out): the same stretch of its recording, the frames it played
+    /// first played last (`mpfree_audiotracks::Region::reverse_it`).
+    pub fn reverse_about(&mut self, n: i64) {
+        self.src = -n - self.src;
+        self.phase = if self.phase == 0.0 { 0.0 } else { -self.phase };
+        self.slip = if self.slip == 0.0 { 0.0 } else { -self.slip };
+        self.reverse = !self.reverse;
     }
 
     /// Whether it follows the tempo or has a tempo of its own: what a
@@ -311,7 +328,14 @@ impl AudioClip {
         let scale = |n: f64| (n * f64::from(to) / f64::from(from)).round();
         let frames = |n: u32| scale(f64::from(n)) as u32;
         for r in &mut self.regions {
-            let x = f64::from(to) / f64::from(from) * (r.src as f64 + f64::from(r.phase));
+            let x = r.src as f64 + f64::from(r.phase);
+            // Backwards (phase 6.1) its frame `y` is the recording's
+            // `-1 - y`, so `y + 1` scales.
+            let x = if r.reverse {
+                f64::from(to) / f64::from(from) * (x + 1.0) - 1.0
+            } else {
+                f64::from(to) / f64::from(from) * x
+            };
             (r.src, r.phase) = (x.round() as i64, (x - x.round()) as f32);
             (r.fade_in, r.fade_out) = (frames(r.fade_in), frames(r.fade_out));
             (r.into, r.left) = (frames(r.into), frames(r.left));
@@ -422,6 +446,14 @@ mod tests {
         );
         // A slip (phase 6.1) is frames too: 10 ms earlier stays 10 ms.
         assert_eq!((a.regions[0].src, a.regions[0].slip), (480, -480.0));
+        // Played backwards, the recording's frame `-1 - src` scales: its
+        // frame 44 100 at 44.1 kHz is frame 48 000 at 48 kHz.
+        let mut b = two_regions();
+        b.regions[1].reverse = true;
+        b.regions[1].src = -44_101;
+        b.convert(44_100, 48_000);
+        assert_eq!(b.regions[1].src, -48_001);
+        assert!(b.regions[1].phase.abs() < 1e-6);
         let again = a.clone();
         a.convert(48_000, 48_000);
         assert_eq!(a, again);

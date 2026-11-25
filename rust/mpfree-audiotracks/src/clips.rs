@@ -85,6 +85,9 @@ pub struct ClipRegion {
     pub follow: FollowTempo,
     pub keep_pitch: bool,
     pub bpm: f64,
+    /// Played backwards (phase 6.1): `src` and `phase` are in its
+    /// recording reversed ([`Region::reverse`]).
+    pub reverse: bool,
 }
 
 /// A clip as a track plays it.
@@ -415,6 +418,7 @@ impl Set {
                 // The clip's model keeps its regions' slip for the reading;
                 // `src` and `phase` have it, which is all the player reads.
                 slip: 0.0,
+                reverse: r.reverse,
             };
         }
         self.origin = c.origin;
@@ -427,6 +431,13 @@ impl Set {
 
     pub(crate) fn uses(&self, id: u16) -> bool {
         self.regions[..self.n].iter().any(|r| r.take == id)
+    }
+
+    /// Whether a region plays take `id` backwards (phase 6.1).
+    pub(crate) fn plays_backwards(&self, id: u16) -> bool {
+        self.regions[..self.n]
+            .iter()
+            .any(|r| r.take == id && r.reverse)
     }
 }
 
@@ -621,13 +632,21 @@ impl Voice {
         };
         let a_to = a.src + a.src_len(len_a, rate);
         b.take == a.take
+            && b.reverse == a.reverse
             && a.take != NO_TAKE_ID
             && b.per_tick(rate) == a.per_tick(rate)
-            && (b.src == a_to || (i + 1 == s.n && frames(a.take).is_some_and(|n| a_to == n as i64)))
+            && (b.src == a_to
+                || (i + 1 == s.n && frames(a.take).is_some_and(|n| a_to == a.rec_range(n).1)))
     }
 
     pub(crate) fn uses(&self, id: u16) -> bool {
         self.on && (self.cur.uses(id) || self.next.as_ref().is_some_and(|s| s.uses(id)))
+    }
+
+    pub(crate) fn plays_backwards(&self, id: u16) -> bool {
+        self.on
+            && (self.cur.plays_backwards(id)
+                || self.next.as_ref().is_some_and(|s| s.plays_backwards(id)))
     }
 
     /// The region it plays at song tick `tick` (or the next to come) and
@@ -836,6 +855,10 @@ impl Lane {
         self.voices.iter().any(|v| v.uses(id))
     }
 
+    pub(crate) fn plays_backwards(&self, id: u16) -> bool {
+        self.voices.iter().any(|v| v.plays_backwards(id))
+    }
+
     /// A loop jump or a locate: what sounded goes to the declick; a clip
     /// playing starts again where the song lands, and one fading out or
     /// ringing is over.
@@ -919,11 +942,12 @@ pub(crate) fn seam(
     }
     // Where `a`'s recording ends as it plays.
     let a_to = a.src + a.src_len(len_a, rate);
-    if b.take == a.take && b.src == a_to {
+    let same = b.take == a.take && b.reverse == a.reverse;
+    if same && b.src == a_to {
         // The same audio running straight on.
         return crate::join_run(a, len_a, b, len_b, rate);
     }
-    if b.take == a.take && a_frames.is_some_and(|n| a_to == n as i64) {
+    if same && a_frames.is_some_and(|n| a_to == a.rec_range(n).1) {
         // A recording that ends right at the pass end loops as made.
         return Join::Straight;
     }

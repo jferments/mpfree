@@ -339,6 +339,7 @@ static LOOP: [ClipRegion; 1] = [ClipRegion {
     follow: FollowTempo::Stretch,
     keep_pitch: false,
     bpm: 0.0,
+    reverse: false,
 }];
 
 #[test]

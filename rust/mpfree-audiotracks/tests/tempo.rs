@@ -401,6 +401,7 @@ fn a_clip_launched_with_an_offset_plays_its_beats_on_the_song_s_beats() {
         follow: FollowTempo::Repitch,
         keep_pitch: false,
         bpm: made,
+        reverse: false,
     }]));
     let mut r = Rig::new(90.0, vec![tk], vec![]);
     assert!(r.t.command(START, T::PlayStart));

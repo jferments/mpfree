@@ -700,26 +700,42 @@ impl CopySide {
         let total = CopySpec::frames_in(&key);
         let from = CopySpec::frames_from(&key);
         let len = tracks.take(want.take).map_or(0, |i| i.frames);
+        // Where the recording is in the key's frames: played backwards
+        // (phase 6.1), frame `g` is its frame `-1 - g`.
+        let (lo, hi) = if key.reverse {
+            (-(len as i64), 0)
+        } else {
+            (0, len as i64)
+        };
         let mut budget = READ_SPEED * frames.max(1);
         while done < total && budget > 0 {
             let g = from + done as i64;
-            if g < 0 || g as usize >= len {
+            if g < lo || g >= hi {
                 // Silence before and after the recording: the buffer is
                 // zeroed.
-                let skip = if g < 0 {
-                    ((-g) as usize).min(total - done)
+                let skip = if g < lo {
+                    ((lo - g) as usize).min(total - done)
                 } else {
                     total - done
                 };
                 done += skip;
                 continue;
             }
-            let n = (total - done).min(budget).min(len - g as usize);
-            match tracks.read_take(
-                want.take,
-                g as usize,
-                &mut audio[done * ch..(done + n) * ch],
-            ) {
+            let n = (total - done).min(budget).min((hi - g) as usize);
+            let out = &mut audio[done * ch..(done + n) * ch];
+            let got = if key.reverse {
+                // Its frames `-g - n..-g`, read forwards and turned round.
+                match tracks.read_take(want.take, (-g - n as i64) as usize, out) {
+                    Some(got) if got == n => {
+                        reverse_frames(out, ch);
+                        Some(got)
+                    }
+                    _ => None,
+                }
+            } else {
+                tracks.read_take(want.take, g as usize, out)
+            };
+            match got {
                 Some(got) if got > 0 => {
                     done += got;
                     budget = budget.saturating_sub(got);
@@ -796,6 +812,17 @@ impl CopySide {
     /// Clear copies: everything wanted may be made again.
     pub(crate) fn cleared(&mut self) {
         self.failed.clear();
+    }
+}
+
+/// Turns `audio` (interleaved, `ch` channels) round, frame by frame.
+fn reverse_frames(audio: &mut [f32], ch: usize) {
+    let n = audio.len() / ch;
+    for i in 0..n / 2 {
+        let j = n - 1 - i;
+        for c in 0..ch {
+            audio.swap(i * ch + c, j * ch + c);
+        }
     }
 }
 

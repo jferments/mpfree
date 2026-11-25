@@ -90,6 +90,10 @@ impl Rig {
     }
 
     fn on(config: Config, bpm: f64, regions: Vec<Region>) -> Rig {
+        Rig::with_take(config, bpm, tone_take(), regions)
+    }
+
+    fn with_take(config: Config, bpm: f64, take: TakeFile, regions: Vec<Region>) -> Rig {
         let s = Sched::manual(config);
         let mut r = Rig {
             t: Transport::new(RATE, bpm).unwrap(),
@@ -100,7 +104,7 @@ impl Rig {
             out: Vec::new(),
         };
         r.h.copies_on(s);
-        assert!(r.h.tracks.load_take(tone_take()).is_ok());
+        assert!(r.h.tracks.load_take(take).is_ok());
         let track = TrackFile {
             index: 0,
             id: 0,
@@ -180,6 +184,46 @@ fn a_song_regions_copy_is_read_made_on_the_scheduler_and_played() {
     assert!(st.copied > 0 && st.for_now == 0, "{st:?}");
 }
 
+/// Phase 6.1: a region played backwards on Stretch gets its copy made
+/// from its recording read backwards, filed apart from the forwards one:
+/// a tone rising from 300 to 600 Hz over its two bars plays falling, at
+/// its own pitch at 90 BPM.
+#[test]
+fn a_reversed_regions_copy_is_made_from_its_recording_read_backwards() {
+    let mut chirp = tone_take();
+    let n = chirp.frames as f64;
+    let mut phase = 0.0f64;
+    for (j, v) in chirp.audio.iter_mut().enumerate() {
+        let hz = 300.0 + 300.0 * j as f64 / n;
+        phase += std::f64::consts::TAU * hz / f64::from(RATE);
+        *v = (0.5 * phase.sin()) as f32;
+    }
+    let map = TempoMap::constant(90.0).unwrap();
+    let mut g = stretch_region();
+    let forwards = g;
+    g.reverse_it(&map, RATE);
+    let mut r = Rig::with_take(Config::default(), 90.0, chirp, vec![g]);
+    r.run_until(true, |r| r.copies() == 1);
+    let c = r.h.copy_counts();
+    assert_eq!((c.made, c.failed), (1, 0), "{c:?}");
+    let key = r.h.tracks.song_copy_key(&g, &map).expect("a key");
+    let fwd_key = r.h.tracks.song_copy_key(&forwards, &map).expect("a key");
+    assert!(key.reverse && !fwd_key.reverse);
+    assert_ne!(key, fwd_key);
+    let at = r.frame;
+    assert!(r.t.command(at, T::PlayStart));
+    // Two bars at 90 BPM: 5.33 s.
+    let secs = 2.0 * 4.0 * 60.0 / 90.0;
+    let end = at + (secs * f64::from(RATE)) as u64;
+    r.run_until(false, |r| r.frame >= end);
+    let q = u64::from(RATE) / 2;
+    let early = r.hz(at + 2_000, at + 2_000 + q);
+    let late = r.hz(end - 2_000 - q, end - 2_000);
+    assert!(early > 560.0 && late < 340.0, "{early} Hz then {late} Hz");
+    let st = r.h.tracks.stats();
+    assert!(st.copied > 0 && st.for_now == 0, "{st:?}");
+}
+
 #[test]
 fn a_copy_for_a_region_edited_while_it_was_made_is_dropped_and_the_new_one_made() {
     let mut r = Rig::new(90.0, vec![stretch_region()]);
@@ -227,6 +271,7 @@ fn a_clip_the_app_lists_gets_its_copy_at_the_tempo_at_the_playhead() {
         follow: FollowTempo::Stretch,
         keep_pitch: false,
         bpm: 0.0,
+        reverse: false,
     };
     let mut regions = [region; MAX_CLIP_REGIONS];
     regions[0] = region;
@@ -260,6 +305,7 @@ fn clip_of(follow: FollowTempo) -> ClipWant {
         follow,
         keep_pitch: false,
         bpm: 0.0,
+        reverse: false,
     };
     ClipWant {
         regions: [region; MAX_CLIP_REGIONS],

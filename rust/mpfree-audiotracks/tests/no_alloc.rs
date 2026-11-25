@@ -143,6 +143,9 @@ fn commands_and_periods_never_allocate() {
                         at: 500,
                         by: Slip::Ms(-3.5),
                     },
+                    // Reverse (phase 6.1): read backwards from memory.
+                    A::Reverse { track: 0, at: 5000 },
+                    A::Reverse { track: 1, at: 500 },
                 ],
                 vec![T::PlayStart],
             ),
@@ -789,6 +792,7 @@ fn clips_never_allocate() {
                 bpm: 0.0,
                 follow: Default::default(),
                 keep_pitch: false,
+                reverse: false,
             };
             [
                 r,
@@ -969,6 +973,7 @@ fn loops_through_the_track_player_never_allocate() {
         bpm: 0.0,
         follow: Default::default(),
         keep_pitch: false,
+        reverse: false,
     }];
     let what = |k: u8, origin: f64| match k {
         0 => Plays::Clip(ClipPlay {
@@ -1181,6 +1186,7 @@ fn copies_made_and_played(keep_pitch: bool) {
         follow: FollowTempo::Stretch,
         keep_pitch: false,
         bpm: 0.0,
+        reverse: false,
     };
     h.clip_copies(vec![ClipWant {
         regions: [clip; MAX_CLIP_REGIONS],
@@ -1316,6 +1322,7 @@ fn a_clip_switching_copies_at_tempo_points_never_allocates() {
             follow: FollowTempo::Stretch,
             keep_pitch,
             bpm: 0.0,
+            reverse: false,
         }];
         let clip = ClipPlay {
             regions: &regions,

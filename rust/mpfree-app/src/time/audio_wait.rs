@@ -750,11 +750,18 @@ fn needs_of(cx: &Ctx, w: &Wait, c: &Cue, out: &mut Vec<AudioNeed>) {
                 second,
             ),
         };
+        let (from, to) = (
+            r.src + into_region,
+            r.src + len.min(into_region + second).max(into_region + 1),
+        );
+        // Played backwards (phase 6.1): its frames `from..to` are its
+        // recording's `-to..-from`.
+        let (from, to) = if r.reverse { (-to, -from) } else { (from, to) };
         out.push(AudioNeed {
             cue: w.key,
             rec: r.rec,
-            from: r.src + into_region,
-            to: r.src + len.min(into_region + second).max(into_region + 1),
+            from,
+            to,
         });
     }
 }

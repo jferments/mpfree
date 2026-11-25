@@ -34,6 +34,12 @@
 //! `phase=` have the slip already, so a build from before plays it right
 //! and only loses the reading: it needs no needs word.
 //!
+//! A region played backwards (phase 6.1, [`crate::Region::reverse`]) ends
+//! its line with `reverse`, and its `src=` and `phase=` are in its take
+//! reversed. A build from before would play them forwards from the wrong
+//! frames, so the project names the needs word `audio-reverse` while any
+//! is there ([`Saved::needs_reverse`]) and such a build refuses it.
+//!
 //! Where a render made a take from (phase 6.0.1,
 //! [`crate::render::Provenance`]): its take line has `made=`, `for=`,
 //! `ver=`, `at=` and, when it read anything, `reads=`, before `file=`, as
@@ -182,6 +188,16 @@ impl Saved {
             })
     }
 
+    /// Whether a region plays its take backwards (phase 6.1): then the
+    /// project needs `audio-reverse`, so a build from before, which would
+    /// play it forwards from the wrong frames, refuses it instead.
+    pub fn needs_reverse(&self) -> bool {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .any(|r| r.reverse)
+    }
+
     /// Whether a take says where a render made it from: then the project
     /// needs `audio-provenance` (phase 6.0.1), so a build from before,
     /// which would skip the words and drop them at its next save, refuses
@@ -215,9 +231,7 @@ impl Saved {
             k.rec = RecordingId::NONE;
             for g in self.tracks.iter_mut().flat_map(|t| &mut t.regions) {
                 if g.take == k.id {
-                    let x = (g.src as f64 + f64::from(g.phase)) * f64::from(rate) / f64::from(from);
-                    g.src = x.round() as i64;
-                    g.phase = (x - x.round()) as f32;
+                    g.scale_src(f64::from(rate), f64::from(from));
                     g.slip = g.slip * f64::from(rate) / f64::from(from);
                     g.fade_in = scale(f64::from(g.fade_in)) as u32;
                     g.fade_out = scale(f64::from(g.fade_out)) as u32;
@@ -314,7 +328,7 @@ pub fn to_text(saved: &Saved) -> String {
                 format!(" phase={}", r.phase)
             };
             s.push_str(&format!(
-                "region start={} end={} take={} src={}{phase} gain={} fade_in={} fade_out={} into={} left={}{}{}\n",
+                "region start={} end={} take={} src={}{phase} gain={} fade_in={} fade_out={} into={} left={}{}{}{}\n",
                 r.start,
                 r.end,
                 r.take,
@@ -326,6 +340,7 @@ pub fn to_text(saved: &Saved) -> String {
                 r.left,
                 tempo_words(r, saved.made_at(r.take)),
                 slip_word(r),
+                if r.reverse { " reverse" } else { "" },
             ));
         }
     }
@@ -354,6 +369,12 @@ pub fn to_text(saved: &Saved) -> String {
 /// doesn't read needs nothing more.
 pub fn needs_tempo(text: &str) -> bool {
     from_text(text).is_ok_and(|s| s.needs_tempo())
+}
+
+/// Whether the part `text` needs `audio-reverse`
+/// ([`Saved::needs_reverse`]), as [`needs_tempo`].
+pub fn needs_reverse(text: &str) -> bool {
+    from_text(text).is_ok_and(|s| s.needs_reverse())
 }
 
 /// Whether the part `text` needs `audio-provenance`
@@ -514,6 +535,8 @@ pub fn from_text(text: &str) -> Result<Saved, String> {
                         .filter(|s| s.is_finite())
                         .ok_or_else(|| format!("line {n}: a bad slip"))?,
                 },
+                // Played backwards (phase 6.1): a word of its own.
+                reverse: line.split_whitespace().any(|w| w == "reverse"),
             };
             if r.end <= r.start || t.regions.last().is_some_and(|p| p.end > r.start) {
                 return Err(format!("line {n}: a region empty or out of order"));
@@ -936,6 +959,25 @@ mod tests {
         assert!(!s.needs_tempo() && !s.needs_provenance());
         let e = from_text(&t.replace("slip=-220.5", "slip=inf")).unwrap_err();
         assert!(e.contains("a bad slip"), "{e}");
+    }
+
+    /// Phase 6.1: a region played backwards comes back so, its word only
+    /// when it is, and the project then needs `audio-reverse`.
+    #[test]
+    fn a_reversed_region_comes_back_and_needs_audio_reverse() {
+        let plain = to_text(&saved());
+        assert!(
+            !plain.contains("reverse") && !needs_reverse(&plain),
+            "{plain}"
+        );
+        let mut s = saved();
+        let map = mpfree_transport::time::TempoMap::constant(120.0).unwrap();
+        s.tracks[0].regions[1].reverse_it(&map, s.rate);
+        let t = to_text(&s);
+        assert!(t.contains(" reverse\n"), "{t}");
+        assert_eq!(from_text(&t), Ok(s.clone()));
+        assert!(s.needs_reverse() && needs_reverse(&t));
+        assert!(!s.needs_tempo() && !s.needs_provenance());
     }
 
     /// Phase 5: a region's Follow tempo, Keep pitch and a tempo of its

@@ -1291,6 +1291,7 @@ pub fn song_audio_blocks_state() -> Result<TimeState, String> {
         take: r.take,
         src: r.src,
         frames: per_bar * bars as f64,
+        reverse: r.reverse,
     };
     let mut placements = state.placements.to_vec();
     let riff = placements.len();

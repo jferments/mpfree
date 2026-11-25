@@ -560,6 +560,9 @@ pub struct AudioBlock {
     /// waveform under the block.
     pub src: i64,
     pub frames: f64,
+    /// Played backwards (phase 6.1): `src` is in its take reversed, so the
+    /// waveform under it is its take's frames turned round.
+    pub reverse: bool,
     /// Its level, 0 to 4 (1 is as recorded).
     pub gain: f32,
     /// Its fades, in frames, measured on the region it was cut from:
@@ -679,6 +682,8 @@ pub struct ClipPiece {
     pub take: u16,
     pub src: i64,
     pub frames: f64,
+    /// Played backwards (phase 6.1), `src` in its take reversed.
+    pub reverse: bool,
 }
 
 /// What an audio track records from inside the mix (the instrument
@@ -1295,6 +1300,7 @@ pub fn audio_blocks(
                 // Its recording's frames under it: along the song, or
                 // following the tempo (phase 5) at its own tempo.
                 frames,
+                reverse: r.reverse,
                 gain: r.gain,
                 fade_in: r.fade_in,
                 fade_out: r.fade_out,
@@ -2369,7 +2375,9 @@ impl SongLanes {
     /// x0) * per_px` on. `peaks` draws each column's peak up from the
     /// bottom over all of `wave`'s height (a block of an audio clip's
     /// wave under its header strip, where a lane leaves little room),
-    /// else its swing either way of the middle.
+    /// else its swing either way of the middle. Played backwards
+    /// (`reverse`, phase 6.1), `src` is in the take reversed, whose frames
+    /// `f0..f1` are the take's `-f1..-f0`.
     #[allow(clippy::too_many_arguments)]
     fn paint_wave(
         &self,
@@ -2378,7 +2386,7 @@ impl SongLanes {
         wave: Rect,
         cols: Rect,
         x0: i32,
-        src: f64,
+        (src, reverse): (f64, bool),
         per_px: f64,
         ink: Color,
         peaks: bool,
@@ -2391,6 +2399,7 @@ impl SongLanes {
         for x in cols.x..cols.right() {
             let f0 = src + f64::from(x - x0) * per_px;
             let f1 = f0 + per_px;
+            let (f0, f1) = if reverse { (-f1, -f0) } else { (f0, f1) };
             let c0 = (f0.max(0.0) / w.frames_per_column as f64) as usize;
             let c1 = ((f1.max(0.0) / w.frames_per_column as f64).ceil() as usize).max(c0 + 1);
             let (mut lo, mut hi) = (0.0f32, 0.0f32);
@@ -2444,7 +2453,7 @@ impl SongLanes {
                 br.inset_xy(0, 1),
                 br,
                 x0,
-                0.0,
+                (0.0, false),
                 per_px,
                 ink,
                 false,
@@ -3578,7 +3587,17 @@ impl SongLanes {
                     let per_px = p.frames / f64::from(px1 - px0);
                     let l = px0.max(br.x);
                     let cols = Rect::new(l, wave.y, (px1.min(br.right()) - l).max(0), wave.h);
-                    self.paint_wave(cx, p.take, wave, cols, px0, p.src as f64, per_px, ink, true);
+                    self.paint_wave(
+                        cx,
+                        p.take,
+                        wave,
+                        cols,
+                        px0,
+                        (p.src as f64, p.reverse),
+                        per_px,
+                        ink,
+                        true,
+                    );
                 }
                 if o > start {
                     let x = self.x_of(g.lanes, o);
@@ -3652,7 +3671,17 @@ impl SongLanes {
         let label_h = if br.h >= 26 { 14 } else { 0 };
         let wave = br.inset_xy(0, 2);
         let ink = lane.color.mix(t.text, 0.6);
-        self.paint_wave(cx, b.take, wave, br, x0, b.src as f64, per_px, ink, false);
+        self.paint_wave(
+            cx,
+            b.take,
+            wave,
+            br,
+            x0,
+            (b.src as f64, b.reverse),
+            per_px,
+            ink,
+            false,
+        );
         // Fades: the part above each slope is dimmed. A cut shows its share
         // of the fades of the region it was cut from.
         let shade = t.surface.mix(lane.color, 0.15);
@@ -5611,6 +5640,7 @@ mod tests {
             tag: String::new(),
             src: 0,
             frames: 1000.0,
+            reverse: false,
             gain: 1.0,
             fade_in: 0,
             fade_out: 0,
@@ -5748,6 +5778,7 @@ mod tests {
                 take: 0,
                 src: 0,
                 frames: 1000.0,
+                reverse: false,
             }],
             looped: None,
         });
@@ -6608,6 +6639,7 @@ mod tests {
             follow: Default::default(),
             keep_pitch: false,
             slip: 0.0,
+            reverse: false,
         }];
         let lanes = take_lanes(0, &regions, &takes, &map, 44_100);
         let shown: Vec<_> = lanes.iter().map(|l| (l.take, l.name.as_str())).collect();
@@ -6843,6 +6875,7 @@ mod tests {
             follow: Default::default(),
             keep_pitch: false,
             slip: 0.0,
+            reverse: false,
         };
         // Track 0's takes: 4 (group 0), 2 (group 1, pass 0), 9 (group 1,
         // pass 1, the newest). Take 1 is another track's.

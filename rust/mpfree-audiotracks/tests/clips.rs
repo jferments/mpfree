@@ -79,6 +79,7 @@ fn region(k: u16, s: i64, e: i64, src: i64) -> ClipRegion {
         bpm: 0.0,
         follow: Default::default(),
         keep_pitch: false,
+        reverse: false,
     }
 }
 

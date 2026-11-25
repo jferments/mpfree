@@ -315,6 +315,34 @@ fn a_recorded_take_moves_to_its_file_and_frees_its_memory() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Phase 6.1: a take is read backwards only from memory, so one playing
+/// from its file can't be reversed: refused, counted, nothing changed.
+/// From memory it can.
+#[test]
+fn a_take_playing_from_its_file_cant_be_reversed() {
+    let dir = scratch("reverse");
+    let mut r = Rig::new(Some(&dir), true);
+    r.record(true);
+    r.run_until(|r| r.all_on_file());
+    let take = r.h.tracks.regions(0)[0].take;
+    assert!(!r.h.tracks.in_memory(take));
+    let before = r.h.tracks.regions(0).to_vec();
+    let refused = r.h.tracks.stats().refused;
+    let at = before[0].start;
+    assert!(r.h.command(A::Reverse { track: 0, at }));
+    r.run_to(r.frame + 2 * P);
+    assert_eq!(r.h.tracks.regions(0), &before[..]);
+    assert_eq!(r.h.tracks.stats().refused, refused + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut mem, _) = from_memory();
+    let take = mem.h.tracks.regions(0)[0].take;
+    assert!(mem.h.tracks.in_memory(take));
+    assert!(mem.h.command(A::Reverse { track: 0, at }));
+    mem.run_to(mem.frame + 2 * P);
+    assert!(mem.h.tracks.regions(0)[0].reverse);
+}
+
 #[test]
 fn a_project_opens_its_takes_as_files_with_nothing_copied_in() {
     let dir = scratch("open");

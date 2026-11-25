@@ -16067,6 +16067,30 @@ mod tests {
             );
         }
 
+        /// Audio tracks phase 6.1: a clip region played backwards needs
+        /// its recording's frames turned round: from its start it plays
+        /// the end of its stretch.
+        #[test]
+        fn a_clip_played_backwards_needs_the_end_of_its_stretch_first() {
+            let (mut h, _pads) = host(true);
+            let a = h.control.project.tracks[VOCAL].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap();
+            // Its second region, a bar at 120 BPM: two seconds of
+            // recording 9 from frame 100,000.
+            a.regions[1].reverse_about(2 * SECOND);
+            launch(&mut h, VOCAL, 0);
+            let got: Vec<_> = h
+                .audio_needs()
+                .iter()
+                .map(|n| (n.rec, n.from, n.to))
+                .collect();
+            assert_eq!(got[1], (RecId(9), 100_000 + SECOND, 100_000 + 2 * SECOND));
+        }
+
         #[test]
         fn a_loop_jump_aims_a_waiting_cue_at_the_next_line_without_a_move() {
             let (mut h, mut pads) = host(true);

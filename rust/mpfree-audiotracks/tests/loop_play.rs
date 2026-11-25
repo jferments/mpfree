@@ -75,6 +75,7 @@ const REGION: [ClipRegion; 1] = [ClipRegion {
     bpm: 0.0,
     follow: mpfree_audiotracks::FollowTempo::Off,
     keep_pitch: false,
+    reverse: false,
 }];
 
 fn take_clip(origin: i64) -> Plays<'static> {

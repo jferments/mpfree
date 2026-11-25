@@ -2792,6 +2792,10 @@ pub enum AudioAction {
         steps: i32,
         fine: bool,
     },
+    /// Play the region backwards, or forwards again (audio tracks phase
+    /// 6.1, `mpfree_audiotracks::Command::Reverse`): the Edit card's
+    /// Reverse row, Off or On. One region edit.
+    Reverse(RegionId),
     /// UNDO on Arrange while the region edits changed last (the app sends
     /// it, layout spec 4c): take back the last.
     Undo,
@@ -13194,6 +13198,7 @@ mod tests {
                 tag: String::new(),
                 src: 0,
                 frames: 88_200.0,
+                reverse: false,
                 gain: 1.0,
                 fade_in: 0,
                 fade_out: 0,
