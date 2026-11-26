@@ -2671,6 +2671,21 @@ impl TrackHost {
                     })
                     .collect();
                 info.copy = self.clip_copy_state(c, bpm);
+                // Its Slip and Reverse rows (6.1): the reading, and why
+                // Reverse can't turn it (several regions, or a take
+                // playing from its file).
+                info.slip = self.clip_slip_words(a, bpm).unwrap_or_default();
+                info.reverse = a.regions.first().is_some_and(|r| r.reverse);
+                info.no_reverse = if a.regions.len() != 1 {
+                    Some("Consolidate it first (Tools)".to_string())
+                } else {
+                    let on_file = a
+                        .regions
+                        .first()
+                        .and_then(|r| self.played(r))
+                        .is_some_and(|r| !tr.in_memory(r.take));
+                    on_file.then(|| REVERSE_ON_FILE.to_string())
+                };
                 // Playing on Stretch: as made, Repitch for want of its
                 // copy, or drifting on Keep pitch (phase 5c.2).
                 let now = at.map(|s| tr.on_stretch(s, c.id.0)).unwrap_or_default();
@@ -2871,7 +2886,6 @@ impl TrackHost {
     /// tempo, else at `bpm`, the tempo playing (a clip plays at the tempo
     /// now). Their places, lengths and fades stay. False, nothing
     /// changed, when a region's take isn't here.
-    #[cfg_attr(not(test), allow(dead_code))] // the clip card's Slip row calls it (6.1 screens)
     pub fn slip_clip(&self, a: &mut mpfree_seq::AudioClip, by: Slip, bpm: f64) -> bool {
         let Some(map) = TempoMap::constant(bpm) else {
             return false;
@@ -2899,7 +2913,6 @@ impl TrackHost {
     /// as long as it was. Refused, nothing changed, for a clip of several
     /// regions (which can't reverse as one), a take that isn't here, or
     /// one playing from its file.
-    #[cfg_attr(not(test), allow(dead_code))] // the clip card's Reverse row calls it (6.1 screens)
     pub fn reverse_clip(
         &self,
         a: &mut mpfree_seq::AudioClip,
@@ -2926,7 +2939,6 @@ impl TrackHost {
     /// Clip `a`'s Slip row at `bpm`, the tempo playing: its first
     /// region's reading, as its regions slip together ("+1 beat",
     /// "–3/16", "+12 ms", "0").
-    #[cfg_attr(not(test), allow(dead_code))] // the clip card's Slip row calls it (6.1 screens)
     pub fn clip_slip_words(&self, a: &mpfree_seq::AudioClip, bpm: f64) -> Option<String> {
         let map = TempoMap::constant(bpm)?;
         Some(self.played(a.regions.first()?)?.slip_words(&map, self.rate))

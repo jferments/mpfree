@@ -228,15 +228,27 @@ pub const CLIPS_CARD_HINT: &str =
 /// (layout spec 4j, phase 5c): what each Tempo does.
 pub const AUDIO_CARD_HINT: &str = "Tempo: Off as recorded   ·   Repitch faster and higher, like tape   ·   Stretch the same pitch, from a copy   ·   UNDO goes back";
 
+/// The hint line under the Clips grid with an audio clip's Slip or
+/// Reverse row picked (phase 6.1, board 1a; Tools joins it with 6.1.3).
+pub const AUDIO_EDIT_HINT: &str =
+    "Slip: - / + a 16th, SHIFT 1 ms   ·   Reverse: On or Off   ·   each one step, UNDO goes back";
+
 /// The hint line under the Clips grid with the Clip tab: Convert to
 /// notes' preview while it is open on the focused clip (E1); an audio
 /// clip's card says what each Tempo does (layout spec 4j); else
 /// [`CLIPS_CARD_HINT`].
 pub fn clip_card_hint(st: &TimeState) -> String {
+    clip_card_row_hint(st, 0)
+}
+
+/// [`clip_card_hint`] with the card's row `row` picked: an audio clip's
+/// Slip and Reverse have their own ([`AUDIO_EDIT_HINT`]).
+pub fn clip_card_row_hint(st: &TimeState, row: usize) -> String {
     if let Some(c) = st.converting() {
         return c.line.clone();
     }
     match focused_audio(st) {
+        Some(_) if matches!(row, AUDIO_SLIP | AUDIO_REVERSE) => AUDIO_EDIT_HINT.to_string(),
         Some(_) => AUDIO_CARD_HINT.to_string(),
         None => CLIPS_CARD_HINT.to_string(),
     }
@@ -943,11 +955,14 @@ pub const CLIP_MELODY: usize = 13;
 
 /// An audio clip's card's rows, top to bottom (layout spec 4j): Speed,
 /// Swing, Quantise, Strength, Program, Bank, Direction and Mutate don't
-/// apply to audio. Tempo and Until ready are phase 5's (5c, board 1).
-pub const AUDIO_CLIP_ROWS: [&str; 9] = [
+/// apply to audio. Tempo and Until ready are phase 5's (5c, board 1);
+/// Slip and Reverse phase 6's (6.1, board 1a).
+pub const AUDIO_CLIP_ROWS: [&str; 11] = [
     "Length",
     "Tempo",
     "Until ready",
+    "Slip",
+    "Reverse",
     "Mode",
     "Launch",
     "Follow",
@@ -961,14 +976,21 @@ pub const AUDIO_TEMPO: usize = 1;
 /// The audio card's Until ready row: what Stretch does while its copy is
 /// made, on time or keep pitch; "—" unless Tempo is Stretch.
 pub const AUDIO_UNTIL: usize = 2;
+/// The audio card's Slip row (phase 6.1, board 1a): every region's audio
+/// moved inside it by the same musical amount, a 16th a step (SHIFT 1
+/// ms).
+pub const AUDIO_SLIP: usize = 3;
+/// The audio card's Reverse row (phase 6.1): Off or On, for a clip of one
+/// region; a clip of several can't reverse as one, so its row is faint.
+pub const AUDIO_REVERSE: usize = 4;
 /// The audio card's Gain row: off to +12 dB, in 0.5 dB steps (SHIFT 0.1).
-pub const AUDIO_GAIN: usize = 7;
+pub const AUDIO_GAIN: usize = 9;
 /// The audio card's Name row: a tap or a turn opens the naming keyboard
 /// (the app's).
-pub const AUDIO_NAME: usize = 8;
+pub const AUDIO_NAME: usize = 10;
 /// The audio card's foot, picked by a tap as a row past Name (phase 5c,
 /// board 2): the wheel and - / + set the tempo it was made at.
-pub const AUDIO_MADE_AT: usize = 9;
+pub const AUDIO_MADE_AT: usize = 11;
 /// The Tempo row's settings, in the order its arrows step them.
 pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
     mpfree_seq::FollowTempo::Off,
@@ -979,8 +1001,10 @@ pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
 pub const MAX_CLIP_NAME: usize = 24;
 /// The note card's row each audio card row steps as: Mode, Launch,
 /// Follow and After are a note clip's settings.
-const AUDIO_AS_NOTES: [usize; 9] = [
+const AUDIO_AS_NOTES: [usize; 11] = [
     0,
+    usize::MAX,
+    usize::MAX,
     usize::MAX,
     usize::MAX,
     8,
@@ -1012,6 +1036,19 @@ pub enum AudioSet {
         region: usize,
         bpm: f64,
     },
+    /// The Slip row (phase 6.1): every region's audio `steps` 16ths later
+    /// (fewer than 0, earlier), or with `fine` (SHIFT) `steps` ms. The app
+    /// works it out with the takes it holds and sends [`AudioSet::Audio`].
+    Slip {
+        steps: i32,
+        fine: bool,
+    },
+    /// The Reverse row (phase 6.1): its one region played backwards, or
+    /// forwards again. The app works it out and sends [`AudioSet::Audio`].
+    Reverse,
+    /// The clip's audio as the app worked it out for Slip or Reverse, and
+    /// what the line says it set ("Slip +1 beat", "Reverse On").
+    Audio(Box<mpfree_seq::AudioClip>, String),
     /// The tempo every region was made at (the card's foot and From its
     /// length, phase 5c): a tempo MPFree plays. A region whose recording
     /// was made at it keeps 0, its recording's.
@@ -1241,6 +1278,16 @@ pub struct AudioCellInfo {
     /// Repitch for want of its copy, or on in pitch off the bars. The app
     /// sets it.
     pub stretch_now: StretchNow,
+    /// How far its audio is slipped inside its regions (phase 6.1, the
+    /// card's Slip row): "0", "+1 beat", "–3/16", "+12 ms". The app sets
+    /// it; empty reads "0".
+    pub slip: String,
+    /// It plays backwards (its one region does: phase 6.1).
+    pub reverse: bool,
+    /// Why its Reverse row can't turn it, when it can't: several regions
+    /// ("Consolidate it first (Tools)") or a take playing from its file.
+    /// The app sets it; the row is faint while it is set.
+    pub no_reverse: Option<String>,
 }
 
 impl AudioCellInfo {
@@ -5137,14 +5184,17 @@ fn audio_rows(c: &ClipInfo, meter: Meter) -> Vec<OptionRow> {
         Some((mpfree_seq::FollowTempo::Stretch, keep)) => until_word(keep),
         _ => "—",
     };
+    let slip = if a.slip.is_empty() { "0" } else { &a.slip };
     let values = [
         length,
         tempo.to_string(),
         until.to_string(),
-        shared(3),
-        shared(4),
+        slip.to_string(),
+        if a.reverse { "On" } else { "Off" }.to_string(),
         shared(5),
         shared(6),
+        shared(7),
+        shared(8),
         gain_words(a.gain),
         c.name.clone(),
     ];
@@ -5154,7 +5204,8 @@ fn audio_rows(c: &ClipInfo, meter: Meter) -> Vec<OptionRow> {
         .enumerate()
         .map(|(k, (name, value))| OptionRow {
             name: name.to_string(),
-            faint: k == AUDIO_UNTIL && value == "—",
+            faint: (k == AUDIO_UNTIL && value == "—")
+                || (k == AUDIO_REVERSE && a.no_reverse.is_some()),
             value,
             ..OptionRow::default()
         })
@@ -5441,7 +5492,31 @@ fn audio_step(
             }
             set(AUDIO_MADE_AT, AudioSet::MadeAt(next))
         }
-        3..=6 => settings_step(st, AUDIO_AS_NOTES[index], delta),
+        // Slip (phase 6.1): a 16th a step, SHIFT a ms.
+        AUDIO_SLIP => set(
+            AUDIO_SLIP,
+            AudioSet::Slip {
+                steps: d,
+                fine: shift,
+            },
+        ),
+        // Reverse: Off or On, one region only.
+        AUDIO_REVERSE => {
+            if let Some(why) = &a.no_reverse {
+                return Err(format!("{}: {why}", c.name));
+            }
+            let on = d > 0;
+            if on == a.reverse {
+                return Err(format!(
+                    "{}'s Reverse is {} already: {}",
+                    c.name,
+                    if on { "On" } else { "Off" },
+                    if on { "its last" } else { "its first" }
+                ));
+            }
+            set(AUDIO_REVERSE, AudioSet::Reverse)
+        }
+        5..=8 => settings_step(st, AUDIO_AS_NOTES[index], delta),
         AUDIO_GAIN => {
             let step = if shift { 0.1 } else { 0.5 };
             let db = gain_db(a.gain);
@@ -12851,6 +12926,8 @@ mod tests {
             ("Length", "2 bars"),
             ("Tempo", "Off"),
             ("Until ready", "—"),
+            ("Slip", "0"),
+            ("Reverse", "Off"),
             ("Mode", "Restart"),
             ("Launch", "project"),
             ("Follow", "off"),
@@ -12888,8 +12965,87 @@ mod tests {
         );
         st.tracks[2].slots[0].as_mut().unwrap().length = 2 * BAR;
         // Mode, Launch, Follow and After step as a note clip's rows.
-        assert_eq!(step(&st, 3, 1, false), card_step(&state(), 8, 1));
-        assert_eq!(step(&st, 5, 1, false), card_step(&state(), 5, 1));
+        assert_eq!(step(&st, 5, 1, false), card_step(&state(), 8, 1));
+        assert_eq!(step(&st, 7, 1, false), card_step(&state(), 5, 1));
+        // Slip (phase 6.1): a 16th, SHIFT a ms, for the app to work out.
+        let audio_set = |row: usize, set| {
+            Ok(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: row as u8,
+                set,
+            })
+        };
+        assert_eq!(
+            step(&st, AUDIO_SLIP, -1, false),
+            audio_set(
+                AUDIO_SLIP,
+                AudioSet::Slip {
+                    steps: -1,
+                    fine: false
+                }
+            )
+        );
+        assert_eq!(
+            step(&st, AUDIO_SLIP, 1, true),
+            audio_set(
+                AUDIO_SLIP,
+                AudioSet::Slip {
+                    steps: 1,
+                    fine: true
+                }
+            )
+        );
+        // Reverse: › On, ‹ at Off its first; faint, with why, when it
+        // can't turn.
+        assert_eq!(
+            step(&st, AUDIO_REVERSE, 1, false),
+            audio_set(AUDIO_REVERSE, AudioSet::Reverse)
+        );
+        assert_eq!(
+            step(&st, AUDIO_REVERSE, -1, false),
+            Err("A's Reverse is Off already: its first".to_string())
+        );
+        {
+            let a = st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap();
+            a.slip = "+1 beat".into();
+            a.reverse = true;
+        }
+        let rows = clip_rows(&st);
+        assert_eq!(
+            (
+                rows[AUDIO_SLIP].value.as_str(),
+                rows[AUDIO_REVERSE].value.as_str()
+            ),
+            ("+1 beat", "On")
+        );
+        assert!(!rows[AUDIO_REVERSE].faint);
+        st.tracks[2].slots[0]
+            .as_mut()
+            .unwrap()
+            .audio
+            .as_mut()
+            .unwrap()
+            .no_reverse = Some("Consolidate it first (Tools)".into());
+        assert!(clip_rows(&st)[AUDIO_REVERSE].faint);
+        assert_eq!(
+            step(&st, AUDIO_REVERSE, -1, false),
+            Err("A: Consolidate it first (Tools)".to_string())
+        );
+        {
+            let a = st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap();
+            (a.slip, a.reverse, a.no_reverse) = (String::new(), false, None);
+        }
         // Gain: 0.5 dB, SHIFT 0.1 dB, up to +12 dB.
         let Ok(TimeAction::AudioClip {
             set: AudioSet::Gain(g),
@@ -13124,7 +13280,7 @@ mod tests {
         // nothing of its tempo.
         st.tracks[2].slots[0].as_mut().unwrap().settings.once = true;
         assert_eq!(clip_rows(&st)[0].value, "0:05");
-        assert_eq!(clip_rows(&st)[3].value, "Once");
+        assert_eq!(clip_rows(&st)[5].value, "Once");
         assert!(step(&st, 0, 1, false).is_err());
         let note = card_note(&st).unwrap();
         assert_eq!(

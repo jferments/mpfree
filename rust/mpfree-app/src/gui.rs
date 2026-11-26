@@ -10097,7 +10097,11 @@ impl Player {
                     time_view::REGION_CARD_HINT.to_string()
                 }
                 View::Arrange if self.time.song_view => time_view::song_hint(&self.time).to_string(),
-                View::Arrange if self.time_page.clip_card => time_view::clip_card_hint(&self.time),
+                View::Arrange if self.time_page.clip_card => {
+                    // An audio clip's Slip and Reverse rows: their own (6.1).
+                    let row = self.ui.get::<OptionList>(time_view::CLIP_CARD).map_or(0, |l| l.selected);
+                    time_view::clip_card_row_hint(&self.time, row)
+                }
                 // Add a part is faint while Rec song is on: this says why.
                 View::Arrange if self.time.song_rec => time_view::REC_SONG_CLIPS_HINT.to_string(),
                 // Perform: nothing on the grid drags (the touch review).
@@ -14005,7 +14009,19 @@ impl Player {
                     widget: list.to_string(),
                     kind: EventKind::Step { index, delta },
                 };
-                if self.time_page.owns(&ev) {
+                // An audio clip's Slip (phase 6.1): SHIFT + - / + a ms, as
+                // SHIFT + its arrows.
+                let slip = list == time_view::CLIP_CARD
+                    && index == time_view::AUDIO_SLIP
+                    && self.status.shift
+                    && time_view::focused_audio(&self.time).is_some();
+                if slip {
+                    match time_view::card_action(&self.time, index, delta, true) {
+                        Ok(a) => self.outbox.push(FromUi::Time(a)),
+                        Err(why) if !why.is_empty() => self.tell(&why),
+                        Err(_) => {}
+                    }
+                } else if self.time_page.owns(&ev) {
                     // Add a part's Role, or the Chords tab's row.
                     if let Err(why) = self.time_page.compose(&ev, &self.time) {
                         self.tell(&why);
@@ -14284,6 +14300,10 @@ impl Player {
                 };
                 if let Some(a) = time_view::action(&ev, &self.time) {
                     self.outbox.push(FromUi::Time(a));
+                }
+                // An audio clip's Slip and Reverse have their own hint line.
+                if list == time_view::CLIP_CARD {
+                    self.refresh_hint();
                 }
             }
             (View::Pads, RowKey::Pick(d)) if self.perform.shown => {
@@ -20686,6 +20706,14 @@ impl Player {
                 _,
             ) => {
                 let a = time_view::action(&ev, &self.time);
+                // A row of the clip card tapped: an audio clip's Slip and
+                // Reverse have their own hint line (6.1).
+                if matches!(
+                    (ev.widget.as_str(), &ev.kind),
+                    (time_view::CLIP_CARD, EventKind::Select(_))
+                ) {
+                    self.refresh_hint();
+                }
                 // A faint button or a setting at its end says why in place.
                 if a.is_none() {
                     if let Some(why) = time_view::why_not(&ev, &self.time) {
@@ -27753,6 +27781,23 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             };
             out.push(("arrange-clips-audio-cells", shown(&state, false)));
             out.push(("arrange-clips-audio-card", shown(&state, true)));
+            // Riff slipped a beat and played backwards, the card scrolled
+            // to its Slip row (phase 6.1, board 1a).
+            let mut slipped = state.clone();
+            if let Some(a) = slipped.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.slip = "+1 beat".into();
+                a.reverse = true;
+            }
+            let mut p = shown(&slipped, true);
+            if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+                l.selected = time_view::AUDIO_SLIP;
+            }
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-audio-slip", p));
             let mut stretch = state.clone();
             let riff = |st: &mut time_view::TimeState| {
                 st.tracks[guitar].slots[0]
@@ -39258,6 +39303,68 @@ mod tests {
     /// (SHIFT a ms, the card's ‹ too), the wheel picks Reverse and +
     /// turns it On; a drag on the region slips it by whole 16ths, and
     /// with SHIFT moves the region as SHIFT + drag would.
+    /// Phase 6.1 (board 1a): an audio clip's card picked on Slip or
+    /// Reverse, by the wheel or a tap, has their hint line; - / + step a
+    /// 16th, SHIFT + - / + a ms, as SHIFT + the arrows.
+    #[test]
+    fn an_audio_clips_slip_and_reverse_rows_have_their_hint_and_shift_slips_a_ms() {
+        use crate::app::RowKey;
+        let st = mpfree_time_ui::sample::clips_audio_state().unwrap();
+        let guitar = st.audio[1].row;
+        let mut p = quiet_player(Fonts::embedded());
+        p.apply(ToUi::Time(Box::new(st)));
+        p.apply(ToUi::Show(View::Arrange));
+        p.time_page.first_track = mpfree_time_ui::widgets::GRID_COLS;
+        p.time_page.clip_card = true;
+        p.time_page.update(&mut p.ui, &p.time);
+        p.refresh_hint();
+        assert_eq!(time_view::focused_audio(&p.time).map(|f| f.0), Some(guitar));
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let row = |p: &Player| {
+            p.ui.get::<OptionList>(time_view::CLIP_CARD)
+                .unwrap()
+                .selected
+        };
+        assert_eq!(hint(&p), time_view::AUDIO_CARD_HINT);
+        // The wheel down to Slip: its hint line.
+        let to = time_view::AUDIO_SLIP as i32 - row(&p) as i32;
+        p.apply(ToUi::Rows(RowKey::Pick(to)));
+        assert_eq!(row(&p), time_view::AUDIO_SLIP);
+        assert_eq!(hint(&p), time_view::AUDIO_EDIT_HINT);
+        p.take_actions();
+        let slip = |steps, fine| {
+            FromUi::Time(TimeAction::AudioClip {
+                track: guitar,
+                slot: 0,
+                row: time_view::AUDIO_SLIP as u8,
+                set: time_view::AudioSet::Slip { steps, fine },
+            })
+        };
+        p.apply(ToUi::Rows(RowKey::Step(1)));
+        assert_eq!(p.take_actions(), [slip(1, false)]);
+        p.status.shift = true;
+        p.apply(ToUi::Rows(RowKey::Step(-1)));
+        assert_eq!(p.take_actions(), [slip(-1, true)]);
+        p.status.shift = false;
+        // Reverse keeps it; Tempo's own comes back above them.
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        assert_eq!(hint(&p), time_view::AUDIO_EDIT_HINT);
+        p.take_actions();
+        p.apply(ToUi::Rows(RowKey::Pick(-3)));
+        assert_eq!(hint(&p), time_view::AUDIO_CARD_HINT);
+        // A tap on the Slip row (the list picks it, then says so): its
+        // hint again.
+        p.take_actions();
+        if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+            l.selected = time_view::AUDIO_SLIP;
+        }
+        p.on_event(mpfree_ui::UiEvent {
+            widget: time_view::CLIP_CARD.to_string(),
+            kind: mpfree_ui::EventKind::Select(time_view::AUDIO_SLIP),
+        });
+        assert_eq!(hint(&p), time_view::AUDIO_EDIT_HINT);
+    }
+
     #[test]
     fn a_song_regions_edit_card_slips_reverses_and_a_drag_slips() {
         use crate::app::RowKey;

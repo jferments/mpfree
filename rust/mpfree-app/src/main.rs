@@ -234,7 +234,7 @@ use mpfree_midi::profile::{self, KIT_PADS};
 use mpfree_screen_log::Rotation;
 use mpfree_synth_ui::{SynthAction, SynthState};
 use mpfree_time_ui::continuing::ContinueAction;
-use mpfree_time_ui::view::AudioAction;
+use mpfree_time_ui::view::{AudioAction, AudioSet};
 use mpfree_time_ui::{TempoEdit, TimeAction, TransportInfo};
 use mpfree_transport::Command;
 use mpfree_ui::fb::FbTarget;
@@ -9076,6 +9076,51 @@ fn cell_sound_in(
 /// A touch or a button for the time engine. The tempo belongs to the app
 /// (Note Repeat and the arp follow it too), so the Arrange page's tempo goes
 /// there; the transport follows it each period. Returns the app's effects.
+/// An audio clip's Slip or Reverse (phase 6.1, the clip card's rows):
+/// clip `slot` of `track`'s audio as it would be, every region slipped by
+/// the same musical amount (each by its own tempo) or its one region
+/// turned round, at the tempo playing; and what the line says it set.
+/// Err says why not, in words for the hint line.
+fn clip_slip_or_reverse(
+    time: &time::TimeHost,
+    tracks: &audiotracks::TrackHost,
+    track: usize,
+    slot: usize,
+    set: &AudioSet,
+) -> Result<(mpfree_seq::AudioClip, String), String> {
+    let c = time
+        .project()
+        .clip(track, slot)
+        .filter(|c| c.audio.is_some())
+        .ok_or("that cell holds no audio clip")?;
+    let mut audio = c.audio.clone().ok_or("that cell holds no audio clip")?;
+    let bpm = time.info().bpm;
+    let said = match *set {
+        AudioSet::Slip { steps, fine } => {
+            let by = if fine {
+                mpfree_audiotracks::Slip::Ms(f64::from(steps))
+            } else {
+                mpfree_audiotracks::Slip::Ticks(
+                    i64::from(steps) * i64::from(mpfree_transport::time::PPQ) / 4,
+                )
+            };
+            if steps == 0 || !tracks.slip_clip(&mut audio, by, bpm) {
+                return Err(format!("{}: its recordings aren't all here", c.name));
+            }
+            let words = tracks.clip_slip_words(&audio, bpm).unwrap_or_default();
+            format!("Slip {words}")
+        }
+        _ => {
+            tracks
+                .reverse_clip(&mut audio, bpm)
+                .map_err(|why| format!("{}: {why}", c.name))?;
+            let on = audio.regions.first().is_some_and(|r| r.reverse);
+            format!("Reverse {}", if on { "On" } else { "Off" })
+        }
+    };
+    Ok((audio, said))
+}
+
 fn time_action(
     out: &mut Out,
     time: &mut time::TimeHost,
@@ -9099,6 +9144,30 @@ fn time_action(
         // it was pinned (refactor C1). Only a tap on Arm or a row of REC's
         // list moves a pinned arm.
         TimeAction::Pick(t) if app.rec.pinned => TimeAction::Select(t),
+        a => a,
+    };
+    // The audio clip card's Slip and Reverse rows (phase 6.1): worked out
+    // with the takes the audio tracks hold, at the tempo playing, then set
+    // on the clip as the card's other rows are.
+    let a = match a {
+        TimeAction::AudioClip {
+            track,
+            slot,
+            row,
+            set: set @ (AudioSet::Slip { .. } | AudioSet::Reverse),
+        } => match clip_slip_or_reverse(time, tracks, track, slot, &set) {
+            Ok((audio, said)) => TimeAction::AudioClip {
+                track,
+                slot,
+                row,
+                set: AudioSet::Audio(Box::new(audio), said),
+            },
+            Err(why) => {
+                out.note(&format!("clip: {why}"));
+                out.show(gui::ToUi::Tell(why));
+                return Vec::new();
+            }
+        },
         a => a,
     };
     // An audio track's mute and solo are the track's (phase 1a), as on
@@ -19337,7 +19406,6 @@ mod tests {
         use mpfree_audiotracks::copying::CopyState;
         use mpfree_audiotracks::RecordingId;
         use mpfree_seq::{AudioClip, Clip, FollowTempo, Project, RecId, Track};
-        use mpfree_time_ui::view::AudioSet;
         // One bar at 120 (2 s), in a project at 90.
         let made = 2 * RATE as usize;
         let mut p = Project::new();
@@ -19425,6 +19493,131 @@ mod tests {
         assert_eq!(regions(&time), (120.0, 0.0, FollowTempo::Stretch));
         time.act(TimeAction::Undo).unwrap();
         assert_eq!(regions(&time), (120.0, 0.0, FollowTempo::Off));
+    }
+
+    /// Phase 6.1 (board 1a): an audio clip's card reads its Slip and
+    /// Reverse; the app works each step out with the takes it holds, at
+    /// the tempo playing, and the clip takes it as one edit UNDO takes
+    /// back; a clip of several regions can't reverse, and says why.
+    #[test]
+    fn an_audio_clips_slip_and_reverse_rows_are_worked_out_by_the_app() {
+        use mpfree_audiotracks::RecordingId;
+        use mpfree_seq::{AudioClip, Clip, ClipRegion, Project, RecId, Track};
+        use mpfree_time_ui::view::{AUDIO_REVERSE, AUDIO_SLIP};
+        // One bar at 120 (2 s), in a project at 90.
+        let made = 2 * RATE as usize;
+        let mut p = Project::new();
+        p.tracks.push(Track::new_audio("Vocal", 0));
+        p.give_track_ids();
+        let mut time = time::TimeHost::with_project(RATE, 90.0, p).unwrap();
+        let mut tracks = audiotracks::TrackHost::new(RATE, 20);
+        tracks.sync(time.project(), 0, true);
+        let s = (0..mpfree_audiotracks::MAX_TRACKS)
+            .find(|&s| tracks.place(s) == Some(0))
+            .expect("an engine track for Vocal");
+        let take = mpfree_audiotracks::save::TakeFile {
+            prov: None,
+            id: 0,
+            rec: RecordingId(42),
+            track: s,
+            group: 0,
+            pass: 0,
+            bpm: 120.0,
+            anchor: 0.0,
+            frames: made,
+            channels: 1,
+            file: String::new(),
+            path: None,
+            audio: vec![0.5; made],
+            varied: false,
+        };
+        assert!(tracks.host.tracks.load_take(take).is_ok());
+        let mut rest = Vec::new();
+        while tracks.host.tracks.loading() != 0 {
+            run_audio(&mut time, &mut tracks, 10, s, 0.0, &mut rest, &mut None);
+        }
+        let mut clip = Clip::new("Riff", 3840);
+        clip.audio = Some(AudioClip::of(RecId(42), 0, made as i64, 3840, 120.0));
+        assert_eq!(time.put_audio_clip(0, clip), Ok(0));
+        let info = |time: &time::TimeHost, tracks: &audiotracks::TrackHost| {
+            let st = time_state(time, tracks);
+            st.tracks[0].slots[0]
+                .as_ref()
+                .and_then(|c| c.audio.clone())
+                .expect("an audio cell")
+        };
+        let a = info(&time, &tracks);
+        assert_eq!(
+            (a.slip.as_str(), a.reverse, a.no_reverse),
+            ("0", false, None)
+        );
+        let act = |time: &mut time::TimeHost, tracks: &audiotracks::TrackHost, row: usize, set| {
+            let (audio, said) = clip_slip_or_reverse(time, tracks, 0, 0, &set)?;
+            time.act(TimeAction::AudioClip {
+                track: 0,
+                slot: 0,
+                row: row as u8,
+                set: AudioSet::Audio(Box::new(audio), said),
+            })
+        };
+        let region = |time: &time::TimeHost| {
+            let a = time.project().clip(0, 0).cloned().unwrap().audio.unwrap();
+            (a.regions[0].src, a.regions[0].slip, a.regions[0].reverse)
+        };
+        // Off, a beat later is a beat at the tempo playing, 90 BPM.
+        let beat = i64::from(RATE) * 60 / 90;
+        let said = act(
+            &mut time,
+            &tracks,
+            AUDIO_SLIP,
+            AudioSet::Slip {
+                steps: 4,
+                fine: false,
+            },
+        )
+        .unwrap();
+        assert!(said.contains("Slip +1 beat"), "{said}");
+        assert_eq!(region(&time), (-beat, beat as f64, false));
+        assert_eq!(info(&time, &tracks).slip, "+1 beat");
+        // Reverse On: its one region turned round, the card reading On.
+        let said = act(&mut time, &tracks, AUDIO_REVERSE, AudioSet::Reverse).unwrap();
+        assert!(said.contains("Reverse On"), "{said}");
+        assert!(region(&time).2);
+        assert!(info(&time, &tracks).reverse);
+        // One UNDO each.
+        time.act(TimeAction::Undo).unwrap();
+        assert_eq!(region(&time), (-beat, beat as f64, false));
+        time.act(TimeAction::Undo).unwrap();
+        assert_eq!(region(&time), (0, 0.0, false));
+        // Slip and Reverse never reach the clip unworked.
+        assert!(time
+            .act(TimeAction::AudioClip {
+                track: 0,
+                slot: 0,
+                row: AUDIO_REVERSE as u8,
+                set: AudioSet::Reverse,
+            })
+            .is_err());
+        // A clip of two regions: its Reverse is faint and says why.
+        let mut two = Clip::new("Two", 3840);
+        let mut a = AudioClip::of(RecId(42), 0, made as i64, 3840, 120.0);
+        a.regions[0].end = 1920;
+        a.regions.push(ClipRegion::new(1920, 3840, RecId(42), 1000));
+        two.audio = Some(a);
+        assert_eq!(time.put_audio_clip(0, two), Ok(1));
+        let st = time_state(&time, &tracks);
+        let a = st.tracks[0].slots[1]
+            .as_ref()
+            .and_then(|c| c.audio.clone())
+            .unwrap();
+        assert_eq!(
+            a.no_reverse.as_deref(),
+            Some("Consolidate it first (Tools)")
+        );
+        assert_eq!(
+            clip_slip_or_reverse(&time, &tracks, 0, 1, &AudioSet::Reverse).unwrap_err(),
+            "Two: Consolidate it first (Tools)"
+        );
     }
 
     /// Phase 5c.2 (board 3): an audio clip on Stretch playing before its

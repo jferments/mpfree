@@ -2156,6 +2156,7 @@ impl TimeControl {
                 Some(format!("region {}'s tempo {bpm} BPM", region + 1))
             }
             AudioSet::MadeAt(bpm) => Some(format!("made at {bpm} BPM")),
+            AudioSet::Audio(_, ref said) => Some(said.clone()),
             _ => None,
         };
         let rate = self.rate;
@@ -2223,6 +2224,26 @@ impl TimeControl {
                     r.bpm = if own == bpm { 0.0 } else { bpm };
                 }
                 a.bpm = bpm;
+            }
+            // Slip and Reverse (phase 6.1): the app works them out with
+            // the takes it holds and sends the clip's audio as it is then.
+            AudioSet::Slip { .. } | AudioSet::Reverse => {
+                return Err(format!(
+                    "clip: {}: Slip and Reverse need the audio tracks",
+                    clip.name
+                ));
+            }
+            AudioSet::Audio(audio, _) => {
+                let same = audio.regions.len() == a.regions.len()
+                    && audio
+                        .regions
+                        .iter()
+                        .zip(&a.regions)
+                        .all(|(n, o)| n.rec == o.rec && n.start == o.start && n.end == o.end);
+                if !same {
+                    return Err(format!("clip: {} changed meanwhile", clip.name));
+                }
+                *a = *audio;
             }
         }
         let name = clip.name.clone();
