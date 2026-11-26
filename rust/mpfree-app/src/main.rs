@@ -9036,6 +9036,38 @@ fn looper_action(
     }
 }
 
+/// An audio clip consolidated (phase 6.1.3,
+/// [`audiotracks::TrackHost::take_clip_made`]): its clip of one region goes
+/// in its cell as one edit UNDO takes back, if the clip there is still the
+/// one it was made from; else its recording is forgotten. The hint line.
+fn clip_made_in(
+    time: &mut time::TimeHost,
+    tracks: &mut audiotracks::TrackHost,
+    m: audiotracks::ClipMade,
+) -> String {
+    let at = time.project().tracks.iter().position(|t| t.id == m.track);
+    let done = match at {
+        Some(track) => time.act(TimeAction::AudioClip {
+            track,
+            slot: m.slot,
+            row: mpfree_time_ui::view::AUDIO_TOOLS as u8,
+            set: AudioSet::Consolidated {
+                was: Box::new(m.was),
+                now: Box::new(m.now),
+            },
+        }),
+        None => Err("its track is gone".to_string()),
+    };
+    match done {
+        Ok(line) => line,
+        Err(e) => {
+            tracks.forget_recording(m.rec);
+            let e = e.strip_prefix("clip: ").unwrap_or(&e);
+            format!("{}: not consolidated: {e}", m.name)
+        }
+    }
+}
+
 /// A sound Put in a cell came in ([`audiotracks::TrackHost::tend_cell_sound`]):
 /// its clip goes in its track's first empty cell, as an edit UNDO takes
 /// away, or its take is forgotten if the track has no room now. The hint
@@ -9148,8 +9180,23 @@ fn time_action(
     };
     // The audio clip card's Slip and Reverse rows (phase 6.1): worked out
     // with the takes the audio tracks hold, at the tempo playing, then set
-    // on the clip as the card's other rows are.
+    // on the clip as the card's other rows are. Its Tools' Consolidate
+    // (6.1.3) starts rendering it; the clip goes in once it is made
+    // ([`clip_made_in`]).
     let a = match a {
+        TimeAction::AudioClip {
+            track,
+            slot,
+            set: AudioSet::Consolidate,
+            ..
+        } => {
+            let line = match tracks.consolidate_clip(time.project(), track, slot, time.info().bpm) {
+                Ok(line) | Err(line) => line,
+            };
+            out.note(&format!("audio tracks: {line}"));
+            out.show(gui::ToUi::Tell(line));
+            return Vec::new();
+        }
         TimeAction::AudioClip {
             track,
             slot,
@@ -10842,6 +10889,7 @@ fn player_session(
     // A sound Put in a cell came in: its clip waits while the time engine
     // records.
     let mut cell_done: Option<Result<(usize, mpfree_seq::Clip), String>> = None;
+    let mut clip_done: Option<audiotracks::ClipMade> = None;
     let st = time_state(&time, &tracks);
     // What the Perform pads' clip windows and scene pads light by, kept
     // from each state the screen gets (the Arrange refactor's 5.5).
@@ -15655,6 +15703,16 @@ fn player_session(
             out.note(&format!("audio tracks: {line}"));
             out.show(gui::ToUi::Tell(line));
         }
+        // A clip consolidated (phase 6.1.3): its clip of one region goes
+        // in its cell, held the same way.
+        if clip_done.is_none() {
+            clip_done = tracks.take_clip_made();
+        }
+        if let Some(made) = clip_done.take_if(|_| !recording) {
+            let line = clip_made_in(&mut time, &mut tracks, made);
+            out.note(&format!("audio tracks: {line}"));
+            out.show(gui::ToUi::Tell(line));
+        }
         // A region just moved is picked again where it went.
         if let Some(r) = tracks.take_repick() {
             let _ = time.act(TimeAction::Audio(AudioAction::Pick(Some(r))));
@@ -19499,6 +19557,169 @@ mod tests {
         assert_eq!(regions(&time), (120.0, 0.0, FollowTempo::Stretch));
         time.act(TimeAction::Undo).unwrap();
         assert_eq!(regions(&time), (120.0, 0.0, FollowTempo::Off));
+    }
+
+    /// Phase 6.1.3 (board 1a): an audio clip's Tools' Consolidate renders
+    /// its regions as one recording, a moment, its tools saying how far it
+    /// has got; then its clip of one region on the new recording goes in
+    /// its cell as one edit, and one UNDO brings its regions back. A clip
+    /// changed meanwhile keeps what it has, and the recording is
+    /// forgotten.
+    #[test]
+    fn an_audio_clips_tools_consolidate_it_and_one_undo_brings_it_back() {
+        use mpfree_audiotracks::RecordingId;
+        use mpfree_seq::{AudioClip, Clip, ClipRegion, Project, RecId, Track};
+        use mpfree_time_ui::view::{clip_consolidate_words, AUDIO_GAIN};
+        let dir =
+            std::env::temp_dir().join(format!("mpfree-clip-consolidate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two seconds made at 120, in a project at 120.
+        let made = 2 * RATE as usize;
+        let mut p = Project::new();
+        p.tracks.push(Track::new_audio("Vocal", 0));
+        p.give_track_ids();
+        let mut time = time::TimeHost::with_project(RATE, 120.0, p).unwrap();
+        let mut tracks = audiotracks::TrackHost::new(RATE, 20);
+        tracks.record_to(dir.clone());
+        tracks.sync(time.project(), 0, true);
+        let s = (0..mpfree_audiotracks::MAX_TRACKS)
+            .find(|&s| tracks.place(s) == Some(0))
+            .expect("an engine track for Vocal");
+        let take = mpfree_audiotracks::save::TakeFile {
+            prov: None,
+            id: 0,
+            rec: RecordingId(42),
+            track: s,
+            group: 0,
+            pass: 0,
+            bpm: 120.0,
+            anchor: 0.0,
+            frames: made,
+            channels: 1,
+            file: String::new(),
+            path: None,
+            audio: vec![0.5; made],
+            varied: false,
+        };
+        assert!(tracks.host.tracks.load_take(take).is_ok());
+        let mut rest = Vec::new();
+        while tracks.host.tracks.loading() != 0 {
+            run_audio(&mut time, &mut tracks, 10, s, 0.0, &mut rest, &mut None);
+        }
+        // A clip of two regions of it.
+        let mut a = AudioClip::of(RecId(42), 0, made as i64, 3840, 120.0);
+        a.regions[0].end = 1920;
+        a.regions.push(ClipRegion::new(1920, 3840, RecId(42), 1000));
+        let mut clip = Clip::new("Riff", 3840);
+        clip.audio = Some(a.clone());
+        assert_eq!(time.put_audio_clip(0, clip), Ok(0));
+        let info = |time: &time::TimeHost, tracks: &audiotracks::TrackHost| {
+            let st = time_state(time, tracks);
+            st.tracks[0].slots[0]
+                .as_ref()
+                .and_then(|c| c.audio.clone())
+                .expect("an audio cell")
+        };
+        // Its tools say what it would make.
+        let st = time_state(&time, &tracks);
+        let (words, why) = clip_consolidate_words(&st, st.clip(0, 0).unwrap());
+        assert_eq!(
+            (words.as_str(), why),
+            (
+                "One recording as it plays at the tempo now, 120 BPM, from its 2 regions with their gains, fades, slip and reverse.",
+                None
+            )
+        );
+        let run = |time: &mut time::TimeHost, tracks: &mut audiotracks::TrackHost| {
+            let t0 = std::time::Instant::now();
+            let mut seen = 0.0f32;
+            let mut rest = Vec::new();
+            loop {
+                assert!(t0.elapsed().as_secs() < 60, "never made");
+                run_audio(time, tracks, 1, s, 0.0, &mut rest, &mut None);
+                rest.clear();
+                if let Some(p) = info(time, tracks).consolidating {
+                    seen = seen.max(p);
+                }
+                assert_eq!(tracks.take_render_line(), None, "the clip says");
+                if let Some(m) = tracks.take_clip_made() {
+                    return (m, seen);
+                }
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        };
+        // A tap: it starts, one at a time.
+        assert_eq!(
+            tracks.consolidate_clip(time.project(), 0, 0, 120.0),
+            Ok("Riff: consolidating its 2 regions, a moment".to_string())
+        );
+        assert_eq!(
+            tracks.consolidate_clip(time.project(), 0, 0, 120.0),
+            Err("Riff: another render is under way: one at a time".to_string())
+        );
+        let (m, seen) = run(&mut time, &mut tracks);
+        assert!(seen > 0.0, "its progress showed");
+        assert_eq!(info(&time, &tracks).consolidating, None);
+        let rec = m.rec;
+        assert_ne!(rec, RecId(42), "a recording of its own");
+        // Its clip goes in: one region on the new recording, ringing on
+        // as the clip did.
+        let line = clip_made_in(&mut time, &mut tracks, m);
+        assert_eq!(
+            line,
+            "clip: Riff \u{b7} consolidated, one region on one recording (UNDO takes it back)"
+        );
+        let now = time.project().clip(0, 0).unwrap().audio.clone().unwrap();
+        assert_eq!(now.regions.len(), 1);
+        let r = now.regions[0];
+        assert_eq!(
+            (r.start, r.end, r.rec, r.src, r.reverse),
+            (0, 3840, rec, 0, false)
+        );
+        assert_eq!(r.follow, mpfree_seq::FollowTempo::Off);
+        // 1 s to the second region's start, then from frame 1000 to the
+        // recording's end.
+        assert_eq!(now.last_frame, (RATE as usize + made - 1000) as i64);
+        assert!(tracks.host.tracks.take_of(RecordingId(rec.0)).is_some());
+        assert!(
+            info(&time, &tracks).no_reverse.is_none(),
+            "one region reverses"
+        );
+        // One UNDO brings its two regions back.
+        time.act(TimeAction::Undo).unwrap();
+        assert_eq!(time.project().clip(0, 0).unwrap().audio.as_ref(), Some(&a));
+        // Changed meanwhile: it keeps what it has, the recording forgotten.
+        tracks
+            .consolidate_clip(time.project(), 0, 0, 120.0)
+            .unwrap();
+        time.act(TimeAction::AudioClip {
+            track: 0,
+            slot: 0,
+            row: AUDIO_GAIN as u8,
+            set: AudioSet::Gain(0.5),
+        })
+        .unwrap();
+        let (m, _) = run(&mut time, &mut tracks);
+        let rec = m.rec;
+        assert_eq!(
+            clip_made_in(&mut time, &mut tracks, m),
+            "Riff: not consolidated: Riff changed meanwhile"
+        );
+        assert_eq!(
+            time.project()
+                .clip(0, 0)
+                .unwrap()
+                .audio
+                .as_ref()
+                .unwrap()
+                .regions
+                .len(),
+            2
+        );
+        run_audio(&mut time, &mut tracks, 2, s, 0.0, &mut rest, &mut None);
+        assert!(tracks.host.tracks.take_of(RecordingId(rec.0)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Phase 6.1 (board 1a): an audio clip's card reads its Slip and

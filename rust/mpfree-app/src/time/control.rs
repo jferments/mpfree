@@ -2143,7 +2143,7 @@ impl TimeControl {
             })?;
         let mut clip = c.clone();
         let join = match set {
-            AudioSet::Name(_) => None,
+            AudioSet::Name(_) | AudioSet::Consolidated { .. } => None,
             _ => Some(AUDIO_CARD_JOIN + u64::from(row)),
         };
         // What the line says it set: the row's, or Follow tempo's words.
@@ -2157,6 +2157,9 @@ impl TimeControl {
             }
             AudioSet::MadeAt(bpm) => Some(format!("made at {bpm} BPM")),
             AudioSet::Audio(_, ref said) => Some(said.clone()),
+            AudioSet::Consolidated { .. } => {
+                Some("consolidated, one region on one recording".to_string())
+            }
             _ => None,
         };
         let rate = self.rate;
@@ -2244,6 +2247,20 @@ impl TimeControl {
                     return Err(format!("clip: {} changed meanwhile", clip.name));
                 }
                 *a = *audio;
+            }
+            // Its Tools' Consolidate (phase 6.1.3): the app renders it and
+            // sends what it made once it is in, if the clip is the same.
+            AudioSet::Consolidate => {
+                return Err(format!(
+                    "clip: {}: Consolidate needs the audio tracks",
+                    clip.name
+                ));
+            }
+            AudioSet::Consolidated { was, now } => {
+                if *a != *was {
+                    return Err(format!("clip: {} changed meanwhile", clip.name));
+                }
+                *a = *now;
             }
         }
         let name = clip.name.clone();

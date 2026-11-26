@@ -10098,8 +10098,12 @@ impl Player {
                 }
                 View::Arrange if self.time.song_view => time_view::song_hint(&self.time).to_string(),
                 View::Arrange if self.time_page.clip_card => {
-                    // An audio clip's Slip and Reverse rows: their own (6.1).
-                    let row = self.ui.get::<OptionList>(time_view::CLIP_CARD).map_or(0, |l| l.selected);
+                    // An audio clip's Slip and Reverse rows: their own (6.1);
+                    // its Tools, picked or open, theirs (6.1.3).
+                    let row = match self.time_page.clip_tools {
+                        Some(_) => time_view::AUDIO_TOOLS,
+                        None => self.ui.get::<OptionList>(time_view::CLIP_CARD).map_or(0, |l| l.selected),
+                    };
                     time_view::clip_card_row_hint(&self.time, row)
                 }
                 // Add a part is faint while Rec song is on: this says why.
@@ -14028,6 +14032,11 @@ impl Player {
                     }
                     self.time_page.update(&mut self.ui, &self.time);
                     self.send_page_asks();
+                } else if self.time_page.page_tracks(&ev, &self.time) {
+                    // An audio clip's Tools › picked (6.1.3): its tools
+                    // open over the grid, or close.
+                    self.time_page.update(&mut self.ui, &self.time);
+                    self.refresh_hint();
                 } else if let Some(a) = time_view::action(&ev, &self.time) {
                     self.outbox.push(FromUi::Time(a));
                 } else if let Some(why) = time_view::why_not(&ev, &self.time) {
@@ -20632,9 +20641,13 @@ impl Player {
             | (
                 time_view::RECORD | time_view::CLIP_CARD | time_view::CHORDS_CARD,
                 EventKind::Tab(_),
-            ) if self.time_page.page_tracks(&ev, &self.time) => {
-                // The grid's pager, the Record panel's tabs, and the Song
-                // view's zoom and its bars scrolled at an edge (6.4): the
+            )
+            | (time_view::CLIP_CARD, EventKind::Select(_) | EventKind::Step { .. })
+                if self.time_page.page_tracks(&ev, &self.time) =>
+            {
+                // The grid's pager, the Record panel's tabs, the Song
+                // view's zoom and its bars scrolled at an edge (6.4), and
+                // an audio clip's Tools › opening its tools (6.1.3): the
                 // page's own, nothing for the app but the hint line (and
                 // the Chords tab's ask to hear its row).
                 self.time_page.update(&mut self.ui, &self.time);
@@ -27813,6 +27826,26 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             p.time_page.update(&mut p.ui, &p.time);
             p.refresh_hint();
             out.push(("arrange-clips-audio-slip", p));
+            // Riff's tools open over the grid from its card's Tools ›
+            // (phase 6.1.3, board 1a): a comp of three regions on Repitch,
+            // two made at 96, so Consolidate fits them to its 120.
+            let mut comp = state.clone();
+            if let Some(a) = comp.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.tempo = (mpfree_seq::FollowTempo::Repitch, false);
+                a.tempos = vec![120.0, 96.0, 96.0];
+                a.no_reverse = Some("Consolidate it first (Tools)".into());
+            }
+            let mut p = shown(&comp, true);
+            if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+                l.selected = time_view::AUDIO_TOOLS;
+            }
+            p.time_page.clip_tools = Some((guitar, 0));
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-audio-tools", p));
             let mut stretch = state.clone();
             let riff = |st: &mut time_view::TimeState| {
                 st.tracks[guitar].slots[0]

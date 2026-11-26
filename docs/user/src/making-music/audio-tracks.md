@@ -119,8 +119,17 @@ Arm an audio track (its name on the grid, or its arm dot on the Song view) and t
 | **Launch**, **Follow**, **After** | As for a clip of notes. |
 | **Gain** | The clip's own level, from off to +12 dB, in 0.5 dB steps (**SHIFT**: 0.1 dB), on top of each region's gain. |
 | **Name** | Tap it to rename the clip on the keyboard. |
+| **Tools ›** | Opens the clip's tools over the grid (below). |
 
 Each row you turn is one step **UNDO** takes back.
+
+**The clip's tools.** Tap **Tools ›** (or pick it with the wheel and press **-** or **+**) and the clip's tools open over the Clips grid, each a button with what it would do in words. One that can't run now is grey, and a tap on it says why. Tap anywhere off them, or **Tools** again, to close them.
+
+- **Consolidate** makes the clip one recording, with each part's gain, fades, slip and reverse as you hear them now. A clip that follows the tempo is made at its own tempo, and parts made at another tempo are fitted to it ("One recording at the clip's own tempo, 120 BPM, from its 3 regions with their gains, fades, slip and reverse. 2 regions fitted to 120 BPM."); a clip on **Off** is made as it plays at the tempo now. It takes a moment: the button counts up ("Consolidating: 40 %"), then the clip is one part on the new recording, and **UNDO** brings its parts back in one step. Your takes are all still there. A clip of one part can reverse, so consolidate a comp first to reverse it.
+- Consolidate is grey while another run is being consolidated, when a recording the clip plays is missing or played from the drive rather than from memory, when its parts don't all follow the tempo the same way, or on **Stretch** when a part was made at another tempo. If you change the clip while it is being made, the clip stays as you left it.
+- **Commit stretch** and **Overdub** will join it.
+
+{{shot: arrange-clips-audio-tools | Riff's tools open over the grid: Consolidate would make its three regions one recording at 120 BPM.}}
 
 **The tempo it was made at.** Under the rows, two lines say the tempo the clip's audio was made at and what its **Tempo** does with it at the tempo now:
 

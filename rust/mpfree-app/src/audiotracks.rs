@@ -87,12 +87,43 @@ use mpfree_fx::ids::mixer as mx;
 
 /// A run of engine track `track`'s song regions being consolidated
 /// (phase 6.1.3, [`AudioAction::Consolidate`]): song ticks `from..to`, and
-/// its bars in words for the line when it is done ("bars 5–12").
+/// its bars in words for the line when it is done ("bars 5–12"). Or an
+/// audio clip's regions (`clip`, its Tools' Consolidate), on its ticks.
 struct Consolidating {
     track: usize,
     from: Tick,
     to: Tick,
     bars: String,
+    clip: Option<ClipRun>,
+}
+
+/// An audio clip being consolidated (phase 6.1.3, its Tools): its cell
+/// (project track by its lasting id), its lasting id (its cell shows the
+/// progress), its name, its audio as it was rendered from, its length,
+/// and how its one region will follow the tempo.
+struct ClipRun {
+    track: TrackId,
+    slot: usize,
+    id: u32,
+    name: String,
+    was: mpfree_seq::AudioClip,
+    length: Tick,
+    follow: mpfree_seq::FollowTempo,
+    keep_pitch: bool,
+}
+
+/// An audio clip consolidated (phase 6.1.3), for the app to put in its
+/// cell ([`TrackHost::take_clip_made`]): `now`, one region on the new
+/// recording `rec`, in place of `was`, as one edit UNDO takes back, only
+/// if the clip in cell `slot` of the project track `track` (by its
+/// lasting id) is still `was`; else `rec` is forgotten.
+pub struct ClipMade {
+    pub track: TrackId,
+    pub slot: usize,
+    pub name: String,
+    pub was: mpfree_seq::AudioClip,
+    pub now: mpfree_seq::AudioClip,
+    pub rec: RecId,
 }
 
 /// Put in a cell under way ([`TrackHost::bring_to_cell`]): the sound
@@ -577,6 +608,9 @@ pub struct TrackHost {
     /// percent its progress last showed ([`TrackHost::take_render_line`]).
     consolidating: Option<Consolidating>,
     shown_pct: u8,
+    /// A clip consolidated, until the app puts it in its cell
+    /// ([`TrackHost::take_clip_made`]).
+    clip_made: Option<ClipMade>,
     /// What the open couldn't put back, for the screen
     /// ([`TrackHost::take_left_out`]).
     left_out: Option<String>,
@@ -695,6 +729,7 @@ impl TrackHost {
             note: None,
             consolidating: None,
             shown_pct: 0,
+            clip_made: None,
             left_out: None,
             meter: [0.0; MAX_TRACKS],
             meter_shown: [0.0; MAX_TRACKS],
@@ -2236,25 +2271,15 @@ impl TrackHost {
         self.note.take()
     }
 
-    /// While a run is consolidated (phase 6.1.3): the Song view shown again
-    /// as its progress moves a percent, and once it is done, the line
-    /// saying what came of it. A project opening stops it with no line.
+    /// While a run is consolidated (phase 6.1.3): the Song view (or the
+    /// clip's tools) shown again as its progress moves a percent, and once
+    /// it is done, the line saying what came of it. A clip's is put in its
+    /// cell first ([`TrackHost::take_clip_made`]), which says. A project
+    /// opening stops it with no line.
     pub fn take_render_line(&mut self) -> Option<String> {
-        let c = self.consolidating.as_ref()?;
-        let who = self.who(c.track);
-        let line = match self.host.render_outcome() {
-            Some(RenderOutcome::Consolidated { song: true, .. }) => format!(
-                "{who}: {} consolidated, one region on one recording (Undo takes it back)",
-                c.bars
-            ),
-            Some(RenderOutcome::Changed(d)) => {
-                format!("{who}: not consolidated: {}", d.changed_words(&who))
-            }
-            Some(RenderOutcome::Failed(f)) => {
-                format!("{who}: not consolidated: {}", failure_words(f))
-            }
-            Some(RenderOutcome::Cancelled) => format!("{who}: consolidating stopped"),
-            Some(_) => String::new(),
+        self.consolidating.as_ref()?;
+        let outcome = match self.host.render_outcome() {
+            Some(o) => o,
             None if self.host.rendering() => {
                 let pct = (100.0 * self.host.render_progress().unwrap_or(0.0)) as u8;
                 if pct != self.shown_pct {
@@ -2263,11 +2288,149 @@ impl TrackHost {
                 }
                 return None;
             }
-            None => String::new(),
+            None => {
+                self.consolidating = None;
+                self.changed = true;
+                return None;
+            }
         };
-        self.consolidating = None;
+        let c = self.consolidating.take()?;
         self.changed = true;
-        (!line.is_empty()).then_some(line)
+        let who = match &c.clip {
+            Some(k) => k.name.clone(),
+            None => self.who(c.track),
+        };
+        let line = match outcome {
+            RenderOutcome::Consolidated { song: true, .. } => format!(
+                "{who}: {} consolidated, one region on one recording (Undo takes it back)",
+                c.bars
+            ),
+            // A clip's: its one region on the new recording, for the app
+            // to put in its cell.
+            RenderOutcome::Consolidated {
+                song: false,
+                take,
+                rec,
+            } => {
+                let k = c.clip?;
+                let frames = self.host.tracks.take(take).map_or(0, |t| t.frames as i64);
+                let mut r = mpfree_seq::ClipRegion::new(0, k.length, RecId(rec.0), 0);
+                r.follow = k.follow;
+                r.keep_pitch = k.keep_pitch;
+                let now = mpfree_seq::AudioClip {
+                    regions: vec![r],
+                    bpm: k.was.bpm,
+                    gain: k.was.gain,
+                    last_frame: frames.max(1),
+                };
+                self.clip_made = Some(ClipMade {
+                    track: k.track,
+                    slot: k.slot,
+                    name: k.name,
+                    was: k.was,
+                    now,
+                    rec: RecId(rec.0),
+                });
+                return None;
+            }
+            RenderOutcome::Changed(d) => {
+                format!("{who}: not consolidated: {}", d.changed_words(&who))
+            }
+            RenderOutcome::Failed(f) => {
+                format!("{who}: not consolidated: {}", failure_words(f))
+            }
+            RenderOutcome::Cancelled => format!("{who}: consolidating stopped"),
+            RenderOutcome::Committed { .. } => return None,
+        };
+        Some(line)
+    }
+
+    /// An audio clip consolidated (phase 6.1.3), once: for the app to put
+    /// in its cell, or to forget its recording if the clip changed.
+    pub fn take_clip_made(&mut self) -> Option<ClipMade> {
+        self.clip_made.take()
+    }
+
+    /// An audio clip's Tools' Consolidate (phase 6.1.3, board 1a): clip
+    /// `slot` of project track `track` in `project` rendered as one
+    /// recording, a moment, with its regions' gains, fades, slip and
+    /// reverse: at its own tempo when they follow the tempo (those made at
+    /// another fitted to it), else as it plays at `bpm`, the tempo now.
+    /// Once its take is in, [`TrackHost::take_clip_made`] has its clip of
+    /// one region. The line for the log, or why not. Allocates: for the
+    /// screen.
+    pub fn consolidate_clip(
+        &mut self,
+        project: &mpfree_seq::Project,
+        track: usize,
+        slot: usize,
+        bpm: f64,
+    ) -> Result<String, String> {
+        let t = project.tracks.get(track).ok_or("that track is gone")?;
+        let c = project
+            .clip(track, slot)
+            .filter(|c| c.audio.is_some())
+            .ok_or("that cell holds no audio clip")?;
+        let a = c.audio.as_ref().ok_or("that cell holds no audio clip")?;
+        let name = c.name.clone();
+        if self.host.rendering() {
+            return Err(format!(
+                "{name}: another render is under way: one at a time"
+            ));
+        }
+        let engine = self
+            .slots
+            .slot_of(t.id)
+            .ok_or_else(|| format!("{name}: its track isn't ready yet"))?;
+        let regions: Vec<ClipRegion> = a.regions.iter().map(clip_region_in).collect();
+        let follows = a
+            .regions
+            .iter()
+            .any(|r| r.follow != mpfree_seq::FollowTempo::Off);
+        let at = if follows { a.bpm } else { bpm };
+        let mut h = Fnv::new();
+        for r in &a.regions {
+            h.add(r.start as u64);
+            h.add(r.end as u64);
+            h.add(r.rec.0 as u64);
+            h.add((r.rec.0 >> 64) as u64);
+            h.add(r.src as u64);
+        }
+        let (job, desc) = self
+            .host
+            .consolidate_clip(engine, &regions, c.length, at, a.last_frame, c.id.0, h.0)
+            .map_err(|why| format!("{name}: can't consolidate: {}", why.words()))?;
+        let made = job.made;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.host
+            .consolidate(job, desc, secs)
+            .map_err(|why| format!("{name}: can't consolidate: {}", refused_words(why)))?;
+        let n = a.regions.len();
+        let line = match n {
+            1 => format!("{name}: consolidating, a moment"),
+            n => format!("{name}: consolidating its {n} regions, a moment"),
+        };
+        self.consolidating = Some(Consolidating {
+            track: engine,
+            from: 0,
+            to: c.length,
+            bars: String::new(),
+            clip: Some(ClipRun {
+                track: t.id,
+                slot,
+                id: c.id.0,
+                name,
+                was: a.clone(),
+                length: c.length,
+                follow: follow_out(made.follow),
+                keep_pitch: made.keep_pitch,
+            }),
+        });
+        self.shown_pct = 0;
+        self.changed = true;
+        Ok(line)
     }
 
     /// What the open couldn't put back (takes or tracks with no room), a
@@ -2562,12 +2725,16 @@ impl TrackHost {
             })
             .collect();
         st.waves = self.waves.clone();
-        st.consolidating = self.consolidating.as_ref().map(|c| RunNow {
-            track: c.track,
-            from: c.from,
-            to: c.to,
-            progress: self.host.render_progress().unwrap_or(0.9),
-        });
+        st.consolidating = self
+            .consolidating
+            .as_ref()
+            .filter(|c| c.clip.is_none())
+            .map(|c| RunNow {
+                track: c.track,
+                from: c.from,
+                to: c.to,
+                progress: self.host.render_progress().unwrap_or(0.9),
+            });
         st.audio_panel = self.panel;
         st.audio_takes = self.takes_open;
         st.audio_free = (!st.audio.is_empty()).then(|| {
@@ -2756,6 +2923,19 @@ impl TrackHost {
                         .is_some_and(|r| !tr.in_memory(r.take));
                     on_file.then(|| REVERSE_ON_FILE.to_string())
                 };
+                // Its Tools' Consolidate (6.1.3): whether a take it plays
+                // is on its file, and how far it has got while it runs.
+                info.on_file = a
+                    .regions
+                    .iter()
+                    .filter_map(|r| self.played(r))
+                    .any(|r| !tr.in_memory(r.take));
+                info.consolidating = self
+                    .consolidating
+                    .as_ref()
+                    .and_then(|k| k.clip.as_ref())
+                    .filter(|k| k.id == c.id.0)
+                    .map(|_| self.host.render_progress().unwrap_or(0.9));
                 // Playing on Stretch: as made, Repitch for want of its
                 // copy, or drifting on Keep pitch (phase 5c.2).
                 let now = at.map(|s| tr.on_stretch(s, c.id.0)).unwrap_or_default();
@@ -3378,6 +3558,7 @@ impl TrackHost {
                     from,
                     to,
                     bars,
+                    clip: None,
                 });
                 self.shown_pct = 0;
                 self.changed = true;

@@ -229,9 +229,14 @@ pub const CLIPS_CARD_HINT: &str =
 pub const AUDIO_CARD_HINT: &str = "Tempo: Off as recorded   ·   Repitch faster and higher, like tape   ·   Stretch the same pitch, from a copy   ·   UNDO goes back";
 
 /// The hint line under the Clips grid with an audio clip's Slip or
-/// Reverse row picked (phase 6.1, board 1a; Tools joins it with 6.1.3).
+/// Reverse row picked (phase 6.1, board 1a).
 pub const AUDIO_EDIT_HINT: &str =
     "Slip: - / + a 16th, SHIFT 1 ms   ·   Reverse: On or Off   ·   each one step, UNDO goes back";
+
+/// The hint line under the Clips grid with an audio clip's Tools row
+/// picked, or its tools open (phase 6.1.3, layout spec 4j).
+pub const AUDIO_TOOLS_HINT: &str =
+    "Tools: what can be made from the clip   ·   each one step, UNDO goes back   ·   a tap off it, or Tools again: closed";
 
 /// The hint line under the Clips grid with the Clip tab: Convert to
 /// notes' preview while it is open on the focused clip (E1); an audio
@@ -242,13 +247,15 @@ pub fn clip_card_hint(st: &TimeState) -> String {
 }
 
 /// [`clip_card_hint`] with the card's row `row` picked: an audio clip's
-/// Slip and Reverse have their own ([`AUDIO_EDIT_HINT`]).
+/// Slip and Reverse have their own ([`AUDIO_EDIT_HINT`]), and its Tools
+/// ([`AUDIO_TOOLS_HINT`]; pass [`AUDIO_TOOLS`] while they are open).
 pub fn clip_card_row_hint(st: &TimeState, row: usize) -> String {
     if let Some(c) = st.converting() {
         return c.line.clone();
     }
     match focused_audio(st) {
         Some(_) if matches!(row, AUDIO_SLIP | AUDIO_REVERSE) => AUDIO_EDIT_HINT.to_string(),
+        Some(_) if row == AUDIO_TOOLS => AUDIO_TOOLS_HINT.to_string(),
         Some(_) => AUDIO_CARD_HINT.to_string(),
         None => CLIPS_CARD_HINT.to_string(),
     }
@@ -483,6 +490,8 @@ pub fn consolidate_words(st: &TimeState, r: RegionId) -> (String, Option<String>
         } else {
             "Another run is being consolidated: one at a time".to_string()
         })
+    } else if clip_consolidating(st).is_some() {
+        Some("Another run is being consolidated: one at a time".to_string())
     } else if run.iter().any(|b| b.on_file) {
         Some("A take it plays is on its file: Consolidate reads its takes from memory".to_string())
     } else if run.iter().any(follows)
@@ -498,6 +507,152 @@ pub fn consolidate_words(st: &TimeState, r: RegionId) -> (String, Option<String>
         None
     };
     (format!("{bars}: {what}"), why)
+}
+
+/// The audio clip whose Tools' Consolidate is under way (phase 6.1.3),
+/// if one is: its track and cell.
+pub fn clip_consolidating(st: &TimeState) -> Option<(usize, usize)> {
+    st.tracks.iter().enumerate().find_map(|(t, tr)| {
+        tr.slots
+            .iter()
+            .position(|c| {
+                c.as_ref()
+                    .and_then(|c| c.audio.as_ref())
+                    .is_some_and(|a| a.consolidating.is_some())
+            })
+            .map(|s| (t, s))
+    })
+}
+
+/// What an audio clip's Tools' Consolidate would make, in words (phase
+/// 6.1.3, board 1a), and why it can't now when it can't: one recording
+/// from all its regions with their gains, fades, slip and reverse, at
+/// the clip's own tempo when they follow the tempo (those made at
+/// another fitted to it) or as it plays at the tempo now when they are
+/// Off. It can't while it or another run is consolidated, while a
+/// recording it plays isn't here or a take is on its file, while its
+/// regions follow the tempo differently, or on Stretch with a region
+/// made at another tempo (a copy can't be fitted).
+pub fn clip_consolidate_words(st: &TimeState, c: &ClipInfo) -> (String, Option<String>) {
+    use mpfree_seq::FollowTempo as F;
+    let Some(a) = &c.audio else {
+        return (
+            String::new(),
+            Some("That cell holds no audio clip".to_string()),
+        );
+    };
+    let n = a.tempos.len();
+    let regions = match n {
+        0 => "its regions with their gains".to_string(),
+        1 => "its region with its gain".to_string(),
+        n => format!("its {n} regions with their gains"),
+    };
+    let follow = a.follow();
+    let following = follow.is_some_and(|f| f.0 != F::Off);
+    let fitted = a
+        .tempos
+        .iter()
+        .filter(|&&t| (t - a.bpm).abs() >= 0.05)
+        .count();
+    let mut words = if following {
+        format!(
+            "One recording at the clip's own tempo, {} BPM, from {regions}, fades, slip and reverse.",
+            tempo_short(a.bpm)
+        )
+    } else {
+        format!(
+            "One recording as it plays at the tempo now, {} BPM, from {regions}, fades, slip and reverse.",
+            tempo_short(st.transport.bpm)
+        )
+    };
+    if following && fitted > 0 {
+        words.push_str(&format!(
+            " {fitted} region{} fitted to {} BPM.",
+            if fitted == 1 { "" } else { "s" },
+            tempo_short(a.bpm)
+        ));
+    }
+    let why = if a.consolidating.is_some() {
+        Some("Consolidating it now".to_string())
+    } else if st.consolidating.is_some() || clip_consolidating(st).is_some() {
+        Some("Another run is being consolidated: one at a time".to_string())
+    } else if let Some(m) = &a.missing {
+        Some(format!("A recording it plays isn't here: {m}"))
+    } else if a.on_file {
+        Some("A take it plays is on its file: Consolidate reads its takes from memory".to_string())
+    } else if follow.is_none() {
+        Some("Its regions don't all follow the tempo alike: set its Tempo first".to_string())
+    } else if follow.is_some_and(|f| f.0 == F::Stretch) && fitted > 0 {
+        Some("A region on Stretch was made at another tempo: commit its stretch first".to_string())
+    } else {
+        None
+    };
+    (words, why)
+}
+
+/// The audio clip in cell `slot` of `track`'s tools (phase 6.1.3, board
+/// 1a), as they open over the grid from its card's Tools ›: Consolidate,
+/// its line saying what it would make, or while it runs how far it has
+/// got. None for a cell holding no audio clip.
+pub fn clip_tools(
+    st: &TimeState,
+    track: usize,
+    slot: usize,
+) -> Option<crate::clip_tools::ClipTools> {
+    use crate::clip_tools::{ClipTools, ToolButton};
+    let c = st.clip(track, slot)?;
+    let a = c.audio.as_ref()?;
+    let consolidate = match a.consolidating {
+        Some(p) => ToolButton {
+            name: "Consolidate".to_string(),
+            line: format!(
+                "Consolidating: {} %",
+                (p.clamp(0.0, 1.0) * 100.0).floor() as u32
+            ),
+            ok: false,
+            progress: Some(p),
+        },
+        None => {
+            let (line, why) = clip_consolidate_words(st, c);
+            ToolButton {
+                name: "Consolidate".to_string(),
+                line,
+                ok: why.is_none(),
+                progress: None,
+            }
+        }
+    };
+    Some(ClipTools {
+        title: format!("{} \u{b7} TOOLS", c.name.to_uppercase()),
+        tools: vec![consolidate],
+    })
+}
+
+/// What a tap on tool `k` of the focused audio clip's tools asks for
+/// (phase 6.1.3): Consolidate's [`AudioSet::Consolidate`], or why it
+/// can't run now.
+pub fn tool_action(st: &TimeState, k: usize) -> Result<TimeAction, String> {
+    let (track, slot, c) = focused_audio(st).ok_or("Pick an audio clip first")?;
+    match k {
+        0 => {
+            if let Some(why) = clip_consolidate_words(st, c).1 {
+                return Err(format!("{}: {why}", c.name));
+            }
+            Ok(TimeAction::AudioClip {
+                track,
+                slot,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::Consolidate,
+            })
+        }
+        _ => Err(String::new()),
+    }
+}
+
+/// Whether `k` is a tool's tap (`Toggle(TOOLS_TAP + k)`, phase 6.1.3).
+fn is_tool(k: usize) -> bool {
+    use crate::clip_tools::{TOOLS_MAX, TOOLS_TAP};
+    (TOOLS_TAP..TOOLS_TAP + TOOLS_MAX).contains(&k)
 }
 
 /// "1", "1 and 2", "1, 2 and 3".
@@ -1059,8 +1214,8 @@ pub const CLIP_MELODY: usize = 13;
 /// An audio clip's card's rows, top to bottom (layout spec 4j): Speed,
 /// Swing, Quantise, Strength, Program, Bank, Direction and Mutate don't
 /// apply to audio. Tempo and Until ready are phase 5's (5c, board 1);
-/// Slip and Reverse phase 6's (6.1, board 1a).
-pub const AUDIO_CLIP_ROWS: [&str; 11] = [
+/// Slip, Reverse and Tools phase 6's (6.1, board 1a).
+pub const AUDIO_CLIP_ROWS: [&str; 12] = [
     "Length",
     "Tempo",
     "Until ready",
@@ -1072,6 +1227,7 @@ pub const AUDIO_CLIP_ROWS: [&str; 11] = [
     "After",
     "Gain",
     "Name",
+    "Tools",
 ];
 /// The audio card's Tempo row (phase 5c): Off (as recorded), Repitch or
 /// Stretch, for every region at once.
@@ -1091,9 +1247,13 @@ pub const AUDIO_GAIN: usize = 9;
 /// The audio card's Name row: a tap or a turn opens the naming keyboard
 /// (the app's).
 pub const AUDIO_NAME: usize = 10;
-/// The audio card's foot, picked by a tap as a row past Name (phase 5c,
+/// The audio card's Tools › row (phase 6.1.3, board 1a): a tap, or - / +
+/// with it picked, opens the clip's tools over the grid
+/// ([`crate::clip_tools`]), or closes them.
+pub const AUDIO_TOOLS: usize = 11;
+/// The audio card's foot, picked by a tap as a row past Tools (phase 5c,
 /// board 2): the wheel and - / + set the tempo it was made at.
-pub const AUDIO_MADE_AT: usize = 11;
+pub const AUDIO_MADE_AT: usize = 12;
 /// The Tempo row's settings, in the order its arrows step them.
 pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
     mpfree_seq::FollowTempo::Off,
@@ -1104,7 +1264,7 @@ pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
 pub const MAX_CLIP_NAME: usize = 24;
 /// The note card's row each audio card row steps as: Mode, Launch,
 /// Follow and After are a note clip's settings.
-const AUDIO_AS_NOTES: [usize; 11] = [
+const AUDIO_AS_NOTES: [usize; 12] = [
     0,
     usize::MAX,
     usize::MAX,
@@ -1114,6 +1274,7 @@ const AUDIO_AS_NOTES: [usize; 11] = [
     7,
     5,
     6,
+    usize::MAX,
     usize::MAX,
     usize::MAX,
 ];
@@ -1156,6 +1317,17 @@ pub enum AudioSet {
     /// length, phase 5c): a tempo MPFree plays. A region whose recording
     /// was made at it keeps 0, its recording's.
     MadeAt(f64),
+    /// Its Tools' Consolidate (phase 6.1.3, board 1a): the app renders its
+    /// regions as one recording, a moment, and sends
+    /// [`AudioSet::Consolidated`] once it is in.
+    Consolidate,
+    /// The clip consolidated: its audio `was` as it was rendered from, and
+    /// `now`, one region on the new recording. Set, as one step UNDO takes
+    /// back, only if its audio is still `was`.
+    Consolidated {
+        was: Box<mpfree_seq::AudioClip>,
+        now: Box<mpfree_seq::AudioClip>,
+    },
 }
 /// The clip card's Continue row (composing tools, phase 1 step 4): either
 /// arrow opens the note editor on the clip with Continue open.
@@ -1391,6 +1563,13 @@ pub struct AudioCellInfo {
     /// ("Consolidate it first (Tools)") or a take playing from its file.
     /// The app sets it; the row is faint while it is set.
     pub no_reverse: Option<String>,
+    /// A take one of its regions plays is on its file, not in memory
+    /// (phase 6.1.3): its Tools' Consolidate, which reads its takes from
+    /// memory, can't run. The app sets it.
+    pub on_file: bool,
+    /// Its Tools' Consolidate under way (phase 6.1.3, board 1a), this far,
+    /// 0 to 1. The app sets it.
+    pub consolidating: Option<f32>,
 }
 
 impl AudioCellInfo {
@@ -3400,6 +3579,12 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
             .focus()
             .filter(|f| st.saved.contains(f))
             .map(|(track, slot)| TimeAction::Reload { track, slot }),
+        // An audio clip's tools, over the grid (phase 6.1.3): a tool
+        // tapped. A touch off them is the page's ([`TimePage::page_tracks`]).
+        (CLIPS, EventKind::Toggle(k)) if is_tool(*k) => {
+            tool_action(st, *k - crate::clip_tools::TOOLS_TAP).ok()
+        }
+        (CLIPS, EventKind::Toggle(crate::clip_tools::TOOLS_CLOSE)) => None,
         // The scene card, over the grid or the list (5.2).
         (CLIPS | SONG_LIST, EventKind::Toggle(k)) if st.scene_open.is_some() => {
             scene_card_action(st, *k).ok()
@@ -4327,6 +4512,12 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
             transpose_step(st, *index, *delta).err()
         }
         (CLIP_CARD, EventKind::Step { index, delta }) => card_step(st, *index, *delta).err(),
+        // A tool that can't run now, tapped (phase 6.1.3): why.
+        (CLIPS, EventKind::Toggle(k)) if is_tool(*k) => {
+            tool_action(st, *k - crate::clip_tools::TOOLS_TAP)
+                .err()
+                .filter(|why| !why.is_empty())
+        }
         (CLIPS | SONG_LIST, EventKind::Toggle(k)) if st.scene_open.is_some() => {
             scene_card_action(st, *k)
                 .err()
@@ -5329,6 +5520,8 @@ fn audio_rows(c: &ClipInfo, meter: Meter) -> Vec<OptionRow> {
         shared(8),
         gain_words(a.gain),
         c.name.clone(),
+        // "open" while its tools are ([`TimePage::update`]).
+        String::new(),
     ];
     AUDIO_CLIP_ROWS
         .iter()
@@ -5338,6 +5531,7 @@ fn audio_rows(c: &ClipInfo, meter: Meter) -> Vec<OptionRow> {
             name: name.to_string(),
             faint: (k == AUDIO_UNTIL && value == "—")
                 || (k == AUDIO_REVERSE && a.no_reverse.is_some()),
+            opens: k == AUDIO_TOOLS,
             value,
             ..OptionRow::default()
         })
@@ -8565,6 +8759,10 @@ pub struct TimePage {
     /// The region's open card is its Edit card (phase 6.1, board 1b), not
     /// its Tempo card.
     pub region_edit: bool,
+    /// The audio clip whose tools are open over the grid (phase 6.1.3,
+    /// board 1a), from its card's Tools ›: they close with a touch off
+    /// them, Tools again, or once its card goes.
+    pub clip_tools: Option<(usize, usize)>,
 }
 
 impl TimePage {
@@ -8747,6 +8945,24 @@ impl TimePage {
             }
             (SONG, EventKind::Tab(REGION_CLOSE)) => {
                 self.region_card = None;
+                return true;
+            }
+            // An audio clip's Tools › (phase 6.1.3, board 1a): a tap, or
+            // - / + with it picked, opens its tools over the grid; again,
+            // they close. A touch off them closes them.
+            (
+                CLIP_CARD,
+                EventKind::Select(AUDIO_TOOLS)
+                | EventKind::Step {
+                    index: AUDIO_TOOLS, ..
+                },
+            ) if focused_audio(st).is_some() => {
+                let at = focused_audio(st).map(|(t, s, _)| (t, s));
+                self.clip_tools = if self.clip_tools == at { None } else { at };
+                return true;
+            }
+            (CLIPS, EventKind::Toggle(crate::clip_tools::TOOLS_CLOSE)) => {
+                self.clip_tools = None;
                 return true;
             }
             (SONG, EventKind::Tab(k)) if card_row(*k).is_some() => {
@@ -9443,6 +9659,18 @@ impl TimePage {
     /// they are not redrawn. A track newly armed off the grid's page
     /// brings its page, and the page stays within the tracks there are.
     pub fn update(&mut self, ui: &mut Ui, st: &TimeState) {
+        // An audio clip's tools (phase 6.1.3) go with its card: another
+        // clip focused, another tab, the Song view or the list, the scene
+        // card or Add a part.
+        let card_on = self.clip_card
+            && !self.chords_card
+            && self.add.is_none()
+            && !st.song_view
+            && !st.list_view
+            && st.scene_open.is_none();
+        if !card_on || focused_audio(st).map(|(t, s, _)| (t, s)) != self.clip_tools {
+            self.clip_tools = None;
+        }
         // Add a part's panel (layout spec 4r): once Keep has kept the
         // part it closes, and Rec song closes it with nothing kept. The
         // Song view, the list and the note editor only hide it: it is
@@ -9788,6 +10016,13 @@ impl TimePage {
                 l.scene_card = new;
             }
         }
+        // An audio clip's tools, over the grid (phase 6.1.3).
+        let tools = self.clip_tools.and_then(|(t, s)| clip_tools(st, t, s));
+        if ui.get::<ClipGrid>(CLIPS).is_some_and(|g| g.tools != tools) {
+            if let Some(g) = ui.get_mut::<ClipGrid>(CLIPS) {
+                g.tools = tools;
+            }
+        }
         // The blocks shown, while the placements are the same list: a frame
         // that only moves the playhead or scrolls copies and compares no
         // block (Arrange refactor 2.4).
@@ -10054,7 +10289,13 @@ impl TimePage {
                 l.right = "wheel or arrows".to_string();
             }
         }
-        let rows = clip_rows(st);
+        let mut rows = clip_rows(st);
+        // Its Tools › lit while its tools are open (phase 6.1.3).
+        if self.clip_tools.is_some() {
+            if let Some(r) = rows.get_mut(AUDIO_TOOLS).filter(|r| r.opens) {
+                r.value = "open".to_string();
+            }
+        }
         let buttons = card_buttons(st);
         let note = card_note(st);
         let focus = st.focus();
@@ -13066,6 +13307,7 @@ mod tests {
             ("After", "—"),
             ("Gain", "0.0 dB"),
             ("Name", "A"),
+            ("Tools", ""),
         ];
         let want: Vec<(String, String)> = want
             .iter()
@@ -15778,6 +16020,222 @@ mod tests {
         assert!(page
             .take_asks()
             .contains(&TimeAction::Chords(ChordsAction::Hear { row: None })));
+    }
+
+    /// Phase 6.1.3, board 1a: an audio clip's card ends with Tools ›. A
+    /// tap on it, or - / + with it picked, opens the clip's tools over the
+    /// grid with the row lit; again, or a touch off them, closes them, and
+    /// so does another tab. Consolidate says what it would make or why it
+    /// can't, a tap asks for it, and while it runs it says how far it has
+    /// got.
+    #[test]
+    fn an_audio_clips_tools_open_over_the_grid_and_consolidate_it() {
+        use crate::clip_tools::{TOOLS_CLOSE, TOOLS_TAP};
+        use mpfree_seq::FollowTempo as F;
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        ui.add("header", Header::new(&["Play", "Arrange"]));
+        ui.add("hint", Label::new("", Tone::Dim, Align::Center));
+        let mut page = TimePage::add_to(&mut ui).unwrap();
+        ui.show(CLIPS_PAGE).unwrap();
+        let mut st = state();
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 8.0,
+            tempo: (F::Repitch, false),
+            tempos: vec![120.0, 120.0, 96.0],
+            ..AudioCellInfo::default()
+        });
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioCellInfo)| {
+            f(st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap())
+        };
+        let words = |st: &TimeState| clip_consolidate_words(st, st.clip(2, 0).unwrap());
+        // What it would make: at its own tempo, one fitted to it.
+        assert_eq!(
+            words(&st),
+            (
+                "One recording at the clip's own tempo, 120 BPM, from its 3 regions with their gains, fades, slip and reverse. 1 region fitted to 120 BPM.".to_string(),
+                None
+            )
+        );
+        // On Off, as it plays at the tempo now; one region, its own.
+        set(&mut st, &|a| {
+            a.tempo = (F::Off, false);
+            a.tempos = vec![96.0];
+        });
+        assert_eq!(
+            words(&st).0,
+            format!(
+                "One recording as it plays at the tempo now, {} BPM, from its region with its gain, fades, slip and reverse.",
+                tempo_short(st.transport.bpm)
+            )
+        );
+        // Why it can't.
+        let why = |st: &TimeState| words(st).1.unwrap_or_default();
+        set(&mut st, &|a| a.mixed = true);
+        assert_eq!(
+            why(&st),
+            "Its regions don't all follow the tempo alike: set its Tempo first"
+        );
+        set(&mut st, &|a| {
+            a.mixed = false;
+            a.tempo = (F::Stretch, true);
+        });
+        assert_eq!(
+            why(&st),
+            "A region on Stretch was made at another tempo: commit its stretch first"
+        );
+        set(&mut st, &|a| a.on_file = true);
+        assert_eq!(
+            why(&st),
+            "A take it plays is on its file: Consolidate reads its takes from memory"
+        );
+        set(&mut st, &|a| {
+            a.missing = Some("take 4's file wasn't found".into())
+        });
+        assert_eq!(
+            why(&st),
+            "A recording it plays isn't here: take 4's file wasn't found"
+        );
+        st.consolidating = Some(RunNow {
+            track: 0,
+            from: 0,
+            to: BAR,
+            progress: 0.5,
+        });
+        assert_eq!(why(&st), "Another run is being consolidated: one at a time");
+        st.consolidating = None;
+        set(&mut st, &|a| {
+            a.missing = None;
+            a.on_file = false;
+            a.tempo = (F::Repitch, false);
+        });
+        assert_eq!(words(&st).1, None);
+        // Tools › last on its card, then its foot.
+        page.page_tracks(&ev(RECORD, EventKind::Tab(1)), &st);
+        page.update(&mut ui, &st);
+        let card = ui.get::<OptionList>(CLIP_CARD).unwrap();
+        assert_eq!(card.rows[AUDIO_TOOLS].name, "Tools");
+        assert!(card.rows[AUDIO_TOOLS].opens);
+        assert_eq!(card.rows[AUDIO_TOOLS].value, "");
+        assert_eq!(AUDIO_MADE_AT, card.rows.len());
+        assert_eq!(clip_card_row_hint(&st, AUDIO_TOOLS), AUDIO_TOOLS_HINT);
+        // A tap on it: the tools open over the grid, the row lit.
+        let tools = ev(CLIP_CARD, EventKind::Select(AUDIO_TOOLS));
+        assert!(page.page_tracks(&tools, &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, Some((2, 0)));
+        assert_eq!(
+            ui.get::<OptionList>(CLIP_CARD).unwrap().rows[AUDIO_TOOLS].value,
+            "open"
+        );
+        let open = ui.get::<ClipGrid>(CLIPS).unwrap().tools.clone().unwrap();
+        assert_eq!(open.title, "A \u{b7} TOOLS");
+        assert_eq!(open.tools.len(), 1);
+        assert_eq!(open.tools[0].name, "Consolidate");
+        assert!(open.tools[0].ok);
+        assert_eq!(open.tools[0].line, words(&st).0);
+        // Over the grid they take its touches: a tool, or one off them.
+        {
+            use mpfree_ui::{Touch, Widget};
+            let r = ui.rect_of(CLIPS).unwrap();
+            let b = open.parts(r).buttons[0];
+            let g = ui.get_mut::<ClipGrid>(CLIPS).unwrap();
+            assert_eq!(g.touch(0, Touch::Down, b.x + 10, b.y + 10, r), None);
+            assert_eq!(
+                g.touch(0, Touch::Up, b.x + 10, b.y + 10, r),
+                Some(EventKind::Toggle(TOOLS_TAP))
+            );
+            assert_eq!(g.touch(0, Touch::Down, r.x + 30, r.bottom() - 30, r), None);
+            assert_eq!(
+                g.touch(0, Touch::Up, r.x + 30, r.bottom() - 30, r),
+                Some(EventKind::Toggle(TOOLS_CLOSE))
+            );
+            let ids: Vec<&str> = g.targets(r).iter().map(|t| t.id).collect();
+            assert_eq!(ids, ["tool", "tools-close"]);
+        }
+        // Its tap asks for it; one that can't run says why.
+        let tap = ev(CLIPS, EventKind::Toggle(TOOLS_TAP));
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::Consolidate,
+            })
+        );
+        assert_eq!(why_not(&tap, &st), None);
+        set(&mut st, &|a| a.on_file = true);
+        assert_eq!(action(&tap, &st), None);
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("A: A take it plays is on its file: Consolidate reads its takes from memory")
+        );
+        page.update(&mut ui, &st);
+        assert!(
+            !ui.get::<ClipGrid>(CLIPS)
+                .unwrap()
+                .tools
+                .as_ref()
+                .unwrap()
+                .tools[0]
+                .ok
+        );
+        // While it runs: how far it has got.
+        set(&mut st, &|a| {
+            a.on_file = false;
+            a.consolidating = Some(0.4);
+        });
+        page.update(&mut ui, &st);
+        let t = &ui
+            .get::<ClipGrid>(CLIPS)
+            .unwrap()
+            .tools
+            .clone()
+            .unwrap()
+            .tools[0];
+        assert_eq!(
+            (t.line.as_str(), t.progress, t.ok),
+            ("Consolidating: 40 %", Some(0.4), false)
+        );
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("A: Consolidating it now")
+        );
+        assert_eq!(clip_consolidating(&st), Some((2, 0)));
+        // Tools again closes them; - / + opens them again; a touch off
+        // them closes them; the Record tab does too.
+        assert!(page.page_tracks(&tools, &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, None);
+        assert!(ui.get::<ClipGrid>(CLIPS).unwrap().tools.is_none());
+        let step = ev(
+            CLIP_CARD,
+            EventKind::Step {
+                index: AUDIO_TOOLS,
+                delta: 1,
+            },
+        );
+        assert!(page.page_tracks(&step, &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, Some((2, 0)));
+        assert!(page.page_tracks(&ev(CLIPS, EventKind::Toggle(TOOLS_CLOSE)), &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, None);
+        assert!(page.page_tracks(&step, &st));
+        assert!(page.page_tracks(&ev(RECORD, EventKind::Tab(0)), &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, None);
+        // A note clip's card has no Tools yet.
+        st.tracks[2].slots[0].as_mut().unwrap().audio = None;
+        assert!(!page.page_tracks(&tools, &st));
     }
 
     /// The Record panel's Clip tab swaps the clip settings card in for the

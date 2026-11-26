@@ -48,8 +48,11 @@ gap chords-card/chords-row-less chords-card/tab 6 8 # before the touch audit (25
 gap chords-card/chords-row-more chords-card/tab 6 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap clip-card/row clip-card/row-less 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap clip-card/row clip-card/row-more 6 8 # an option list's faint row (the clip card's Until ready, faint off Stretch: audio tracks 5c.1, built before the audit) answers over its whole row, 6 px under the row above's arrows, as every option list's rows sit 6 px apart; until its screen is redone
+gap clip-card/row clip-card/row-opens 6 8 # the clip card's Tools › (audio tracks 6.1.3) is an option list row like the card's others, 52 px tall and 6 px under the row above, as every option list's rows sit; Consolidate, its one tool for now, is also on the Song view's Edit card; until the clip card is redone
 gap clip-card/row clip-card/tab 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+gap clip-card/row-less clip-card/row-opens 6 8 # the clip card's Tools › (audio tracks 6.1.3) is an option list row like the card's others, 52 px tall and 6 px under the row above, as every option list's rows sit; Consolidate, its one tool for now, is also on the Song view's Edit card; until the clip card is redone
 gap clip-card/row-less clip-card/tab 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+gap clip-card/row-more clip-card/row-opens 6 8 # the clip card's Tools › (audio tracks 6.1.3) is an option list row like the card's others, 52 px tall and 6 px under the row above, as every option list's rows sit; Consolidate, its one tool for now, is also on the Song view's Edit card; until the clip card is redone
 gap clip-card/row-more clip-card/tab 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap clips/chord-close clips/chord-root 4 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap clips/scene clips/slot 6 12 # the Clips grid; the Perform clip grid (touch plan A8) redraws it for Perform
@@ -426,6 +429,7 @@ size clip-card/button 44 normal # before the touch audit (25 Nov 2026 baseline);
 size clip-card/row 52 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clip-card/row-less 39 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clip-card/row-more 39 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+size clip-card/row-opens 52 normal # the clip card's Tools › (audio tracks 6.1.3) is an option list row like the card's others (52 px, as clip-card/row); Consolidate, its one tool for now, is also on the Song view's Edit card; until the clip card is redone
 size clip-card/tab 48 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clips/add-kind 52 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clips/add-part 30 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
