@@ -1460,6 +1460,100 @@ mod looper {
         });
     }
 
+    /// A loop cell's launch on keep pitch waits for its loop's copy
+    /// (audio tracks 5d.4d), through the whole app: Loop 1 recorded into
+    /// Audio 1's cell and set to keep pitch on its Clip tab, stopped, the
+    /// tempo turned, and its cell launched again: the time engine lists
+    /// its need, the looper makes its print first, the track host tells
+    /// the engine it is ready, and it lands on its line from its print.
+    /// On time, a launch goes as it did.
+    #[test]
+    fn a_loop_cells_launch_on_keep_pitch_waits_for_its_loops_copy() {
+        use crate::gui::FromUi;
+        use mpfree_seq::FollowTempo;
+        use mpfree_time_ui::view::LoopSet;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let mut s = Session::new();
+            // As main.rs turns them on for the live engine.
+            s.time.set_copy_waits(true);
+            s.make_sounds();
+            s.arm_loop().settle();
+            s.button("REC").button("PLAY");
+            until_phase(&mut s, Phase::Recording, 3.0);
+            s.pad(0, 120, 0.3);
+            s.run_for(1.7);
+            s.button("REC");
+            until_phase(&mut s, Phase::Playing, 6.0);
+            s.run_for(0.3);
+            let id = s
+                .time
+                .project()
+                .clip(8, 0)
+                .and_then(|c| c.loop_id())
+                .expect("Loop 1's cell on Audio 1")
+                .0;
+            let own = s.time.info().bpm;
+            assert_eq!(s.looper.keeps()[0].0, 0, "on time: not listed");
+            s.route(FromUi::Time(TimeAction::LoopCard {
+                id,
+                set: LoopSet::Tempo(FollowTempo::Stretch, true),
+            }));
+            s.run_for(0.2);
+            let keeps = s.looper.keeps();
+            assert_eq!(keeps[0].0, id);
+            assert!((keeps[0].1 - own).abs() < 0.01, "{keeps:?} at {own}");
+            // Stopped, the tempo turned, and launched again.
+            let stop_cell = |s: &mut Session| {
+                s.route(FromUi::Time(TimeAction::StopClip(8)));
+                let end = s.t() + 6.0;
+                while s.time.state().launch(8).is_some() && s.t() < end {
+                    s.run_periods(4);
+                }
+                assert_eq!(s.time.state().launch(8), None, "stopped");
+            };
+            stop_cell(&mut s);
+            let to = (own * 0.8 * 10.0).round() / 10.0;
+            s.fx.extend(s.app.set_tempo_by_hand(to));
+            let end = s.t() + 2.0;
+            while s.time.info().bpm != to && s.t() < end {
+                s.run_periods(1);
+            }
+            assert_eq!(s.time.info().bpm, to);
+            let before = s.time.state().audio_waits;
+            s.route(FromUi::Time(TimeAction::Launch { track: 8, slot: 0 }));
+            s.run_periods(1);
+            let needs = s.time.loop_needs();
+            assert_eq!(needs.len(), 1, "it waits");
+            assert_eq!(needs[0].id, id);
+            assert!((needs[0].bpm - to).abs() < 0.01, "{:?}", needs[0].bpm);
+            let end = s.t() + 12.0;
+            while s.time.state().launch(8).is_none() && s.t() < end {
+                s.run_periods(4);
+            }
+            assert!(s.time.state().launch(8).is_some(), "it landed");
+            let after = s.time.state().audio_waits;
+            assert_eq!(after.copy_kept - before.copy_kept, 1);
+            assert_eq!(after.copy_ready - before.copy_ready, 1);
+            assert_eq!(after.copy_cancelled, before.copy_cancelled);
+            assert!(s.time.loop_needs().is_empty());
+            assert!(s.looper.loop_ready(id));
+            assert!(s.looper.looper.loop_status(0).unwrap().printed);
+            // On time: not listed, so its launch goes as it did.
+            s.route(FromUi::Time(TimeAction::LoopCard {
+                id,
+                set: LoopSet::Tempo(FollowTempo::Stretch, false),
+            }));
+            s.run_for(0.2);
+            assert_eq!(s.looper.keeps()[0].0, 0);
+            stop_cell(&mut s);
+            s.route(FromUi::Time(TimeAction::Launch { track: 8, slot: 0 }));
+            s.run_periods(1);
+            assert!(s.time.loop_needs().is_empty());
+            s.button("STOP");
+        });
+    }
+
     /// A finger on loop `n`'s ring for `seconds`, then lifted.
     fn hold_ring(s: &mut Session, n: usize, seconds: f64) {
         let ring = at(s, "ldeck", "ring", n).rect;

@@ -251,6 +251,10 @@ pub struct Printer {
     /// Loops whose prints Clear copies let go of while they were silent
     /// ([`Printer::clear`]): not made again until they sound.
     cleared: [bool; MAX_LOOPS],
+    /// Loops whose cell's launch waits for its print (5d.4d,
+    /// [`LoopHost::launch_waits`]): theirs is asked for first, at
+    /// [`Priority::Urgent`], and never let go of for room.
+    urgent: [bool; MAX_LOOPS],
     /// Prints handed to the looper, ones made too late to use, ones the
     /// stretch couldn't make, and ones the budget had no room for.
     pub made: u64,
@@ -356,6 +360,7 @@ impl Printer {
             skip: [None; MAX_LOOPS],
             room_at_skip: 0,
             cleared: [false; MAX_LOOPS],
+            urgent: [false; MAX_LOOPS],
             made: 0,
             stale: 0,
             failed: 0,
@@ -482,12 +487,15 @@ impl Printer {
         if self.doing.is_some() {
             return;
         }
-        for n in 0..MAX_LOOPS {
+        // A loop whose launch waits for its print first (5d.4d).
+        let urgent = self.urgent;
+        let first = (0..MAX_LOOPS).filter(|&n| urgent[n]);
+        for n in first.chain((0..MAX_LOOPS).filter(|&n| !urgent[n])) {
             let Some(s) = looper.loop_status(n) else {
-                break;
+                continue;
             };
             let heard = s.on && !s.muted;
-            if heard {
+            if heard || urgent[n] {
                 self.cleared[n] = false;
             }
             // What it will play: a print can wait a pass for its loop point.
@@ -507,7 +515,9 @@ impl Printer {
                 Some(frames) if have == Some((frames, s.ticks, s.version)) => {}
                 Some(frames) if self.skip[n] == Some((frames, s.version)) => {}
                 Some(frames) => {
-                    let priority = if heard {
+                    let priority = if urgent[n] {
+                        Priority::Urgent
+                    } else if heard {
                         Priority::Protect
                     } else {
                         Priority::Speculative
@@ -585,7 +595,7 @@ impl Printer {
             let Some(s) = looper.loop_status(n) else {
                 break;
             };
-            if n == keep || (s.on && !s.muted) || self.cleared[n] {
+            if n == keep || (s.on && !s.muted) || self.urgent[n] || self.cleared[n] {
                 continue;
             }
             if looper.print_coming(n).is_some() {
@@ -604,6 +614,32 @@ impl Printer {
         self.let_go(looper, MAX_LOOPS)
     }
 
+    /// Loops whose cell's launch waits for its print (5d.4d): asked for
+    /// first, at Urgent, and kept. One marked anew is asked for again even
+    /// if it was skipped for room, as Urgent may fill the whole budget.
+    pub(crate) fn set_urgent(&mut self, urgent: [bool; MAX_LOOPS]) {
+        for n in 0..MAX_LOOPS {
+            if urgent[n] && !self.urgent[n] {
+                self.skip[n] = None;
+            }
+        }
+        self.urgent = urgent;
+    }
+
+    /// Whether loop `n` has the print it needs at the song's tempo `bpm`
+    /// (the free clock's for a free loop), or needs none: a launch of its
+    /// cell waiting for it may go (5d.4d).
+    pub(crate) fn ready_for(&self, looper: &Looper, n: usize, bpm: f64) -> bool {
+        let Some(s) = looper.loop_status(n) else {
+            return true;
+        };
+        let free = looper.free_clock().map(|c| c.bpm);
+        match tempo_of(&s, bpm, free).and_then(|b| want(&s, b, self.rate)) {
+            None => true,
+            Some(frames) => looper.print_coming(n) == Some((frames, s.ticks, s.version)),
+        }
+    }
+
     fn ask(&mut self, samples: usize) {
         if !self.asked {
             self.asked = true;
@@ -618,6 +654,56 @@ impl LoopHost {
     /// heard ([`Printer::clear`]). How many went.
     pub fn clear_copies(&mut self) -> usize {
         self.printer.clear(&mut self.looper)
+    }
+
+    /// The loops on cells on Stretch, keep pitch, on the song's clock,
+    /// by lasting id, with the tempo each was made at at its speed
+    /// (5d.4d): a launch of one's cell at another tempo waits for its
+    /// copy. (0, 0.0) where a slot is none. Allocates nothing: the app
+    /// hands them to the time engine when they change.
+    pub fn keeps(&self) -> [(u128, f64); MAX_LOOPS] {
+        use mpfree_looper::{Clock, TempoFollow};
+        let ids = self.loop_ids();
+        let mut out = [(0, 0.0); MAX_LOOPS];
+        for (n, o) in out.iter_mut().enumerate() {
+            let Some(s) = self.looper.loop_status(n) else {
+                continue;
+            };
+            let keep = s.tempo.follow == TempoFollow::Stretch && s.tempo.keep_pitch;
+            if ids[n] == 0
+                || !keep
+                || s.clock != Clock::Song
+                || s.phase != Phase::Playing
+                || s.frames == 0
+                || s.ticks <= 0
+            {
+                continue;
+            }
+            let sped = (s.frames as f64 * 2f64.powi(-i32::from(s.rate))).round() as i64;
+            *o = (ids[n], crate::looper_page::bpm_of(s.ticks, sped, self.rate));
+        }
+        out
+    }
+
+    /// The loops whose cell's launch waits for its copy, by lasting id
+    /// (5d.4d, the time engine's `loop_needs`): their prints are asked
+    /// for first, at Urgent, and kept ([`Printer::set_urgent`]).
+    pub fn launch_waits(&mut self, ids: impl IntoIterator<Item = u128>) {
+        let mut urgent = [false; MAX_LOOPS];
+        for id in ids {
+            if let Some(n) = self.slot_of(id) {
+                urgent[n] = true;
+            }
+        }
+        self.printer.set_urgent(urgent);
+    }
+
+    /// Whether the loop with lasting id `id` has the copy it needs at the
+    /// song's tempo now, or needs none (5d.4d): a launch of its cell may
+    /// go. A loop no longer here needs nothing.
+    pub fn loop_ready(&self, id: u128) -> bool {
+        self.slot_of(id)
+            .is_none_or(|n| self.printer.ready_for(&self.looper, n, self.bpm))
     }
 
     /// Its prints made on `sched` from now on, and counted in its budget:

@@ -7523,11 +7523,32 @@ fn clip_cell(st: &TimeState, track: usize, slot: usize) -> GridCell {
     if cue.is_some_and(|c| c.slot == Some(slot)) {
         cell.state = CellState::Queued;
         let line = st.cue_line(track);
-        let at = cue_tick(t, line);
+        // A loop's cell on keep pitch waits for its loop's tempo copy, as
+        // an audio clip's does (5d.4d): "waits copy" (amber) once late.
+        let late = st
+            .audio_late
+            .iter()
+            .find(|l| looped && l.0 == track)
+            .map(|l| l.1);
+        let at = late.unwrap_or_else(|| cue_tick(t, line));
         st.queued_foot(&mut cell, at, line.line(t.meter.bar_ticks()));
+        if late.is_some() {
+            cell.alert = CellAlert::Warn;
+            cell.foot = if st.copy_late.contains(&track) {
+                "waits copy".to_string()
+            } else {
+                format!("waits {}", bar_beat(at, t.meter))
+            };
+        }
         return cell;
     }
     let Some(l) = st.launch(track).filter(|l| l.slot == slot) else {
+        // Its copy not ready within two launch lines, it didn't start
+        // (5d.4d): "not ready" (red) until launched again.
+        if looped && st.not_ready.iter().any(|n| (n.0, n.1) == (track, slot)) {
+            cell.foot = "not ready".to_string();
+            cell.alert = CellAlert::Bad;
+        }
         return cell;
     };
     if l.origin > t.position {
@@ -7777,6 +7798,27 @@ fn copy_how(a: &AudioCellInfo) -> String {
     }
 }
 
+/// What a tap on a loop's cell says on the hint line while its launch
+/// waits for its loop's tempo copy, or once it didn't start for want of
+/// it (5d.4d). None otherwise: the tap launches it.
+fn loop_cell_hint(st: &TimeState, track: usize, slot: usize, name: &str) -> Option<String> {
+    let t = &st.transport;
+    if let Some(&(_, line)) = st.audio_late.iter().find(|l| l.0 == track) {
+        if st.cue(track).is_some_and(|c| c.slot == Some(slot)) && st.copy_late.contains(&track) {
+            return Some(format!(
+                "{name} waits for its copy for {} BPM: it starts on {} if the copy is ready by then, else it's cancelled rather than start off pitch (Until ready: keep pitch).",
+                tempo_short(t.bpm),
+                bar_beat(line, t.meter)
+            ));
+        }
+    }
+    let n = st.not_ready.iter().find(|n| (n.0, n.1) == (track, slot))?;
+    Some(format!(
+        "{name}'s copy wasn't ready within {}, so it didn't start rather than play off pitch (Until ready: keep pitch). Tap to try again.",
+        length_label(n.2 as f64, t.meter)
+    ))
+}
+
 /// What a tap on an audio clip's cell says in full on the hint line
 /// (layout spec 4f): its word's meaning, or an empty cell's. None when it
 /// has nothing to say.
@@ -7790,6 +7832,9 @@ pub fn audio_cell_hint(st: &TimeState, track: usize, slot: usize) -> Option<Stri
             "An empty cell of {name}: arm {name} (tap its name), then tap the cell to record a loop there; or put audio in with To a cell on the Song view."
         ));
     };
+    if clip.loop_id.is_some() {
+        return loop_cell_hint(st, track, slot, &clip.name);
+    }
     let a = clip.audio.as_ref()?;
     let name = &clip.name;
     let t = &st.transport;
@@ -14493,6 +14538,63 @@ mod tests {
         // A free loop goes by its free clock's tempo.
         st.loops.loops[3].tempo.free = Some(120.0);
         assert_eq!(foot(&st).1, "its free clock's tempo");
+    }
+
+    /// Audio tracks 5d.4d: a loop's cell on keep pitch whose launch waits
+    /// for its loop's tempo copy says so as an audio clip's does: "waits
+    /// copy" (amber) once late, and its tap when it starts; cancelled,
+    /// "not ready" (red) and why, until launched again.
+    #[test]
+    fn a_loop_cell_waiting_for_its_loops_copy_says_so() {
+        let mut st = crate::sample::loops_playing().unwrap().state();
+        let hint = |st: &TimeState| loop_cell_hint(st, 3, 0, "Loop 1");
+        assert_eq!(cell_of(&st, 3, 0).alert, CellAlert::None);
+        assert_eq!(hint(&st), None, "the tap launches it");
+        st.cues = vec![Cue {
+            track: 3,
+            slot: Some(0),
+        }];
+        let queued = cell_of(&st, 3, 0);
+        assert_eq!(queued.state, CellState::Queued);
+        assert!(queued.foot.starts_with("from "), "not late yet");
+        st.audio_late = vec![(3, 17 * BAR)];
+        st.copy_late = vec![3];
+        let late = cell_of(&st, 3, 0);
+        assert_eq!(
+            (late.foot.as_str(), late.alert),
+            ("waits copy", CellAlert::Warn)
+        );
+        let bpm = tempo_short(st.transport.bpm);
+        assert_eq!(
+            hint(&st),
+            Some(format!(
+                "Loop 1 waits for its copy for {bpm} BPM: it starts on 18.1 if the \
+                 copy is ready by then, else it's cancelled rather than start off pitch \
+                 (Until ready: keep pitch)."
+            ))
+        );
+        assert_eq!(hint(&st), audio_cell_hint(&st, 3, 0), "its tap");
+        // Late with audio of another cell in its wait: when it starts.
+        st.copy_late.clear();
+        assert_eq!(cell_of(&st, 3, 0).foot, "waits 18.1");
+        // Cancelled: "not ready", and why.
+        st.cues.clear();
+        st.audio_late.clear();
+        st.not_ready = vec![(3, 0, 2 * BAR, true)];
+        let gone = cell_of(&st, 3, 0);
+        assert_eq!(
+            (gone.state, gone.foot.as_str(), gone.alert),
+            (CellState::Stopped, "not ready", CellAlert::Bad)
+        );
+        assert_eq!(
+            hint(&st).as_deref(),
+            Some(
+                "Loop 1's copy wasn't ready within 2 bars, so it didn't start \
+                 rather than play off pitch (Until ready: keep pitch). Tap to try again."
+            )
+        );
+        st.not_ready.clear();
+        assert_eq!(cell_of(&st, 3, 0).foot, "");
     }
 
     /// Board 4 (phase 5c.3): a song region's Tempo card says its take,

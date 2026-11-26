@@ -82,7 +82,7 @@ use mpfree_transport::{Block, TempoMap, Tick};
 use mpfree_ui::qlink::QLinkCard;
 
 use crate::mixing::MixHost;
-use crate::time::{AudioNeed, CopyNeed, CueKey};
+use crate::time::{AudioNeed, CopyNeed, CueKey, LoopNeed};
 use crate::PERIOD;
 use mpfree_fx::ids::mixer as mx;
 
@@ -528,6 +528,9 @@ struct Waiting {
 struct CopyWaiting {
     key: CueKey,
     keys: Vec<mpfree_audiotracks::copies::CopyKey>,
+    /// The loops whose copies it needs too, by lasting id (5d.4d): the
+    /// looper says when each is ready ([`TrackHost::copy_answers`]).
+    loops: Vec<u128>,
     told: Option<bool>,
 }
 
@@ -1112,23 +1115,41 @@ impl TrackHost {
     /// the tempo at its line, and the keys each cue needs are kept to tell
     /// the engine when they are ready ([`TrackHost::copy_answers`]). A
     /// region whose copy has no key (its take not here, or past the speeds
-    /// a copy is made at) needs nothing.
-    pub fn hold_copies(&mut self, needs: &[CopyNeed], project: &mpfree_seq::Project) {
+    /// a copy is made at) needs nothing. A cue launching a loop's cell
+    /// needs its loop's copy too (`loops`, 5d.4d), which the looper makes;
+    /// one answer covers both.
+    pub fn hold_copies(
+        &mut self,
+        needs: &[CopyNeed],
+        loops: &[LoopNeed],
+        project: &mpfree_seq::Project,
+    ) {
         let mut wants: Vec<ClipWant> = Vec::new();
         let mut waits: Vec<CopyWaiting> = Vec::new();
         let mut seen: Vec<(CueKey, usize, usize)> = Vec::new();
+        let wait_for = |waits: &mut Vec<CopyWaiting>, key: CueKey| match waits
+            .iter()
+            .position(|w| w.key == key)
+        {
+            Some(i) => i,
+            None => {
+                waits.push(CopyWaiting {
+                    key,
+                    keys: Vec::new(),
+                    loops: Vec::new(),
+                    told: None,
+                });
+                waits.len() - 1
+            }
+        };
+        for l in loops {
+            let w = wait_for(&mut waits, l.cue);
+            if !waits[w].loops.contains(&l.id) {
+                waits[w].loops.push(l.id);
+            }
+        }
         for n in needs {
-            let w = match waits.iter().position(|w| w.key == n.cue) {
-                Some(i) => i,
-                None => {
-                    waits.push(CopyWaiting {
-                        key: n.cue,
-                        keys: Vec::new(),
-                        told: None,
-                    });
-                    waits.len() - 1
-                }
-            };
+            let w = wait_for(&mut waits, n.cue);
             if seen.contains(&(n.cue, n.track, n.slot)) {
                 continue;
             }
@@ -1166,7 +1187,7 @@ impl TrackHost {
             w.told = self
                 .copy_waits
                 .iter()
-                .find(|o| o.key == w.key && o.keys == w.keys)
+                .find(|o| o.key == w.key && o.keys == w.keys && o.loops == w.loops)
                 .and_then(|o| o.told);
         }
         self.copy_waits = waits;
@@ -1175,11 +1196,17 @@ impl TrackHost {
 
     /// Whether the copies each cue waiting for them needs are ready, for
     /// the time engine (`TimeHost::copies_ready`), told when it changes:
-    /// call it every look.
-    pub fn copy_answers(&mut self, mut f: impl FnMut(CueKey, bool)) {
+    /// call it every look. `loop_ready` says whether a loop's copy is
+    /// (by its lasting id; the looper's `LoopHost::loop_ready`, 5d.4d).
+    pub fn copy_answers(
+        &mut self,
+        loop_ready: impl Fn(u128) -> bool,
+        mut f: impl FnMut(CueKey, bool),
+    ) {
         let tracks = &self.host.tracks;
         for w in &mut self.copy_waits {
-            let ready = w.keys.iter().all(|k| tracks.has_copy(k));
+            let ready = w.keys.iter().all(|k| tracks.has_copy(k))
+                && w.loops.iter().all(|&id| loop_ready(id));
             if w.told != Some(ready) {
                 w.told = Some(ready);
                 f(w.key, ready);
@@ -5394,9 +5421,9 @@ mod tests {
             region: 0,
             bpm: 90.0,
         };
-        r.h.hold_copies(&[need], &r.project);
+        r.h.hold_copies(&[need], &[], &r.project);
         let mut told = Vec::new();
-        r.h.copy_answers(|k, ok| told.push((k, ok)));
+        r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
         assert_eq!(told, vec![(key, false)], "not ready yet");
         r.command(T::TempoNow(90.0));
         let t0 = Instant::now();
@@ -5404,10 +5431,10 @@ mod tests {
             let c = r.h.host.copy_counts();
             assert!(t0.elapsed() < Duration::from_secs(30), "{c:?}");
             r.period();
-            r.h.copy_answers(|k, ok| told.push((k, ok)));
+            r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
             std::thread::sleep(Duration::from_micros(200));
         }
-        r.h.copy_answers(|k, ok| told.push((k, ok)));
+        r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
         assert_eq!(
             told,
             vec![(key, false), (key, true)],
@@ -5416,8 +5443,8 @@ mod tests {
         let v: Vec<_> = r.h.host.tracks.copies().collect();
         assert_eq!(f64::from_bits(v[0].key.tempo), 90.0);
         // Its cue gone, nothing more is said of it.
-        r.h.hold_copies(&[], &r.project);
-        r.h.copy_answers(|k, ok| told.push((k, ok)));
+        r.h.hold_copies(&[], &[], &r.project);
+        r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
         assert_eq!(told.len(), 2);
     }
 

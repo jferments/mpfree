@@ -70,7 +70,7 @@ use mpfree_time_ui::view::{
 use mpfree_transport::time::{TempoMap, Tick, PPQ};
 use mpfree_transport::{Block, Command, State, TransactionId};
 
-use super::audio_wait::{AudioNeed, AudioWaits, CopyNeed, Ctx as WaitCtx, CueKey, Wait};
+use super::audio_wait::{AudioNeed, AudioWaits, CopyNeed, Ctx as WaitCtx, CueKey, LoopNeed, Wait};
 use super::follow::FollowCounts;
 use super::link::{
     Counts, CueCounts, InPlace, PeriodEnd, Rx, StripCounts, ToAudio, ToControl, Tracks, Tx,
@@ -102,6 +102,7 @@ macro_rules! wait_ctx {
             rate: $c.rate,
             heard: $c.heard,
             tempos: &$c.rec_tempos,
+            loops: &$c.loop_keeps,
         }
     };
 }
@@ -796,6 +797,9 @@ pub struct TimeControl {
     /// ([`TimeControl::set_rec_tempos`]): where a clip region following
     /// the tempo at its recording's is in it (phase 5).
     rec_tempos: Vec<(RecId, f64)>,
+    /// The loops on Stretch, keep pitch, by lasting id, with the tempo each
+    /// was made at ([`TimeControl::set_loop_keeps`], 5d.4d).
+    loop_keeps: Vec<(u128, f64)>,
     tx: Tx<ToAudio>,
     rx: Rx<ToControl>,
     /// A view the audio half's full queue handed back, sent again on the
@@ -981,6 +985,7 @@ impl TimeControl {
             audio_focus: TrackId::NONE,
             audio_spans: Vec::new(),
             rec_tempos: Vec::new(),
+            loop_keeps: Vec::new(),
             tx,
             rx,
             unsent: None,
@@ -2088,6 +2093,14 @@ impl TimeControl {
         self.rec_tempos = tempos;
     }
 
+    /// The loops on Stretch, keep pitch, by lasting id, with the tempo each
+    /// was made at (5d.4d): the looper hands them over whenever they
+    /// change. A cue that launches one's cell at another tempo waits for
+    /// the loop's tempo copy ([`TimeControl::loop_needs`]).
+    pub fn set_loop_keeps(&mut self, keeps: Vec<(u128, f64)>) {
+        self.loop_keeps = keeps;
+    }
+
     /// To a cell and Put in a cell (audio tracks phase 2): `clip`, an
     /// audio clip, goes in audio track `track`'s first empty cell, top
     /// down, as an edit UNDO takes away again. The row it went in, or why
@@ -2348,6 +2361,13 @@ impl TimeControl {
     /// [`audio_needs`]: TimeControl::audio_needs
     pub fn copy_needs(&self) -> &[CopyNeed] {
         self.audio_waits.copy_needs()
+    }
+
+    /// The loops' tempo copies the waiting cues need ready (5d.4d), beside
+    /// [`TimeControl::copy_needs`] (the same `needs_rev`). The app answers
+    /// for both together, a cue at a time ([`TimeControl::copies_ready`]).
+    pub fn loop_needs(&self) -> &[LoopNeed] {
+        self.audio_waits.loop_needs()
     }
 
     /// The app has every copy `key`'s cues need ready (`ok`): with their

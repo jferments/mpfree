@@ -258,3 +258,58 @@ fn a_heard_loops_copy_is_protected_and_a_muted_ones_speculative() {
     r.until("no print asked for", |h| h.printer.doing.is_some());
     assert_eq!(r.h.printer.doing.unwrap().priority, Priority::Speculative);
 }
+
+/// A loop's cell on keep pitch launched at another tempo waits for its
+/// copy (5d.4d): the looper lists the loop by its lasting id with the
+/// tempo it was made at; its print is asked for first, at Urgent, even
+/// while it is silent (once there is room), and Clear copies keeps it
+/// while the launch waits;
+/// the loop is ready for its launch once its print is in. Waiting no
+/// more, its print goes as a silent loop's does.
+#[test]
+fn a_launch_waiting_for_its_loops_copy_asks_for_it_at_urgent() {
+    use mpfree_stretch::sched::Priority;
+    let keep = LoopTempo {
+        follow: TempoFollow::Stretch,
+        keep_pitch: true,
+    };
+    let mut r = Rig::new(Some(keep));
+    r.h.set_loop_id(0, 77);
+    let keeps = r.h.keeps();
+    assert_eq!(keeps[0].0, 77);
+    assert!((keeps[0].1 - 120.0).abs() < 0.01, "{keeps:?}");
+    assert!(keeps[1..].iter().all(|k| k.0 == 0), "{keeps:?}");
+    assert!(r.h.loop_ready(77), "at its own tempo it needs none");
+    assert!(r.h.loop_ready(99), "a loop not here needs nothing");
+    // On time, it isn't listed: its launch never waits.
+    r.h.command(Command::SetTempo(LoopTempo {
+        follow: TempoFollow::Stretch,
+        keep_pitch: false,
+    }));
+    r.period(false);
+    assert_eq!(r.h.keeps()[0].0, 0);
+    r.h.command(Command::SetTempo(keep));
+    r.h.command(Command::Mute(true));
+    for _ in 0..20 {
+        r.period(false);
+    }
+    assert_eq!(r.h.keeps()[0].0, 77, "muted, still listed");
+    // No room for it at first: not ready.
+    let budget = r.sched.budget();
+    budget.set_total(bytes(105_840) - 1);
+    r.h.launch_waits([77]);
+    r.tempo(100.0);
+    for _ in 0..300 {
+        r.period(false);
+    }
+    assert!(!r.h.loop_ready(77), "no copy at 100: {}", r.h.describe());
+    budget.set_total(DEFAULT_TOTAL);
+    r.until("no print asked for", |h| h.printer.doing.is_some());
+    assert_eq!(r.h.printer.doing.unwrap().priority, Priority::Urgent);
+    r.until("no print", |h| h.looper.status().printed);
+    assert!(r.h.loop_ready(77));
+    assert_eq!(r.h.clear_copies(), 0, "its launch waits for it");
+    assert!(r.h.looper.print_info(0).is_some());
+    r.h.launch_waits([]);
+    assert_eq!(r.h.clear_copies(), 1);
+}

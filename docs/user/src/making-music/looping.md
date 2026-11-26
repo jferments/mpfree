@@ -449,7 +449,7 @@ Arm the loop's audio track and its cell shows on the **Clip** tab beside the gri
 | --- | --- |
 | **Length** | The loop's length in bars, faint: change it on the Looper tab with **½** and **× 2**. |
 | **Tempo** | **Stretch** (what a new loop starts on) keeps its pitch at another tempo, from a copy MPFree makes in the background. **Repitch** plays it faster and higher, or slower and lower, like tape. A loop has no Off: it is as long as its bars. |
-| **Until ready** | Only with **Stretch** (otherwise "—"): what the loop does while its copy for a new tempo is made. **on time** (the default) plays it like tape, on the bars, and takes the copy at the loop's start. **keep pitch** takes the copy the moment it is ready. |
+| **Until ready** | Only with **Stretch** (otherwise "—"): what the loop does while its copy for a new tempo is made. **on time** (the default) plays it like tape, on the bars, and takes the copy at the loop's start. **keep pitch** takes the copy the moment it is ready, and a launch of its cell at another tempo waits for the copy (below). |
 | **Mode**, **Launch**, **Follow**, **After** | As for any clip. |
 | **Gain** | The loop's level, from off to +6 dB, the same level as its ring's on the Looper tab. |
 
@@ -458,6 +458,8 @@ A change of Tempo or Until ready on a loop that plays is a step of its undo hist
 Under the rows, the card says the tempo you recorded the loop at and what its Tempo does with it now: "Recorded at 120 BPM" over "Stretch: the same pitch at 92" or "Repitch: 4.6 semitones down". While its copy is made it says "Making its copy: 40 %" over what it plays meanwhile, with a line filling under it; "No room for its copy" means MPFree has no room left for it, and the loop plays like tape ([when something goes wrong](../reference/when-something-goes-wrong.md)).
 
 {{shot: arrange-clips-loop-card | Vocal's Loop 1 on the Clip tab: recorded at 120 BPM, playing at 92 on Stretch, at its own pitch from its copy.}}
+
+On **keep pitch**, a loop's cell you launch at a tempo other than the one you recorded it at waits for its copy, so it never starts off pitch. MPFree makes that copy first, before anything else. If it isn't ready by the launch line, the launch moves to the next line and the cell says **waits copy** (amber); if it still isn't ready after two lines, the launch is cancelled and the cell says **not ready** (red): tap it to try again. Tapping the cell while it waits or after says why on the bottom line. On **on time**, or on **Repitch**, a loop's cell starts on its line as it always has.
 
 ### A loop recorded with no cell
 

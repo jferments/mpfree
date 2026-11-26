@@ -10959,6 +10959,8 @@ fn player_session(
     // on or not.
     time.set_copy_waits(true);
     let mut needs_rev = 0u64;
+    // The loops on keep pitch as the time engine was last told (5d.4d).
+    let mut loop_keeps = [(0u128, 0.0f64); mpfree_looper::MAX_LOOPS];
     // A sound Put in a cell came in: its clip waits while the time engine
     // records.
     let mut cell_done: Option<Result<(usize, mpfree_seq::Clip), String>> = None;
@@ -12041,6 +12043,8 @@ fn player_session(
                         time.set_copy_waits(true);
                         tracks.forget_waits();
                         needs_rev = 0;
+                        // It is told the loops on keep pitch afresh.
+                        loop_keeps = [(0, 0.0); mpfree_looper::MAX_LOOPS];
                         // The old engine goes back in the box, to be freed
                         // on the screen thread.
                         o.time = Some(t);
@@ -15750,10 +15754,20 @@ fn player_session(
                 time.audio_given_back(key);
             }
         });
-        // And about their tempo copies (5b.4).
-        tracks.copy_answers(|key, ready| {
-            time.copies_ready(key, ready);
-        });
+        // And about their tempo copies (5b.4), the loops' among them
+        // (5d.4d).
+        tracks.copy_answers(
+            |id| looper.loop_ready(id),
+            |key, ready| {
+                time.copies_ready(key, ready);
+            },
+        );
+        // The loops on keep pitch, for the cues that launch their cells.
+        let keeps = looper.keeps();
+        if keeps != loop_keeps {
+            loop_keeps = keeps;
+            time.set_loop_keeps(keeps.iter().copied().filter(|k| k.0 != 0).collect());
+        }
         // The audio tracks' regions as the time engine refuses blocks
         // over them (phase 2, step 2d), when they changed.
         if let Some(spans) = tracks.spans_if_changed(time.project()) {
@@ -15803,7 +15817,9 @@ fn player_session(
             if st.audio_waits.needs_rev != needs_rev {
                 needs_rev = st.audio_waits.needs_rev;
                 tracks.hold_waits(&time.audio_needs());
-                tracks.hold_copies(&time.copy_needs(), time.project());
+                let loops = time.loop_needs();
+                tracks.hold_copies(&time.copy_needs(), &loops, time.project());
+                looper.launch_waits(loops.iter().map(|l| l.id));
             }
             pad_grid = perform_pads::Grid::of(&st);
             out.show(gui::ToUi::Time(Box::new(st)));

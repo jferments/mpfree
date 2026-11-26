@@ -191,6 +191,12 @@ pub struct Session {
     /// The audio tracks on the Song view's lanes (a short memory: the
     /// tests record no takes).
     pub tracks: audiotracks::TrackHost,
+    /// The waiting cues' needs last handed to the tracks and the looper,
+    /// and the loops on keep pitch last handed to the time engine (5d.4d),
+    /// as main.rs keeps them. Copy waits are off here unless a test turns
+    /// them on (`TimeHost::set_copy_waits`).
+    needs_rev: u64,
+    loop_keeps: [(u128, f64); mpfree_looper::MAX_LOOPS],
     /// What a snap is told of recorded audio, for a test that needs the
     /// audio tracks to hold recordings without recording one (None: the
     /// audio tracks' own answer).
@@ -434,6 +440,8 @@ impl Session {
             one_undo: crate::one_undo::OneUndo::default(),
             loop_group: crate::loop_group::LoopGroup::new(RATE),
             tracks: audiotracks::TrackHost::new(RATE, 2),
+            needs_rev: 0,
+            loop_keeps: [(0, 0.0); mpfree_looper::MAX_LOOPS],
             recorded_audio: None,
             music,
             synth,
@@ -2153,13 +2161,33 @@ impl Session {
         if let Some(line) = self.time.take_later_note() {
             self.out.note(&format!("time: {line}"));
         }
+        // The waiting cues' tempo copies, the loops' among them, and the
+        // loops on keep pitch (5b.4, 5d.4d), as main.rs.
+        let (time, looper) = (&mut self.time, &self.looper);
+        self.tracks.copy_answers(
+            |id| looper.loop_ready(id),
+            |key, ready| {
+                time.copies_ready(key, ready);
+            },
+        );
+        let keeps = self.looper.keeps();
+        if keeps != self.loop_keeps {
+            self.loop_keeps = keeps;
+            self.time
+                .set_loop_keeps(keeps.iter().copied().filter(|k| k.0 != 0).collect());
+        }
         // `|`, not `||`: both flags are taken.
         if self.time.take_changed() | self.tracks.take_changed() {
             self.tracks.keep_named(self.time.recordings());
-            self.out.show(ToUi::Time(Box::new(crate::time_state(
-                &self.time,
-                &self.tracks,
-            ))));
+            let st = crate::time_state(&self.time, &self.tracks);
+            if st.audio_waits.needs_rev != self.needs_rev {
+                self.needs_rev = st.audio_waits.needs_rev;
+                let loops = self.time.loop_needs();
+                self.tracks
+                    .hold_copies(&self.time.copy_needs(), &loops, self.time.project());
+                self.looper.launch_waits(loops.iter().map(|l| l.id));
+            }
+            self.out.show(ToUi::Time(Box::new(st)));
         } else {
             self.out.show(ToUi::Transport(self.time.info()));
         }
@@ -2654,6 +2682,10 @@ impl Session {
         if let Some(mut t) = o.time.take() {
             (t.metronome, t.click_gain) = (self.time.metronome, self.time.click_gain);
             std::mem::swap(&mut self.time, &mut *t);
+            // Told the waits' needs and the loops on keep pitch afresh,
+            // as main.rs (its copy waits stay off here, as they were).
+            self.needs_rev = 0;
+            self.loop_keeps = [(0, 0.0); mpfree_looper::MAX_LOOPS];
             o.time = Some(t);
             self.out.show(ToUi::Time(Box::new(self.time.state())));
         }
