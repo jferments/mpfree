@@ -41,6 +41,7 @@ impl Loop {
                     link: None,
                     shift: Shift::NONE,
                     bars: 0,
+                    tempos: NO_ACT.tempos,
                     txn: TransactionId::NONE,
                 });
                 self.slots[slot].leaving = true;
@@ -49,40 +50,69 @@ impl Loop {
         }
     }
 
+    /// Whether `c` (Undo or Redo) takes or brings back a tempo step,
+    /// which changes no audio: the loop plays with nothing under way that
+    /// Undo would call off first.
+    pub(crate) fn tempo_step(&self, c: Command) -> bool {
+        let top = match c {
+            Command::Undo if self.n_done > 0 => self.done[self.n_done - 1],
+            Command::Redo if self.n_undone > 0 => self.undone[self.n_undone - 1],
+            _ => return false,
+        };
+        top.kind == Kind::Tempo
+            && self.phase == Phase::Playing
+            && !self.od_open
+            && !self.merging
+            && !self.fitting
+            && !self.print_wait
+    }
+
+    /// How it follows the tempo from now on. Keep pitch switches to a
+    /// print as soon as it is there.
+    pub(crate) fn set_tempo(&mut self, t: LoopTempo) {
+        self.tempo = t;
+        if t.keep_pitch {
+            self.p_wrap = false;
+        }
+    }
+
     pub(crate) fn apply(&mut self, store: &mut Store, stats: &mut Stats, me: usize, c: Command) {
         self.mixing = true;
         // Commands that leave the layers' sound as it is keep the version
         // (and so the print); a merge sounds the same as its layers.
-        if !matches!(
-            c,
-            Command::Mute(_)
-                | Command::Solo(_)
-                | Command::SetOverdubs(_)
-                | Command::SetBars(_)
-                | Command::SetAfter(_)
-                | Command::SetTempo(_)
-                | Command::SetStarts(_)
-                | Command::SetClock(_)
-                | Command::FreeStop
-                | Command::FreePlay
-                | Command::UseReading
-                | Command::AbSeam(_)
-                | Command::AbMove(_)
-                | Command::Played(_)
-                | Command::StartsByEar(_)
-                | Command::TempoFromLoop(_)
-                | Command::TempoMeant(_)
-                | Command::SetSmartEnd(_)
-                | Command::SmartByEar(_)
-                | Command::SetFadeOld(_)
-                | Command::SetLatency(_)
-                | Command::SetLevel(_)
-                | Command::Merge
-                | Command::Fit
-                | Command::NewInput
-                | Command::ForgetRedo
-                | Command::RetireThrough(_)
-        ) {
+        // Undo or Redo of a tempo step leaves the sound as it is too.
+        if !self.tempo_step(c)
+            && !matches!(
+                c,
+                Command::Mute(_)
+                    | Command::Solo(_)
+                    | Command::SetOverdubs(_)
+                    | Command::SetBars(_)
+                    | Command::SetAfter(_)
+                    | Command::SetTempo(_)
+                    | Command::SetStarts(_)
+                    | Command::SetClock(_)
+                    | Command::FreeStop
+                    | Command::FreePlay
+                    | Command::UseReading
+                    | Command::AbSeam(_)
+                    | Command::AbMove(_)
+                    | Command::Played(_)
+                    | Command::StartsByEar(_)
+                    | Command::TempoFromLoop(_)
+                    | Command::TempoMeant(_)
+                    | Command::SetSmartEnd(_)
+                    | Command::SmartByEar(_)
+                    | Command::SetFadeOld(_)
+                    | Command::SetLatency(_)
+                    | Command::SetLevel(_)
+                    | Command::Merge
+                    | Command::Fit
+                    | Command::NewInput
+                    | Command::ForgetRedo
+                    | Command::RetireThrough(_)
+            )
+        {
             self.touch();
         }
         match c {
@@ -162,13 +192,24 @@ impl Loop {
             Command::SetOverdubs(o) => self.overdubs = o,
             Command::SetBars(b) => self.bars = b.filter(|&b| b > 0),
             Command::SetAfter(a) => self.after = a,
-            Command::SetTempo(t) => {
-                self.tempo = t;
-                // Keep pitch switches to a print as soon as it is there.
-                if t.keep_pitch {
-                    self.p_wrap = false;
-                }
+            // A loop playing takes it as a step Undo takes back (5d.4b,
+            // board 5a); one recording or empty only keeps it (a first
+            // pass starts on the default).
+            Command::SetTempo(t)
+                if t != self.tempo
+                    && self.phase == Phase::Playing
+                    && !self.od_open
+                    && self.layers() > 0 =>
+            {
+                self.n_undone = 0;
+                self.push_done(Act {
+                    kind: Kind::Tempo,
+                    tempos: [self.tempo, t],
+                    ..NO_ACT
+                });
+                self.set_tempo(t);
             }
+            Command::SetTempo(t) => self.set_tempo(t),
             Command::SetStarts(w) => {
                 self.starts = w;
                 if w == Starts::Bar {

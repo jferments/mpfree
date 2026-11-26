@@ -1275,6 +1275,90 @@ mod looper {
         });
     }
 
+    /// The picked loop's Tempo chip (audio tracks 5d.4b, board 5a): at
+    /// the tempo it was made at it says only its setting, Stretch; at
+    /// another, how far its copy is, then "same pitch at" once the copy
+    /// plays. A tap switches it to Repitch (the loop plays like tape, its
+    /// copy let go), says so on the hint line and in the log, and is a
+    /// step of its undo history: UNDO puts Stretch back, SHIFT + UNDO
+    /// Repitch again.
+    #[test]
+    fn the_tempo_chip_switches_stretch_and_repitch_and_undo_takes_it_back() {
+        use mpfree_looper::{Step, TempoFollow};
+        on_big_stack(|| {
+            let mut s = Session::new();
+            s.make_sounds();
+            s.press("header", "tab", "Looper");
+            s.button("PLAY").run_for(0.3);
+            record_a_loop(&mut s);
+            let own = s.time.info().bpm;
+            assert_ne!(own, 100.0);
+            s.run_for(0.1);
+            let chip = |s: &Session| smart_editor(s).tempo.clone().expect("the Tempo chip");
+            assert_eq!(
+                (chip(&s).follow, chip(&s).words.as_str()),
+                ("Stretch", ""),
+                "at its own tempo"
+            );
+            s.fx.extend(s.app.set_tempo_by_hand(100.0));
+            // Its copy is made on the stretch scheduler, then plays from its
+            // loop point.
+            let start = std::time::Instant::now();
+            while chip(&s).words != "same pitch at 100" {
+                let w = chip(&s).words;
+                assert!(
+                    w.starts_with("copy ") || w.is_empty(),
+                    "while the copy is made: {w}"
+                );
+                assert!(start.elapsed().as_secs() < 60, "no copy: {w}");
+                s.run_periods(1);
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+            assert!(status(&s).printed);
+            s.press("leditor", "tempo", "Tempo: Stretch");
+            assert_eq!(
+                s.hint(),
+                "Loop 1: Repitch plays it faster and higher at another tempo, like tape   \u{b7}   UNDO goes back"
+            );
+            assert!(s.until_said(
+                "looper: tempo: Repitch, like tape: its pitch goes with the tempo",
+                2.0
+            ));
+            let st = status(&s);
+            assert_eq!(st.tempo.follow, TempoFollow::Repitch);
+            assert!(matches!(steps(&s).last(), Some(Step::Tempo(_))));
+            // Like tape: its copy let go, its pitch with the tempo.
+            let start = std::time::Instant::now();
+            while status(&s).printed || chip(&s).follow != "Repitch" {
+                assert!(start.elapsed().as_secs() < 20, "still its copy");
+                s.run_periods(1);
+            }
+            let st = 12.0 * (100.0 / own).log2();
+            let way = if st < 0.0 { "down" } else { "up" };
+            assert_eq!(
+                chip(&s).words,
+                format!("{:.1} semitones {way} at 100", st.abs())
+            );
+            // UNDO and SHIFT + UNDO, each said, and done at once even
+            // while the loop is bounced for its copy at Stretch.
+            let until_follow = |s: &mut Session, want: TempoFollow| {
+                let start = std::time::Instant::now();
+                while status(s).tempo.follow != want {
+                    assert!(start.elapsed().as_secs() < 5, "not {want:?}");
+                    s.run_periods(1);
+                }
+            };
+            s.button("UNDO");
+            until_follow(&mut s, TempoFollow::Stretch);
+            assert!(s.until_said("looper: Undo: Tempo · Repitch taken back", 1.0));
+            s.button_with("SHIFT", "UNDO");
+            until_follow(&mut s, TempoFollow::Repitch);
+            assert!(s.until_said("looper: Redo: Tempo · Repitch again", 1.0));
+            assert!(matches!(steps(&s).last(), Some(Step::Tempo(_))));
+            s.button("STOP");
+        });
+    }
+
     /// A finger on loop `n`'s ring for `seconds`, then lifted.
     fn hold_ring(s: &mut Session, n: usize, seconds: f64) {
         let ring = at(s, "ldeck", "ring", n).rect;

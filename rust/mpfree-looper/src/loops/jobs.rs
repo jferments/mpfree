@@ -255,6 +255,7 @@ impl Loop {
             }),
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
         self.in_order += 1;
@@ -290,6 +291,7 @@ impl Loop {
             }),
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
         self.slots[l.slot as usize].leaving = true;
@@ -391,6 +393,7 @@ impl Loop {
             link: None,
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
         if std::mem::take(&mut self.fit_overdub) {

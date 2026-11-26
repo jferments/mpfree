@@ -18,7 +18,7 @@ use crate::looper_deck::{CaptureButton, Channel, DeckHead, LoopDeck, RingState, 
 use crate::looper_tab::{
     level_frac, level_text, AskButtons, Chip, ChipAct, ChipKind, Ctl, DropSpot, DropTo, EmptyLook,
     HistoryList, LayerDrag, LayerRow, LoopEditor, Pick, PointLook, PointPane, SmartChip, Strip,
-    ASK, BAR_CHOICES, EDITOR, LOOP_COLOURS, QLINKS, SEND_SHOW, SPEED_CHOICES,
+    TempoChip, TempoTone, ASK, BAR_CHOICES, EDITOR, LOOP_COLOURS, QLINKS, SEND_SHOW, SPEED_CHOICES,
 };
 use crate::looping::{
     bars_words_n, hand_moved, Edge, LoopSource, LoopWave, LooperView, Side, POINT_MS,
@@ -144,6 +144,18 @@ pub fn step_text(s: Step, layers: &[Option<LayerInfo>], rate: u32) -> String {
         }
         // Read as: the loop's length kept, its bars and the tempo changed.
         Step::Bars(b) => format!("Read as {}", crate::looping::bars_words_n(b)),
+        // The Tempo chip or a loop cell's Tempo rows (5d.4b).
+        Step::Tempo(t) => tempo_step_text(t).to_string(),
+    }
+}
+
+/// A tempo setting as the undo history names it (5d.4b).
+pub fn tempo_step_text(t: mpfree_looper::LoopTempo) -> &'static str {
+    use mpfree_looper::TempoFollow;
+    match (t.follow, t.keep_pitch) {
+        (TempoFollow::Repitch, _) => "Tempo · Repitch",
+        (TempoFollow::Stretch, false) => "Tempo · Stretch, on time",
+        (TempoFollow::Stretch, true) => "Tempo · Stretch, keep pitch",
     }
 }
 
@@ -514,6 +526,13 @@ impl LooperPage {
         self.transport = t;
         let v = self.view.clone();
         self.refresh_deck(ui, &v);
+        // The Tempo chip says what the loop does at the song's tempo.
+        let tempo = tempo_chip(&v, self.transport.bpm);
+        if let Some(e) = ui.get_mut::<LoopEditor>(EDITOR) {
+            if e.tempo != tempo {
+                e.tempo = tempo;
+            }
+        }
     }
 
     /// A pad played a sound of `group` ("Drums", "Bass", "Synth"): it
@@ -1833,6 +1852,10 @@ impl LooperPage {
                 e.chip = chip;
                 e.point = point;
             }
+            let tempo = tempo_chip(v, self.transport.bpm);
+            if e.tempo != tempo {
+                e.tempo = tempo;
+            }
             if e.title != title
                 || e.sub != sub
                 || e.colour != colour
@@ -2043,6 +2066,76 @@ fn live_place(v: &LooperView, wave: Option<&Arc<LoopWave>>) -> Option<(f32, usiz
 /// A length in frames as whole milliseconds, its size only.
 fn ms_of(frames: i64, rate: u32) -> i64 {
     (frames.unsigned_abs() as f64 * 1000.0 / f64::from(rate.max(1))).round() as i64
+}
+
+/// The picked loop's Tempo chip (5d.4b, board 5a), with the song at
+/// `song` BPM (a free loop goes by the free clock's): its setting, and
+/// what it does now. None while it holds no loop.
+pub(crate) fn tempo_chip(v: &LooperView, song: f64) -> Option<TempoChip> {
+    use mpfree_looper::TempoFollow;
+    let s = &v.status;
+    if !matches!(s.phase, Phase::Playing | Phase::Overdubbing) || s.frames == 0 || s.ticks <= 0 {
+        return None;
+    }
+    let now = match s.clock {
+        Clock::Free => v.free.map_or(song, |c| c.bpm),
+        Clock::Song => song,
+    };
+    // Its own tempo at its speed: where it plays sample for sample.
+    let sped = (s.frames as f64 * 2f64.powi(-i32::from(s.rate))).round() as i64;
+    let own = bpm_of(s.ticks, sped, v.rate);
+    let at = format!("at {}", mpfree_time_ui::view::tempo_short(now));
+    let follow = match s.tempo.follow {
+        TempoFollow::Stretch => "Stretch",
+        TempoFollow::Repitch => "Repitch",
+    };
+    let chip = |words: String, tone| {
+        Some(TempoChip {
+            follow,
+            words,
+            tone,
+        })
+    };
+    // At its own tempo (within a frame of its length): nothing to say.
+    let frames_now = sped as f64 * own / now.max(1.0);
+    if now <= 0.0 || (frames_now - sped as f64).abs() <= 1.0 {
+        return chip(String::new(), TempoTone::Good);
+    }
+    match s.tempo.follow {
+        TempoFollow::Repitch => {
+            let st = 12.0 * (now / own).log2();
+            let way = if st < 0.0 { "down" } else { "up" };
+            chip(
+                format!("{:.1} semitones {way} {at}", st.abs()),
+                TempoTone::Good,
+            )
+        }
+        TempoFollow::Stretch if s.printed => chip(format!("same pitch {at}"), TempoTone::Good),
+        TempoFollow::Stretch => match v.copy_making {
+            Some((n, p)) if n == v.selected => chip(
+                format!("copy {} %", (p * 100.0).floor() as u32),
+                TempoTone::Making,
+            ),
+            _ if v.copy_no_room[v.selected] => {
+                chip("no room for its copy".to_string(), TempoTone::Warn)
+            }
+            _ => chip("copy 0 %".to_string(), TempoTone::Making),
+        },
+    }
+}
+
+/// What a tap on the Tempo chip says (5d.4b): the loop, what its
+/// setting does at another tempo, and that UNDO goes back.
+pub(crate) fn tempo_told(n: usize, to: mpfree_looper::TempoFollow) -> String {
+    let does = match to {
+        mpfree_looper::TempoFollow::Stretch => {
+            "Stretch keeps the loop's pitch at another tempo, from a copy"
+        }
+        mpfree_looper::TempoFollow::Repitch => {
+            "Repitch plays it faster and higher at another tempo, like tape"
+        }
+    };
+    format!("Loop {}: {does}   ·   UNDO goes back", n + 1)
 }
 
 /// The tempo at which `ticks` of the song last `frames`.
@@ -3853,5 +3946,102 @@ mod tests {
             "not 0, as four quarters a bar made it"
         );
         assert_eq!(bars_of(2 * six_eight, six_eight), 2);
+    }
+
+    /// The Tempo chip (5d.4b, board 5a): the picked loop's setting, and
+    /// what it does at the song's tempo. Nothing to say at its own tempo;
+    /// on Stretch how far its copy is (only its own copy's progress), or
+    /// that there was no room for it, then "same pitch at" once it plays
+    /// its copy; on Repitch the semitones it moves. A free loop goes by the
+    /// free clock's tempo, and an empty loop has no chip.
+    #[test]
+    fn the_tempo_chip_says_what_the_loops_setting_does_at_the_tempo() {
+        use mpfree_looper::{Clock, FreeClock, LoopTempo, TempoFollow};
+        let (mut ui, mut page) = page();
+        let chip = |page: &mut LooperPage, ui: &mut Ui, v: &LooperView, bpm: f64| {
+            page.set_transport(
+                ui,
+                TransportInfo {
+                    state: State::Playing,
+                    bpm,
+                    ..TransportInfo::default()
+                },
+            );
+            page.update(ui, v, &Settings::default());
+            let e = ui.get::<LoopEditor>(EDITOR).unwrap();
+            e.tempo.clone().map(|c| (c.follow, c.words, c.tone))
+        };
+        let says = |follow, words: &str, tone| Some((follow, words.to_string(), tone));
+        let mut v = two_loops();
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 92.0),
+            says("Stretch", "", TempoTone::Good),
+            "at its own tempo"
+        );
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Stretch", "copy 0 %", TempoTone::Making)
+        );
+        v.copy_making = Some((0, 0.427));
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Stretch", "copy 42 %", TempoTone::Making)
+        );
+        v.copy_making = Some((1, 0.5));
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Stretch", "copy 0 %", TempoTone::Making),
+            "another loop's copy"
+        );
+        v.copy_making = None;
+        v.copy_no_room[0] = true;
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Stretch", "no room for its copy", TempoTone::Warn)
+        );
+        v.status.printed = true;
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Stretch", "same pitch at 120", TempoTone::Good)
+        );
+        // The song's tempo moving alone moves the words.
+        page.set_transport(
+            &mut ui,
+            TransportInfo {
+                state: State::Playing,
+                bpm: 100.5,
+                ..TransportInfo::default()
+            },
+        );
+        let e = ui.get::<LoopEditor>(EDITOR).unwrap();
+        assert_eq!(e.tempo.as_ref().unwrap().words, "same pitch at 100.5");
+        v.status.tempo = LoopTempo {
+            follow: TempoFollow::Repitch,
+            keep_pitch: false,
+        };
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Repitch", "4.6 semitones up at 120", TempoTone::Good)
+        );
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 80.0),
+            says("Repitch", "2.4 semitones down at 80", TempoTone::Good)
+        );
+        // A free loop at the free clock's tempo, whatever the song's.
+        v.status.clock = Clock::Free;
+        v.free = Some(FreeClock::stopped(
+            92.0,
+            v.rate,
+            mpfree_transport::time::Meter::default(),
+            0,
+        ));
+        assert_eq!(
+            chip(&mut page, &mut ui, &v, 120.0),
+            says("Repitch", "", TempoTone::Good)
+        );
+        // An empty loop: no chip.
+        v.selected = 4;
+        v.status = v.loops[4];
+        assert_eq!(chip(&mut page, &mut ui, &v, 120.0), None);
     }
 }

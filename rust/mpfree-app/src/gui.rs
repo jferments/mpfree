@@ -9263,6 +9263,23 @@ impl Player {
                     out.push(FromUi::LoopSnap(snap))
                 }
                 LoopAct::Side(side, keep) => out.push(FromUi::LoopSide(side, keep)),
+                // The Tempo chip (5d.4b, board 5a): Stretch and Repitch, a
+                // step UNDO takes back; the line says what it does now.
+                LoopAct::Tempo => {
+                    use mpfree_looper::TempoFollow;
+                    let t = self.looper.status.tempo;
+                    let follow = match t.follow {
+                        TempoFollow::Stretch => TempoFollow::Repitch,
+                        TempoFollow::Repitch => TempoFollow::Stretch,
+                    };
+                    out.push(FromUi::LoopCommand(mpfree_looper::Command::SetTempo(
+                        mpfree_looper::LoopTempo { follow, ..t },
+                    )));
+                    self.tell(&crate::looper_page::tempo_told(
+                        self.looper.selected,
+                        follow,
+                    ));
+                }
                 LoopAct::Ab(on) => out.push(FromUi::LoopAb(on)),
                 LoopAct::Move(a) => out.push(FromUi::LoopMove(a)),
                 LoopAct::PointView(open) => out.push(FromUi::LoopPointView(open)),
@@ -23956,6 +23973,14 @@ fn looper_screen(fonts: Fonts, picked: usize, jam: bool) -> Result<Player, Strin
     }
     if let Some(l) = v.layers[2].as_mut() {
         l.level = 10f32.powf(-6.0 / 20.0);
+    }
+    if !jam {
+        // Made at 92 and heard at 120: each loop with sound plays its copy
+        // at the tempo (the Tempo chip's "same pitch at 120", 5d.4b).
+        for l in v.loops.iter_mut().filter(|l| l.frames > 0) {
+            l.printed = true;
+        }
+        v.status.printed = v.status.frames > 0;
     }
     if picked > 1 {
         v.selected = picked;

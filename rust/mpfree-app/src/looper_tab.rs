@@ -177,6 +177,9 @@ pub enum LoopAct {
     LayerListen(usize),
     /// One of the panel's controls tapped.
     Strip(Ctl),
+    /// The picked loop's Tempo chip (5d.4b): Stretch and Repitch, a step
+    /// UNDO takes back.
+    Tempo,
     /// A control drawn faint (it can't work now) was tapped: the screen
     /// says why in place.
     Faint(Ctl),
@@ -235,6 +238,30 @@ pub struct SmartChip {
     /// The button's label, what it does, and whether it is filled with
     /// the accent (Snap) or outlined (Use my tap, Use my press, Read as).
     pub action: (String, ChipAct, bool),
+}
+
+/// The picked loop's Tempo chip on its line (audio tracks 5d.4b, board
+/// 5a): how it follows the song's tempo, and what that does now. A tap
+/// steps Stretch and Repitch, one step UNDO takes back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TempoChip {
+    /// "Stretch" or "Repitch".
+    pub follow: &'static str,
+    /// "same pitch at 92", "4.6 semitones down at 92", "copy 40 %", or
+    /// nothing at the tempo it was made at.
+    pub words: String,
+    pub tone: TempoTone,
+}
+
+/// The ink of the Tempo chip's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TempoTone {
+    /// What it does now: its pitch kept, or Repitch's move.
+    Good,
+    /// Its copy is being made.
+    Making,
+    /// Its copy had no room.
+    Warn,
 }
 
 /// What a button under the loop point view's windows does.
@@ -974,8 +1001,17 @@ pub struct LoopEditor {
     /// The wheel has picked layer `k` up and points at `drops[at]` (None:
     /// back in its place).
     wheel: Option<(usize, Option<usize>)>,
-    /// Smart loop end's chip, after the loop's length.
+    /// Smart loop end's chip, after the loop's length (and the Tempo
+    /// chip).
     pub chip: Option<SmartChip>,
+    /// The Tempo chip, after the loop's length (5d.4b); None on an empty
+    /// loop.
+    pub tempo: Option<TempoChip>,
+    /// Where the Tempo chip was drawn (it follows the length).
+    tempo_at: RefCell<Option<Rect>>,
+    /// The finger on the Tempo chip: it switches as the finger lifts on
+    /// it (layout spec 1a), so a slide off calls it off.
+    tempo_finger: Option<u64>,
     /// The loop point view's contents, while there is something to show.
     pub point: Option<PointLook>,
     /// The loop point view shows in the lanes' place.
@@ -1024,6 +1060,9 @@ impl Default for LoopEditor {
             press: None,
             wheel: None,
             chip: None,
+            tempo: None,
+            tempo_at: RefCell::new(None),
+            tempo_finger: None,
             point: None,
             point_open: false,
             chip_at: RefCell::new(None),
@@ -1820,6 +1859,69 @@ pub(crate) fn play_icon(cx: &mut PaintCx, x: f32, y: f32, h: f32, c: Color) {
     s.draw(cx.canvas, c);
 }
 
+/// The Tempo chip from `x`, ending by `right`, on the header `h` (board
+/// 5a): "Tempo", the setting in the accent, and its words in their ink,
+/// the words left out if they don't fit (nothing if the rest doesn't).
+/// Where it went, for a finger.
+fn paint_tempo(cx: &mut PaintCx, c: &TempoChip, x: i32, right: i32, h: Rect) -> Option<Rect> {
+    let t = cx.theme.clone();
+    let lw = cx.measure(FontId::Sans, 14.0, "Tempo");
+    let fw = cx.measure(FontId::Bold, 14.0, c.follow);
+    let ww = if c.words.is_empty() {
+        0
+    } else {
+        cx.measure(FontId::Sans, 12.5, &c.words)
+    };
+    let base = 14 + lw + 8 + fw + 14;
+    let with_words = base + 8 + ww;
+    let w = if !c.words.is_empty() && x + with_words <= right {
+        with_words
+    } else if x + base <= right {
+        base
+    } else {
+        return None;
+    };
+    let chip = Rect::new(x, h.y + 2, w, 32);
+    cx.canvas.fill_round_rect(chip, t.round(8), t.raised);
+    cx.canvas.stroke_round_rect(chip, t.round(8), 1, t.accent);
+    let mut at = chip.x + 14;
+    cx.text(
+        FontId::Sans,
+        14.0,
+        Rect::new(at, chip.y, lw + 2, chip.h),
+        Align::Left,
+        t.text_dim,
+        "Tempo",
+    );
+    at += lw + 8;
+    cx.text(
+        FontId::Bold,
+        14.0,
+        Rect::new(at, chip.y, fw + 2, chip.h),
+        Align::Left,
+        t.readable(t.accent, t.raised),
+        c.follow,
+    );
+    at += fw + 8;
+    if w == with_words {
+        let ink = match c.tone {
+            TempoTone::Good => t.good,
+            TempoTone::Making => t.accent,
+            TempoTone::Warn => t.warn,
+        };
+        cx.text(
+            FontId::Sans,
+            12.5,
+            Rect::new(at, chip.y, ww + 2, chip.h),
+            Align::Left,
+            t.readable(ink, t.raised),
+            &c.words,
+        );
+    }
+    // A finger has the header's height.
+    Some(Rect::new(chip.x, h.y, chip.w, h.h))
+}
+
 /// Listen's button: ▶ Listen, or Stop lit while it plays.
 fn listen_button(cx: &mut PaintCx, b: Rect, works: bool, on: bool) {
     let t = cx.theme.clone();
@@ -2174,12 +2276,26 @@ impl LoopEditor {
             t.text_dim,
             &self.sub,
         );
-        // Smart loop end's chip, after the length.
+        // The Tempo chip after the length, then Smart loop end's, which
+        // is wanted whole while it is there: the Tempo chip's words give
+        // way to it first.
         let sw = cx.measure(FontId::Sans, 14.0, &self.sub).min(sub_w);
+        let (whole, least) = self.chip.as_ref().map_or((0, 0), |c| {
+            let bw = cx.measure(FontId::Bold, 14.0, &c.action.0) + 28;
+            let ww = cx.measure(FontId::Bold, 14.0, &c.words);
+            (31 + ww + bw + 10, 31 + 24 + bw + 10)
+        });
+        let tempo = self.tempo.as_ref().and_then(|c| {
+            let x = sub_x + sw + 12;
+            paint_tempo(cx, c, x, right - 12 - whole, h)
+                .or_else(|| paint_tempo(cx, c, x, right - 12 - least, h))
+        });
+        *self.tempo_at.borrow_mut() = tempo;
+        let from = tempo.map_or(sub_x + sw + 10, |r| r.right() + 10);
         let at = self
             .chip
             .as_ref()
-            .and_then(|c| self.paint_chip(cx, c, sub_x + sw + 10, right - 12, h));
+            .and_then(|c| self.paint_chip(cx, c, from, right - 12, h));
         *self.chip_at.borrow_mut() = at;
         // Listen: the loop alone while the music is stopped. A free loop
         // has the free loops' Stop or Play there instead.
@@ -3136,6 +3252,9 @@ impl Widget for LoopEditor {
             Target::tap("send", 0, "Send", p.send).disabled_if(!self.has_sound),
             Target::tap("clear", 0, "Clear", p.clear).disabled_if(!self.has_sound),
         ]);
+        if let (Some(c), Some(r)) = (&self.tempo, *self.tempo_at.borrow()) {
+            out.push(Target::tap("tempo", 0, format!("Tempo: {}", c.follow), r));
+        }
         if let (Some(c), Some((words, act))) = (&self.chip, *self.chip_at.borrow()) {
             out.push(Target::tap("chip", 0, c.words.clone(), words));
             out.push(Target::tap("chip-act", 0, c.action.0.clone(), act));
@@ -3413,6 +3532,13 @@ impl Widget for LoopEditor {
                     };
                     self.acts.push(act);
                     return Some(EventKind::Tab(2));
+                }
+                // The Tempo chip: Stretch and Repitch, a step a tap, on
+                // the lift.
+                let tempo_at = *self.tempo_at.borrow();
+                if self.tempo.is_some() && tempo_at.is_some_and(|r| r.contains(x, y)) {
+                    self.tempo_finger = Some(finger);
+                    return None;
                 }
                 // Smart loop end's chip: the words open or close the loop
                 // point view, the button does what it says.
@@ -3743,6 +3869,15 @@ impl Widget for LoopEditor {
             }
             Touch::Move => None,
             Touch::Up | Touch::Cancel => {
+                if self.tempo_finger == Some(finger) {
+                    self.tempo_finger = None;
+                    let on = (*self.tempo_at.borrow()).is_some_and(|r| r.contains(x, y));
+                    if phase == Touch::Up && on && self.tempo.is_some() {
+                        self.acts.push(LoopAct::Tempo);
+                        return Some(EventKind::Tab(12));
+                    }
+                    return None;
+                }
                 if self.feedback.is_some_and(|f| f.0 == finger) {
                     self.feedback = None;
                     return None;
@@ -4069,6 +4204,78 @@ mod tests {
         tap(ui, x, y);
         ui.paint(&mut SoftCanvas::new(W, H));
         acts(ui)
+    }
+
+    /// The Tempo chip (5d.4b, board 5a) on the picked loop's line, after
+    /// its length and before smart loop end's chip, which stays whole: the
+    /// Tempo chip's words give way first. A tap is a Tempo act (Stretch
+    /// and Repitch in turn), on the lift; with no loop there is no chip.
+    #[test]
+    fn the_tempo_chip_sits_before_the_smart_chip_and_a_tap_switches_it() {
+        let tempo = |words: &str| {
+            Some(TempoChip {
+                follow: "Stretch",
+                words: words.into(),
+                tone: TempoTone::Making,
+            })
+        };
+        let mut ui = page_of(
+            EDITOR,
+            LoopEditor {
+                sub: "4 bars · 92 BPM".into(),
+                tempo: tempo("copy 42 %"),
+                ..smart_editor()
+            },
+        );
+        let t = target(&ui, "tempo", 0).expect("the Tempo chip");
+        assert_eq!(t.label, "Tempo: Stretch");
+        let chip = target(&ui, "chip", 0).expect("smart loop end's chip");
+        assert!(t.rect.right() <= chip.rect.x, "Tempo, then smart loop end");
+        assert_eq!(chip.label, "48 ms late");
+        let p = LoopEditor::parts(ui.rect_of(EDITOR).unwrap());
+        let act = target(&ui, "chip-act", 0).unwrap();
+        assert!(act.rect.right() <= p.listen.x - 12, "clear of Listen");
+        assert_eq!(tap_target(&mut ui, "tempo", 0), vec![LoopAct::Tempo]);
+        // It switches as the finger lifts on it (layout spec 1a): nothing
+        // as it lands, and a finger that slides off and lifts, or is
+        // called off, switches nothing.
+        let (x, y) = t.centre();
+        assert_eq!(ui.touch(1, Touch::Down, x, y).map(|e| e.kind), None);
+        ui.paint(&mut SoftCanvas::new(W, H));
+        assert!(acts(&mut ui).is_empty(), "nothing as it lands");
+        ui.touch(1, Touch::Move, x, y + 200);
+        ui.touch(1, Touch::Up, x, y + 200);
+        ui.paint(&mut SoftCanvas::new(W, H));
+        assert!(acts(&mut ui).is_empty(), "slid off");
+        ui.touch(1, Touch::Down, x, y);
+        ui.touch(1, Touch::Cancel, x, y);
+        ui.paint(&mut SoftCanvas::new(W, H));
+        assert!(acts(&mut ui).is_empty(), "called off");
+        // At its own tempo it says its setting alone, narrower.
+        let ui = page_of(
+            EDITOR,
+            LoopEditor {
+                sub: "4 bars · 92 BPM".into(),
+                tempo: tempo(""),
+                ..smart_editor()
+            },
+        );
+        assert!(target(&ui, "tempo", 0).unwrap().rect.w < t.rect.w);
+        // Long words give way to smart loop end's chip, which stays whole.
+        let ui = page_of(
+            EDITOR,
+            LoopEditor {
+                sub: "4 bars · 92 BPM".into(),
+                tempo: tempo(&"no room for its copy ".repeat(8)),
+                ..smart_editor()
+            },
+        );
+        let short = target(&ui, "tempo", 0).expect("the setting alone");
+        assert!(short.rect.w < t.rect.w);
+        assert!(target(&ui, "chip", 0).is_some());
+        // No loop: no chip.
+        let ui = page_of(EDITOR, editor(3));
+        assert!(target(&ui, "tempo", 0).is_none());
     }
 
     #[test]

@@ -61,6 +61,9 @@ struct PrintWork {
     frames: usize,
     job: PrintJob,
     done: Sender<FromPrinter>,
+    /// How far it has got (`f32` bits), for the Tempo chip's "copy 40 %"
+    /// (5d.4b).
+    progress: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl PrintWork {
@@ -71,7 +74,12 @@ impl PrintWork {
 
 impl sched::Work for PrintWork {
     fn step(&mut self, frames: usize) -> bool {
-        self.job.run(frames)
+        let done = self.job.run(frames);
+        self.progress.store(
+            self.job.progress().to_bits(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        done
     }
 
     fn progress(&self) -> f32 {
@@ -251,6 +259,8 @@ pub struct Printer {
     pub no_room: u64,
     /// A save the worker made room for.
     pub(crate) sized: Option<Saved>,
+    /// How far the print under way has got on the scheduler (`f32` bits).
+    progress: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Printer {
@@ -264,6 +274,8 @@ impl Printer {
     pub(crate) fn on(rate: u32, sched: Option<Sched>) -> Printer {
         let budget = sched.as_ref().map_or_else(Budget::shared, Sched::budget);
         let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let progress = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let told = Arc::clone(&progress);
         let (tx, jobs) = channel::<ToPrinter>();
         let (done, rx) = channel();
         let spawned = std::thread::Builder::new()
@@ -283,11 +295,13 @@ impl Printer {
                             match PrintJob::new(&b, rate, frames) {
                                 Ok(job) => {
                                     drop(b);
+                                    told.store(0, std::sync::atomic::Ordering::Relaxed);
                                     let work = PrintWork {
                                         n,
                                         frames,
                                         job,
                                         done: done.clone(),
+                                        progress: Arc::clone(&told),
                                     };
                                     let s = sched.get_or_insert_with(Sched::shared);
                                     s.submit(
@@ -347,7 +361,24 @@ impl Printer {
             failed: 0,
             no_room: 0,
             sized: None,
+            progress,
         }
+    }
+
+    /// The print under way, if any: its loop and how far it has got, 0
+    /// while its loop is bounced (the Tempo chip's "copy 40 %", 5d.4b).
+    pub(crate) fn making(&self) -> Option<(usize, f32)> {
+        let p = if self.bouncing {
+            0.0
+        } else {
+            f32::from_bits(self.progress.load(std::sync::atomic::Ordering::Relaxed)).clamp(0.0, 1.0)
+        };
+        self.doing.map(|d| (d.n, p))
+    }
+
+    /// Loop `n`'s print had no room in the budget, and waits for room.
+    pub(crate) fn no_room_for(&self, n: usize) -> bool {
+        self.skip.get(n).is_some_and(Option::is_some)
     }
 
     pub(crate) fn send(&self, m: ToPrinter) {
@@ -502,6 +533,7 @@ impl Printer {
                                     version: s.version,
                                     priority,
                                 });
+                                self.progress.store(0, std::sync::atomic::Ordering::Relaxed);
                                 self.bouncing = true;
                                 self.report(looper);
                             }

@@ -127,6 +127,18 @@ impl LoopHost {
         self.steps_left = 0;
         let s = self.looper.status();
         let moved = self.moved_text(c, &s);
+        let history = self.looper.history();
+        let tempo_top = |c: Command| {
+            match c {
+                Command::Undo => history.done().last(),
+                Command::Redo => history.redo().first(),
+                _ => None,
+            }
+            .and_then(|s| match *s {
+                Step::Tempo(t) => Some(t),
+                _ => None,
+            })
+        };
         let what = match (c, s.phase) {
             (Command::Undo | Command::Redo, Phase::Playing) if moved.is_some() => {
                 moved.unwrap_or_default()
@@ -205,6 +217,15 @@ impl LoopHost {
             }
             (Command::Undo, Phase::Overdubbing) => {
                 "Undo: the overdub in progress fades out".to_string()
+            }
+            // A Tempo step (5d.4b).
+            (Command::Undo | Command::Redo, Phase::Playing) if tempo_top(c).is_some() => {
+                let step = crate::looper_page::tempo_step_text(tempo_top(c).expect("above"));
+                if c == Command::Undo {
+                    format!("Undo: {step} taken back")
+                } else {
+                    format!("Redo: {step} again")
+                }
             }
             (Command::Undo, Phase::Playing) if s.layers > 1 => {
                 format!("Undo: layer {} fades out", s.layers)

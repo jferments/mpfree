@@ -89,6 +89,7 @@ impl Loop {
             link: None,
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
 

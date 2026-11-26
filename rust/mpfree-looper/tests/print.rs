@@ -271,7 +271,8 @@ fn fit_session(period: usize) -> (Rig, Vec<u64>) {
     r.run(f, &silence);
     let h = r.l.history();
     assert!(
-        matches!(h.done(), [Step::Fit(_), Step::Overdub(_)]),
+        // Keep pitch, set as the loop was recorded, is a step too.
+        matches!(h.done(), [Step::Tempo(_), Step::Fit(_), Step::Overdub(_)]),
         "{h:?}"
     );
     marks.push(r.frame);
@@ -613,5 +614,83 @@ fn keep_pitch_and_repitch_are_the_loops_and_a_new_first_pass_forgets_them() {
     r.cmd(L::Record);
     r.run(r.frame + 3 * SLOW_BAR as u64, &sine);
     assert_eq!(r.l.status().phase, Phase::Playing);
+    assert_eq!(r.l.status().tempo, LoopTempo::default());
+}
+
+/// The tempo setting is a step on the loop's history (5d.4b, board 5a's
+/// "one step UNDO takes back"): Undo puts the setting before it back,
+/// Redo the one it set, and the sound and layers stay. The same setting
+/// again makes no step; an empty loop only keeps it.
+#[test]
+fn the_tempo_setting_is_a_step_undo_takes_back() {
+    let mut r = Rig::new(128);
+    let rep = LoopTempo {
+        follow: TempoFollow::Repitch,
+        keep_pitch: false,
+    };
+    // Empty: kept, no step.
+    r.cmd(L::SetTempo(rep));
+    r.run(r.frame + 128, &silence);
+    assert_eq!(r.l.history().done(), &[]);
+    recorded_keeping(&mut r, false);
+    let (v, layers) = (r.l.status().version, r.l.status().layers);
+    let steps = r.l.history().done().len();
+    r.cmd(L::SetTempo(rep));
+    r.run(r.frame + 128, &silence);
+    let h = r.l.history();
+    assert_eq!(h.done().len(), steps + 1);
+    assert_eq!(h.done().last(), Some(&Step::Tempo(rep)));
+    assert_eq!(r.l.status().tempo, rep);
+    // The same again: no step.
+    r.cmd(L::SetTempo(rep));
+    r.run(r.frame + 128, &silence);
+    assert_eq!(r.l.history().done().len(), steps + 1);
+    // It is on the one UNDO across the engines, with its transaction.
+    let (mut done, mut redo) = (Vec::new(), Vec::new());
+    r.l.loop_steps(0, &mut done, &mut redo);
+    let last = done.last().copied().unwrap();
+    assert_eq!(last.step, Some(Step::Tempo(rep)));
+    assert!(last.txn.is_some());
+    r.cmd(L::Undo);
+    r.run(r.frame + 4 * FADE as u64, &silence);
+    let s = r.l.status();
+    assert_eq!(s.tempo, LoopTempo::default());
+    assert_eq!((s.version, s.layers), (v, layers), "the sound is as it was");
+    assert_eq!(r.l.history().redo(), &[Step::Tempo(rep)]);
+    r.cmd(L::Redo);
+    r.run(r.frame + 4 * FADE as u64, &silence);
+    assert_eq!(r.l.status().tempo, rep);
+    r.l.loop_steps(0, &mut done, &mut redo);
+    assert_eq!(
+        done.last().unwrap().txn,
+        last.txn,
+        "Redo keeps its transaction"
+    );
+    // While the loop is bounced for a print (which holds every other
+    // command back), its Undo and Redo go at once: they change no audio.
+    let frames = r.l.loop_status(0).unwrap().frames;
+    r.l.bounce_print(0, Vec::with_capacity(2 * frames)).unwrap();
+    r.cmd(L::Undo);
+    r.run(r.frame + 128, &silence);
+    assert!(
+        r.l.bounce_progress().is_some_and(|p| p < 1.0),
+        "still bouncing"
+    );
+    assert_eq!(r.l.status().tempo, LoopTempo::default());
+    r.cmd(L::Redo);
+    r.run(r.frame + 128, &silence);
+    assert!(
+        r.l.bounce_progress().is_some_and(|p| p < 1.0),
+        "still bouncing"
+    );
+    assert_eq!(r.l.status().tempo, rep);
+    while r.l.bounce_progress().is_some_and(|p| p < 1.0) {
+        let f = r.frame + r.period as u64;
+        r.run(f, &silence);
+    }
+    assert_eq!(r.l.take_bounce().expect("bounced").version, v);
+    // Undo twice: back past it to the layers' steps, the tempo before.
+    r.cmd(L::Undo);
+    r.run(r.frame + 4 * FADE as u64, &silence);
     assert_eq!(r.l.status().tempo, LoopTempo::default());
 }

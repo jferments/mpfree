@@ -48,7 +48,7 @@ impl Loop {
     /// Whether undoing or redoing `a` can bring back `slot`'s layer.
     pub(crate) fn brings_back(&self, a: &Act, slot: usize) -> bool {
         match a.kind {
-            Kind::Edit | Kind::Snap | Kind::Bars => false,
+            Kind::Edit | Kind::Snap | Kind::Bars | Kind::Tempo => false,
             Kind::Overdub | Kind::Delete | Kind::Added => a.slot as usize == slot,
             Kind::Merge | Kind::Fit => {
                 let kept = &self.shapes[a.index as usize];
@@ -199,7 +199,11 @@ impl Loop {
             }
             _ if self.capture.is_some() => true,
             // Everything waits for a bounce (Clear stops it) and a load
-            // (Clear calls it off).
+            // (Clear calls it off); but a tempo step's Undo or Redo, which
+            // changes no audio, needn't wait for a bounce.
+            Queued::Loop(c) if self.bouncing && !self.loading && self.tempo_step(c) => {
+                self.fading() || self.clearing || self.xf > 0 || self.swapping
+            }
             _ if self.bouncing || self.loading => true,
             // A layer copying in: Undo calls it off; the rest waits, as it
             // does while one of the loop's layers is copied out.

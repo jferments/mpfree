@@ -96,6 +96,7 @@ gap leditor/layer-listen leditor/layer-solo 6 8 # before the touch audit (25 Nov
 gap leditor/listen leditor/nudge 7 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap leditor/make-song leditor/nudge 7 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap leditor/nudge leditor/send 7 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+gap leditor/nudge leditor/tempo 6 8 # the Tempo chip (audio tracks 5d.4b, board 5a) sits in the loop's header row over the ruler's nudge strip, as Listen, Send and the smart chip beside it; moves with them when its screen is redone
 gap leditor/point-nudge leditor/point-window 4 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap make-phrase/sheet-row-less make-phrase/sheet-row-more 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap make-style/style-plan-less make-style/style-plan-more 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
@@ -519,6 +520,7 @@ size leditor/source 40 normal # before the touch audit (25 Nov 2026 baseline); u
 size leditor/speed 40 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size leditor/starts 40 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size leditor/sync 40 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+size leditor/tempo 36 normal # the Tempo chip (audio tracks 5d.4b, board 5a) is the loop's header row's height, as Listen, Send, Clear and the smart chip beside it; grows with them when its screen is redone (it acts on the lift)
 size leditor/then 40 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size leditor/trim-end 10 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size leditor/trim-start 10 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone

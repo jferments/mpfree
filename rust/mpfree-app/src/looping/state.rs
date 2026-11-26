@@ -281,6 +281,8 @@ impl LoopHost {
             song: self.song_button(),
             ids: self.on_tracks.ids(),
             unsaved: std::array::from_fn(|n| self.unsaved_layers(n) > 0),
+            copy_making: self.printer.making(),
+            copy_no_room: std::array::from_fn(|n| self.printer.no_room_for(n)),
         }
     }
 }
