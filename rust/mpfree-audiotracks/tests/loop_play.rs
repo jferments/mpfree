@@ -58,6 +58,7 @@ fn ones(frames: usize) -> TakeFile {
         path: None,
         audio: vec![1.0; 2 * frames],
         varied: false,
+        stretched: None,
     }
 }
 

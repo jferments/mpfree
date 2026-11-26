@@ -47,10 +47,11 @@ use mpfree_stretch::sched;
 
 use super::{AudioHost, FromWorker, ToWorker};
 use crate::clips::ClipRegion;
+use crate::copies::{CopyJob, CopyKey, CopySpec, Ends};
 use crate::files::{FileView, RenderFile};
 use crate::render::{changed, Dep, Provenance, Range, Read, RenderDesc, Runs, Source};
 use crate::save::TakeFile;
-use crate::{Command, FollowTempo, RecordingId, Region, TakeInfo, MAX_TRACKS};
+use crate::{Command, FollowTempo, RecordingId, Region, Stretched, TakeInfo, MAX_TRACKS};
 use mpfree_transport::time::{TempoMap, Tick};
 
 /// The scheduler's kind for the tracks' renders.
@@ -131,6 +132,46 @@ impl RunRefused {
     }
 }
 
+/// Why a region's stretch can't be committed (phase 6.1.4), before
+/// anything starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StretchRefused {
+    /// No region plays there.
+    NoRegion,
+    /// It isn't on Stretch, has no made-at tempo, or plays at the tempo it
+    /// was made at: there is no stretch to commit.
+    NoStretch,
+    /// The tempo is further from the one it was made at than a stretch
+    /// goes (it plays Repitch there).
+    TooFar,
+    /// The song's tempo changes over it: committed audio keeps one tempo.
+    TempoChanges,
+    /// Its take is recording, isn't here, or plays from its file.
+    NotInMemory,
+    /// The host has no lasting number for its track.
+    NoTrack,
+}
+
+impl StretchRefused {
+    /// Why, in a musician's words, after the thing's name and a colon.
+    pub fn words(self) -> &'static str {
+        match self {
+            StretchRefused::NoRegion => "no region plays there",
+            StretchRefused::NoStretch => {
+                "it isn't on Stretch away from the tempo it was made at: there's no stretch to commit"
+            }
+            StretchRefused::TooFar => {
+                "the tempo is further from its own than a stretch goes, so it plays Repitch"
+            }
+            StretchRefused::TempoChanges => {
+                "the tempo changes over it: commit its stretch where the tempo holds"
+            }
+            StretchRefused::NotInMemory => "its take is recording or plays from its file",
+            StretchRefused::NoTrack => "its track isn't ready yet",
+        }
+    }
+}
+
 /// Where a run plays: on the song, along its tempo map as it is now; or a
 /// clip's, at its own tempo, with frames it rings on for past its end.
 #[derive(Clone, Copy, Debug)]
@@ -164,6 +205,14 @@ pub enum RenderOutcome {
         rec: RecordingId,
         song: bool,
     },
+    /// A region's stretch committed (phase 6.1.4): take `take`, recording
+    /// `rec`, is in. On the song (`song`) the region plays it, as one undo
+    /// step; for a clip it is the app's to put in the clip.
+    Stretched {
+        take: u16,
+        rec: RecordingId,
+        song: bool,
+    },
     /// What it read changed under it, as said: nothing committed; its file
     /// is kept, a recording no lane plays (in Recordings from the next
     /// start).
@@ -193,8 +242,11 @@ pub enum RenderFailure {
     /// Nothing plays its source any more.
     NothingPlaysIt,
     /// The song's tempo changed under a run on Off (whose frames it
-    /// renders along the tempo as it was).
+    /// renders along the tempo as it was), or under a stretch being
+    /// committed (made for the tempo as it was).
     Tempo,
+    /// The stretch couldn't be made from its recording.
+    Stretch,
 }
 
 /// What a render leaves for the worker to drop: the audio thread never
@@ -202,9 +254,10 @@ pub enum RenderFailure {
 pub(super) struct Leftovers {
     pub desc: Option<RenderDesc>,
     pub prov: Option<Provenance>,
-    /// A consolidated run's regions, held only to be dropped on the worker.
+    /// What it rendered from (a run's regions, a stretch's job), held
+    /// only to be dropped on the worker.
     #[allow(dead_code)]
-    pub run: Option<Box<Consolidate>>,
+    pub what: Option<What>,
     /// Held only to be dropped on the worker.
     #[allow(dead_code)]
     pub name: Option<String>,
@@ -218,7 +271,7 @@ impl Leftovers {
         Leftovers {
             desc: None,
             prov: None,
-            run: None,
+            what: None,
             name: None,
             path: None,
             audio,
@@ -237,7 +290,7 @@ impl Leftovers {
     /// nothing to drop, a run its regions.
     fn of(desc: RenderDesc, what: What) -> Leftovers {
         Leftovers {
-            run: what.run(),
+            what: Some(what),
             ..Leftovers::desc(desc)
         }
     }
@@ -286,19 +339,98 @@ pub struct Consolidate {
     pub fitted: usize,
 }
 
+/// A region's stretch to commit (phase 6.1.4, Commit stretch): what
+/// [`AudioHost::commit_stretch`] renders and commits. The copy the region
+/// plays at the tempo now becomes a recording made at that tempo, and the
+/// region plays it from the copy's frame where it starts. Made off the
+/// audio thread ([`AudioHost::stretch_job`],
+/// [`AudioHost::clip_stretch_job`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitStretch {
+    /// The engine track it is for: its take's.
+    pub track: usize,
+    /// The region as it is now (a clip's on its own ticks from 0).
+    pub region: Region,
+    /// The copy it plays at the tempo now, which the render makes again
+    /// from the same frames, the stretch being the same every time.
+    pub key: CopyKey,
+    /// Its take's channels.
+    pub channels: usize,
+    /// The region made of the render (its take to come): its place, gain,
+    /// fades and how it follows the tempo, from the copy's frame where it
+    /// starts, made at the tempo now, played forwards.
+    pub made: Region,
+    /// How the render lies on the region's recording, for Stretch from the
+    /// original.
+    pub stretched: Stretched,
+    /// On the song: it plays the render in the same undo step as its take
+    /// comes in. Else a clip's, for the app.
+    pub song: bool,
+}
+
+impl CommitStretch {
+    /// The job for `r` (of take `take`, `channels` channels, in recording
+    /// `rec`) playing the copy `key` at a steady tempo: its new region and
+    /// how the render lies on the recording.
+    fn of(track: usize, r: Region, key: CopyKey, channels: usize, song: bool) -> CommitStretch {
+        let tempo = f64::from_bits(key.tempo);
+        let lead = CopySpec::lead(&key);
+        let phase = f64::from(r.phase);
+        // The copy's frame `y` is the recording's frame `src + phase +
+        // (y - lead - phase) * speed` on an edged copy; a wrapped one is
+        // the loop from `src`, its `src_len` frames over its `out`.
+        let speed = match key.ends {
+            Ends::Edges => key.speed(),
+            Ends::Wrapped => key.src_len as f64 / key.out as f64,
+        };
+        let at = match key.ends {
+            Ends::Edges => r.src as f64 + phase - (lead as f64 + phase) * speed,
+            Ends::Wrapped => r.src as f64,
+        };
+        let stretched = Stretched {
+            from: key.rec,
+            at,
+            speed,
+            bpm: r.bpm,
+            reverse: r.reverse,
+        };
+        let made = Region {
+            src: lead,
+            bpm: tempo,
+            slip: r.slip / speed,
+            reverse: false,
+            ..r
+        };
+        CommitStretch {
+            track,
+            region: r,
+            key,
+            channels,
+            made,
+            stretched,
+            song,
+        }
+    }
+}
+
 /// What a render makes its recording from.
 pub(super) enum What {
     /// A take's frames, as they are (6.0.3).
     Take(TakeInfo),
     /// A run of regions as they play (6.1.3).
     Run(Box<Consolidate>),
+    /// A region's stretch (6.1.4): its copy's source frames are read, and
+    /// the job makes the copy before writing it.
+    Stretch(Box<CommitStretch>),
 }
 
 impl What {
+    /// The frames read for it.
     fn frames(&self) -> usize {
         match self {
             What::Take(t) => t.frames,
             What::Run(r) => r.frames,
+            What::Stretch(c) => CopySpec::frames_in(&c.key),
         }
     }
 
@@ -306,13 +438,7 @@ impl What {
         match self {
             What::Take(t) => t.channels,
             What::Run(r) => r.channels,
-        }
-    }
-
-    fn run(self) -> Option<Box<Consolidate>> {
-        match self {
-            What::Take(_) => None,
-            What::Run(r) => Some(r),
+            What::Stretch(c) => c.channels,
         }
     }
 }
@@ -343,7 +469,7 @@ pub(super) enum Rendering {
         old: u16,
         new: u16,
         rec: RecordingId,
-        run: Option<Box<Consolidate>>,
+        what: What,
     },
 }
 
@@ -452,10 +578,7 @@ impl AudioHost {
                 Ok(())
             }
             Err(why) => {
-                self.leave(Leftovers {
-                    run: Some(job),
-                    ..Leftovers::desc(desc)
-                });
+                self.leave(Leftovers::of(desc, What::Run(job)));
                 Err(why)
             }
         }
@@ -752,6 +875,211 @@ impl AudioHost {
         Ok((Box::new(job), desc))
     }
 
+    /// The stretch of engine track `track`'s song region playing at tick
+    /// `at`, to commit at the song's tempo now (phase 6.1.4): its job and
+    /// description, or why not. Allocates: for the screen, never the audio
+    /// thread.
+    pub fn stretch_job(
+        &self,
+        track: usize,
+        at: Tick,
+    ) -> Result<(Box<CommitStretch>, RenderDesc), StretchRefused> {
+        use StretchRefused as No;
+        let r = self
+            .tracks
+            .regions(track)
+            .iter()
+            .find(|r| r.contains(at))
+            .copied()
+            .ok_or(No::NoRegion)?;
+        let map = *self.tracks.tempo_map();
+        let ticks = (r.end - r.start) as f64;
+        let steady = crate::copies::steady(&map, r.start as f64, ticks);
+        if r.follow != FollowTempo::Stretch
+            || r.speed(1.0).is_none()
+            || steady.is_some_and(|bpm| r.speed(bpm) == Some(1.0))
+        {
+            return Err(No::NoStretch);
+        }
+        let bpm = steady.ok_or(No::TempoChanges)?;
+        let take = self.tracks.take(r.take).ok_or(No::NotInMemory)?;
+        if take.recording || !self.tracks.in_memory(r.take) {
+            return Err(No::NotInMemory);
+        }
+        let key = self.tracks.song_copy_key(&r, &map).ok_or(No::TooFar)?;
+        let id = self
+            .render
+            .ids
+            .get(track)
+            .copied()
+            .filter(|&i| i != 0)
+            .ok_or(No::NoTrack)?;
+        let rev = self.tracks.track_rev(track).ok_or(No::NoTrack)?;
+        let job = CommitStretch::of(track, r, key, take.channels, true);
+        let reads = vec![
+            Read {
+                dep: Dep::Track(id),
+                rev,
+            },
+            Read {
+                dep: Dep::Recording(take.rec),
+                rev: take.frames as u64,
+            },
+        ];
+        let desc = stretch_desc(Source::Regions(id), (r.start, r.end), bpm, &key, reads);
+        Ok((Box::new(job), desc))
+    }
+
+    /// The stretch of an audio clip of one region (`regions`, on its
+    /// ticks, `0..length`, ringing to `last_frame` of its recording), to
+    /// commit at the tempo now, `bpm` (phase 6.1.4): its job and
+    /// description, or why not. `clip` and `rev` name the clip and its
+    /// revision, for the provenance; the app checks its clip as it takes
+    /// the take, and puts it in the clip ([`RenderOutcome::Stretched`]).
+    /// A clip of several regions is consolidated first. Allocates: for the
+    /// screen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn clip_stretch_job(
+        &self,
+        track: usize,
+        regions: &[ClipRegion],
+        length: Tick,
+        last_frame: i64,
+        bpm: f64,
+        clip: u32,
+        rev: u64,
+    ) -> Result<(Box<CommitStretch>, RenderDesc), StretchRefused> {
+        use StretchRefused as No;
+        let [c] = regions else {
+            return Err(No::NoRegion);
+        };
+        let take = self.tracks.take_of(c.rec).ok_or(No::NotInMemory)?;
+        let info = self.tracks.take(take).ok_or(No::NotInMemory)?;
+        // As the player places it ([`crate::clips`]): its made-at tempo its
+        // recording's where it says none.
+        let made_at = if info.varied { 0.0 } else { info.bpm };
+        let r = Region {
+            start: c.start,
+            end: c.end,
+            take,
+            src: c.src,
+            phase: c.phase,
+            gain: c.gain,
+            fade_in: c.fade_in,
+            fade_out: c.fade_out,
+            into: c.into,
+            left: c.left,
+            follow: c.follow,
+            keep_pitch: c.keep_pitch,
+            bpm: if c.bpm == 0.0 { made_at } else { c.bpm },
+            slip: 0.0,
+            reverse: c.reverse,
+        };
+        if r.follow != FollowTempo::Stretch || r.speed(bpm) == Some(1.0) || r.speed(1.0).is_none() {
+            return Err(No::NoStretch);
+        }
+        if info.recording || !self.tracks.in_memory(take) {
+            return Err(No::NotInMemory);
+        }
+        let play = crate::clips::ClipPlay {
+            regions,
+            origin: 0.0,
+            len: length,
+            last_frame,
+            gain: 1.0,
+            clip: 0,
+            stamp: 0,
+        };
+        let mut key = None;
+        self.tracks.clip_copy_keys(&play, bpm, &mut |i, k| {
+            if i == 0 {
+                key = Some(k);
+            }
+        });
+        let key = key.ok_or(No::TooFar)?;
+        let job = CommitStretch::of(track, r, key, info.channels, false);
+        let reads = vec![
+            Read {
+                dep: Dep::Clip(clip),
+                rev,
+            },
+            Read {
+                dep: Dep::Recording(info.rec),
+                rev: info.frames as u64,
+            },
+        ];
+        let desc = stretch_desc(Source::Clip(clip), (0, length), bpm, &key, reads);
+        Ok((Box::new(job), desc))
+    }
+
+    /// Start committing a region's stretch (phase 6.1.4): `job` as
+    /// [`AudioHost::stretch_job`] or [`AudioHost::clip_stretch_job`] made
+    /// it, `desc` its description, made at `at` (seconds since 1970, for
+    /// its provenance). The frames its copy is made from are read out of
+    /// memory a piece a period, then a job on the scheduler makes the copy
+    /// again (the same frames and settings make the same copy) and writes
+    /// and makes it durable as a 6.0.3 render is; once its take is in and
+    /// what it read still holds (and the tempo still asks for that copy),
+    /// a song region plays it in one undo step, and a clip's take is the
+    /// app's to put in the clip ([`RenderOutcome::Stretched`]). A refusal
+    /// changes nothing. Does not allocate.
+    pub fn commit_stretch(
+        &mut self,
+        job: Box<CommitStretch>,
+        desc: RenderDesc,
+        at: u64,
+    ) -> Result<(), RenderRefused> {
+        match self.prepare_stretch(&job, &desc) {
+            Ok(()) => {
+                let n = CopySpec::frames_in(&job.key) * job.channels;
+                self.start_render(desc, What::Stretch(job), n, at);
+                Ok(())
+            }
+            Err(why) => {
+                self.leave(Leftovers::of(desc, What::Stretch(job)));
+                Err(why)
+            }
+        }
+    }
+
+    /// Whether a stretch can start rendering.
+    fn prepare_stretch(&self, job: &CommitStretch, desc: &RenderDesc) -> Result<(), RenderRefused> {
+        use RenderRefused as No;
+        if self.render.state.is_some() {
+            return Err(No::Busy);
+        }
+        if self.tx.is_none() {
+            return Err(No::NoWorker);
+        }
+        desc.check().map_err(No::Bad)?;
+        if desc.runs != Runs::Worker {
+            return Err(No::NotOnWorker);
+        }
+        let known = |d: &Dep| match *d {
+            Dep::Recording(_) | Dep::Project => true,
+            Dep::Track(id) => job.song && self.track_slot(id).is_some(),
+            Dep::Clip(_) => !job.song,
+            Dep::Loop(_) | Dep::Routes => false,
+        };
+        if !desc.reads.iter().all(|r| known(&r.dep)) {
+            return Err(No::Reads);
+        }
+        let take = self.tracks.take(job.region.take).ok_or(No::NotHere)?;
+        if take.rec != job.key.rec || job.track >= MAX_TRACKS {
+            return Err(No::NotHere);
+        }
+        if take.recording {
+            return Err(No::Recording);
+        }
+        if !self.tracks.in_memory(job.region.take) {
+            return Err(No::OnFile);
+        }
+        match self.holds_audio(&desc.reads, None) {
+            Some(d) => Err(No::Changed(d)),
+            None => Ok(()),
+        }
+    }
+
     /// Whether `desc` can start: its take and frames.
     fn prepare(&self, desc: &RenderDesc) -> Result<(TakeInfo, usize), RenderRefused> {
         use RenderRefused as No;
@@ -810,11 +1138,13 @@ impl AudioHost {
     /// source is the first tenth, its job to 0.9, its take coming in the
     /// rest. A run's regions (Consolidate) play at a few times their
     /// speed, the longest part, so its reading is the first six tenths
-    /// and its job to 0.9.
+    /// and its job to 0.9. A stretch's (Commit stretch) job makes its copy
+    /// and is the longest part: its reading is the first twentieth.
     pub fn render_progress(&self) -> Option<f32> {
         let reads = |what: &What| match what {
             What::Take(_) => 0.1,
             What::Run(_) => 0.6,
+            What::Stretch(_) => 0.05,
         };
         Some(match self.render.state.as_ref()? {
             Rendering::Sizing { .. } => 0.0,
@@ -858,16 +1188,15 @@ impl AudioHost {
             Some(Rendering::Making { what, rec }) => {
                 self.send(ToWorker::CancelRender(rec));
                 self.leave(Leftovers {
-                    run: what.run(),
+                    what: Some(what),
                     ..Leftovers::audio(Vec::new())
                 });
             }
-            Some(Rendering::Loading { desc, new, run, .. }) => {
+            Some(Rendering::Loading {
+                desc, new, what, ..
+            }) => {
                 self.tracks.command(Command::Forget(new));
-                self.leave(Leftovers {
-                    run,
-                    ..Leftovers::desc(desc)
-                });
+                self.leave(Leftovers::of(desc, what));
             }
         }
         true
@@ -879,11 +1208,8 @@ impl AudioHost {
     pub(super) fn clear_render(&mut self) {
         let stopped = match self.render.state.take() {
             None => false,
-            Some(Rendering::Loading { desc, run, .. }) => {
-                self.leave(Leftovers {
-                    run,
-                    ..Leftovers::desc(desc)
-                });
+            Some(Rendering::Loading { desc, what, .. }) => {
+                self.leave(Leftovers::of(desc, what));
                 true
             }
             Some(s) => {
@@ -955,6 +1281,16 @@ impl AudioHost {
                             .render_run(&run.regions, &run.map, frame as u64, dst);
                         Some(to - frame)
                     }
+                    What::Stretch(c) => crate::copying::read_source(
+                        &self.tracks,
+                        c.region.take,
+                        &c.key,
+                        c.channels,
+                        &mut audio,
+                        frame,
+                        budget,
+                    )
+                    .map(|done| done - frame),
                 };
                 match read {
                     Some(n) if frame + n >= total => {
@@ -969,11 +1305,16 @@ impl AudioHost {
                                 audio.truncate(total);
                             }
                         }
+                        let stretch = match &what {
+                            What::Stretch(c) => Some(c.key),
+                            _ => None,
+                        };
                         self.send(ToWorker::Render {
                             desc,
                             audio,
                             channels: ch,
                             frames: total,
+                            stretch,
                             rec,
                             at,
                             gen: self.generation,
@@ -1006,16 +1347,17 @@ impl AudioHost {
                 old,
                 new,
                 rec,
-                run,
+                what,
             }) => {
                 if self.tracks.take(new).is_some() && self.tracks.loading() == 0 {
-                    let outcome = match (self.holds_audio(&desc.reads, Some(new)), &run) {
+                    let outcome = match (self.holds_audio(&desc.reads, Some(new)), &what) {
                         (Some(d), _) => {
                             self.tracks.command(Command::Forget(new));
                             RenderOutcome::Changed(d)
                         }
-                        (None, Some(job)) => self.commit_run(job, new, rec),
-                        (None, None) => {
+                        (None, What::Run(job)) => self.commit_run(job, new, rec),
+                        (None, What::Stretch(job)) => self.commit_stretched(job, new, rec),
+                        (None, What::Take(_)) => {
                             let track = self.tracks.take(old).map(|t| t.track);
                             let plays = track.is_some_and(|t| {
                                 self.tracks.regions(t).iter().any(|r| r.take == old)
@@ -1034,23 +1376,17 @@ impl AudioHost {
                         }
                     };
                     self.render.outcome = Some(outcome);
-                    self.leave(Leftovers {
-                        run,
-                        ..Leftovers::desc(desc)
-                    });
+                    self.leave(Leftovers::of(desc, what));
                 } else if self.tracks.take(new).is_some() || self.coming(new) {
                     self.render.state = Some(Rendering::Loading {
                         desc,
                         old,
                         new,
                         rec,
-                        run,
+                        what,
                     });
                 } else {
-                    self.leave(Leftovers {
-                        run,
-                        ..Leftovers::desc(desc)
-                    });
+                    self.leave(Leftovers::of(desc, what));
                     self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::NoRoom));
                 }
             }
@@ -1082,6 +1418,34 @@ impl AudioHost {
         }
     }
 
+    /// A committed stretch's take `new` is in, and what it read holds: a
+    /// song region plays it in one undo step, if the tempo still asks for
+    /// the copy it is (else nothing is committed); a clip's is the app's.
+    fn commit_stretched(
+        &mut self,
+        job: &CommitStretch,
+        new: u16,
+        rec: RecordingId,
+    ) -> RenderOutcome {
+        if job.song {
+            let map = *self.tracks.tempo_map();
+            if self.tracks.song_copy_key(&job.region, &map) != Some(job.key) {
+                self.tracks.command(Command::Forget(new));
+                return RenderOutcome::Failed(RenderFailure::Tempo);
+            }
+            let region = Region {
+                take: new,
+                ..job.made
+            };
+            self.tracks.command(Command::Consolidate { region });
+        }
+        RenderOutcome::Stretched {
+            take: new,
+            rec,
+            song: job.song,
+        }
+    }
+
     /// The job made the render whole and durable: check, then the take
     /// comes in with its provenance.
     #[allow(clippy::too_many_arguments)]
@@ -1099,7 +1463,7 @@ impl AudioHost {
         let gone = |audio, desc, prov, name, path, remove| Leftovers {
             desc: Some(desc),
             prov: Some(prov),
-            run: None,
+            what: None,
             name: Some(name),
             path: Some(path),
             audio,
@@ -1117,7 +1481,7 @@ impl AudioHost {
         if let Some(d) = self.holds_audio(&desc.reads, None) {
             // Kept, a recording no lane plays.
             self.leave(Leftovers {
-                run: what.run(),
+                what: Some(what),
                 ..gone(audio, desc, prov, name, path, false)
             });
             self.render.outcome = Some(RenderOutcome::Changed(d));
@@ -1125,7 +1489,7 @@ impl AudioHost {
         }
         let Some(new) = self.tracks.free_take_id() else {
             self.leave(Leftovers {
-                run: what.run(),
+                what: Some(what),
                 ..gone(audio, desc, prov, name, path, true)
             });
             self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::NoRoom));
@@ -1147,6 +1511,26 @@ impl AudioHost {
                 false,
                 r.made.start as f64,
             ),
+            // Made at the tempo now, its frame `src` where the region
+            // starts.
+            What::Stretch(c) => {
+                let rate = self.tracks.rate();
+                let per_tick = c.made.per_tick(rate).unwrap_or(1.0);
+                let before = (c.made.src as f64 + f64::from(c.made.phase)) / per_tick;
+                (
+                    u16::MAX,
+                    c.track,
+                    self.tracks.next_group(),
+                    0,
+                    c.made.bpm,
+                    false,
+                    c.made.start as f64 - before,
+                )
+            }
+        };
+        let stretched = match &what {
+            What::Stretch(c) => Some(c.stretched),
+            _ => None,
         };
         let k = TakeFile {
             id: new,
@@ -1156,6 +1540,7 @@ impl AudioHost {
             pass,
             bpm,
             varied,
+            stretched,
             anchor,
             frames,
             channels,
@@ -1181,12 +1566,12 @@ impl AudioHost {
                     old,
                     new,
                     rec,
-                    run: what.run(),
+                    what,
                 });
             }
             Err(k) => {
                 self.leave(Leftovers {
-                    run: what.run(),
+                    what: Some(what),
                     ..gone(k.audio, desc, prov, name, path, true)
                 });
                 self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::NoRoom));
@@ -1208,7 +1593,7 @@ impl AudioHost {
         if gen == self.generation && mine {
             if let Some(Rendering::Making { what, .. }) = self.render.state.take() {
                 self.leave(Leftovers {
-                    run: what.run(),
+                    what: Some(what),
                     ..Leftovers::audio(Vec::new())
                 });
             }
@@ -1217,11 +1602,49 @@ impl AudioHost {
     }
 }
 
+/// A stretch's description (phase 6.1.4): what plays from `source` over
+/// ticks `from..to` at the steady tempo `bpm`, through the stretch the
+/// copy `key` names.
+fn stretch_desc(
+    source: Source,
+    (from, to): (Tick, Tick),
+    bpm: f64,
+    key: &CopyKey,
+    reads: Vec<Read>,
+) -> RenderDesc {
+    RenderDesc {
+        source,
+        range: Range::Song {
+            from: from as f64,
+            to: to as f64,
+            tempo: bpm,
+            shape: 0,
+        },
+        capture: crate::render::Capture::Alone,
+        tail: 0,
+        preroll: 0,
+        quality: crate::render::Quality {
+            interp: 0,
+            stretch: key.settings,
+            stretch_version: key.version,
+        },
+        seed: 0,
+        reads,
+        purpose: crate::render::Purpose::Recording,
+        runs: Runs::Worker,
+    }
+}
+
 /// A render's job on the scheduler: writes its audio to its file in the
 /// work folder a piece a step, then makes it durable and hands it back.
 pub(super) struct RenderWork {
     pub desc: Option<RenderDesc>,
     pub prov: Option<Provenance>,
+    /// A stretch's copy being made (phase 6.1.4): its audio becomes
+    /// `audio` once made.
+    pub copy: Option<CopyJob>,
+    /// It made a stretch's copy first: that was most of the work.
+    pub stretched: bool,
     pub audio: Vec<f32>,
     pub channels: usize,
     pub frames: usize,
@@ -1250,7 +1673,7 @@ impl RenderWork {
         Leftovers {
             desc: self.desc.take(),
             prov: self.prov.take(),
-            run: None,
+            what: None,
             name: None,
             path: None,
             audio: std::mem::take(&mut self.audio),
@@ -1272,10 +1695,43 @@ impl RenderWork {
     }
 }
 
+impl RenderWork {
+    /// How far it has got, 0 to 1: a stretch's copy is the first 80 %.
+    fn done(&self) -> f32 {
+        let put = self.put as f32 / self.audio.len().max(1) as f32;
+        match (&self.copy, self.stretched) {
+            (Some(job), _) => STRETCH_SHARE * job.progress(),
+            (None, true) => STRETCH_SHARE + (1.0 - STRETCH_SHARE) * put,
+            (None, false) => put,
+        }
+    }
+}
+
+/// The share of a stretch's render its copy is ([`RenderWork::done`]).
+const STRETCH_SHARE: f32 = 0.8;
+
 impl sched::Work for RenderWork {
     fn step(&mut self, frames: usize) -> bool {
         if self.failed.is_some() {
             return true;
+        }
+        if let Some(job) = self.copy.as_mut() {
+            if !job.run(frames.max(1)) {
+                self.progress
+                    .store(self.done().to_bits(), Ordering::Relaxed);
+                return false;
+            }
+            match self.copy.take().and_then(CopyJob::finish) {
+                Some(copy) if copy.frames() > 0 => {
+                    self.audio = copy.data.to_vec();
+                    self.frames = copy.frames();
+                    return false;
+                }
+                _ => {
+                    self.failed = Some(RenderFailure::Stretch);
+                    return true;
+                }
+            }
         }
         if self.file.is_none() {
             match RenderFile::begin(
@@ -1301,13 +1757,13 @@ impl sched::Work for RenderWork {
             }
         }
         self.put = to;
-        let p = self.put as f32 / self.audio.len().max(1) as f32;
-        self.progress.store(p.to_bits(), Ordering::Relaxed);
+        self.progress
+            .store(self.done().to_bits(), Ordering::Relaxed);
         self.put >= self.audio.len()
     }
 
     fn progress(&self) -> f32 {
-        self.put as f32 / self.audio.len().max(1) as f32
+        self.done()
     }
 
     fn finish(mut self: Box<Self>) {
@@ -1337,7 +1793,7 @@ impl sched::Work for RenderWork {
                         leftovers: Leftovers {
                             desc,
                             prov,
-                            run: None,
+                            what: None,
                             name: Some(name),
                             path: Some(path),
                             audio: l.audio,

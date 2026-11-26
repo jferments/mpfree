@@ -42002,6 +42002,7 @@ mod tests {
                 path: None,
                 audio: take.clone(),
                 varied: false,
+                stretched: None,
             }],
         };
         let c = Collected {

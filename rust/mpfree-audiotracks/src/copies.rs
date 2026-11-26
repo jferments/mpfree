@@ -1388,6 +1388,17 @@ impl CopySpec {
         }
     }
 
+    /// The copy for `key`'s frame where its region starts ([`Copy::lead`])
+    /// at a steady tempo: the stretch windows before it, stretched; none
+    /// for a wrapped copy. (Over a tempo change the map's speed at its
+    /// start sets it instead.)
+    pub fn lead(key: &CopyKey) -> i64 {
+        match key.ends {
+            Ends::Edges => (pad_frames(key.rate) as f64 * (1.0 / key.speed())).round() as i64,
+            Ends::Wrapped => 0,
+        }
+    }
+
     /// What the job holds at most, in bytes, for the scheduler's promise.
     pub fn need(key: &CopyKey, channels: u8) -> u64 {
         let input = match key.ends {
@@ -1432,7 +1443,7 @@ impl CopySpec {
             Ends::Edges => {
                 let pad = pad_frames(key.rate) as f64;
                 let total = self.audio.len() / ch;
-                let lead = (pad * k).round();
+                let lead = Self::lead(&key) as f64;
                 // The region's start (its frame and fraction) lands on
                 // output frame `lead` and its fraction, and its recording
                 // runs on from there at the tempo's speed.

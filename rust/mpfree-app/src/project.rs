@@ -3751,6 +3751,7 @@ mod tests {
                     path: None,
                     audio: Vec::new(),
                     varied: false,
+                    stretched: None,
                 }],
             })
         };
@@ -4112,6 +4113,7 @@ mod tests {
                 file: "take_9.wav".to_string(),
                 audio: Vec::new(),
                 varied: false,
+                stretched: None,
             }],
         };
         let part = |s: &Saved| vec![(AUDIOTRACKS.to_string(), to_text(s))];
@@ -5080,6 +5082,7 @@ mod tests {
                 path,
                 audio,
                 varied: false,
+                stretched: None,
             }
         };
         let region = |start, end, take| Region {

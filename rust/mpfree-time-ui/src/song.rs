@@ -7126,6 +7126,7 @@ mod tests {
             channels: 1,
             recording: false,
             cut_short: false,
+            stretched: None,
             varied: false,
         };
         let takes = [
@@ -7368,6 +7369,7 @@ mod tests {
             channels: 1,
             recording: false,
             cut_short: false,
+            stretched: None,
             varied: false,
         };
         let region = |start: Tick, end: Tick, take: u16| Region {

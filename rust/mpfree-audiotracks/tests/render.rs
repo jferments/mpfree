@@ -628,6 +628,7 @@ fn tone_take(frames: usize) -> TakeFile {
         pass: 0,
         bpm: 240.0,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,

@@ -19100,6 +19100,7 @@ mod tests {
                 path: None,
                 audio: vec![0.25; frames],
                 varied: false,
+                stretched: None,
             };
             assert!(r.tracks.host.tracks.load_take(take).is_ok());
             while r.tracks.host.tracks.loading() > 0 {
@@ -19296,6 +19297,7 @@ mod tests {
             path: None,
             audio,
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         let (mut out, mut at) = (Vec::new(), None);
@@ -19496,6 +19498,7 @@ mod tests {
             path: None,
             audio: vec![0.5; made],
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         let mut rest = Vec::new();
@@ -19601,6 +19604,7 @@ mod tests {
             path: None,
             audio: vec![0.5; made],
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         let mut rest = Vec::new();
@@ -19757,6 +19761,7 @@ mod tests {
             path: None,
             audio: vec![0.5; made],
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         let mut rest = Vec::new();
@@ -19883,6 +19888,7 @@ mod tests {
             path: None,
             audio: vec![0.5; made],
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         let mut rest = Vec::new();
@@ -19982,6 +19988,7 @@ mod tests {
                 path: None,
                 audio: vec![level; bar_frames],
                 varied: false,
+                stretched: None,
             };
             assert!(tracks.host.tracks.load_take(take).is_ok());
         }
@@ -20133,6 +20140,7 @@ mod tests {
             path: None,
             audio,
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         fn run(
@@ -20316,6 +20324,7 @@ mod tests {
                     })
                     .collect(),
                 varied: false,
+                stretched: None,
             };
             assert!(tracks.host.tracks.load_take(take).is_ok());
         }
@@ -20553,6 +20562,7 @@ mod tests {
                     .map(|i| (i % k) as f32 / (2.0 * k as f32))
                     .collect(),
                 varied: false,
+                stretched: None,
             };
             assert!(tracks.host.tracks.load_take(take).is_ok());
         }
@@ -20724,6 +20734,7 @@ mod tests {
                 path: None,
                 audio: vec![0.25; frames],
                 varied: false,
+                stretched: None,
             };
             assert!(tracks.host.tracks.load_take(take).is_ok());
         }
@@ -20841,6 +20852,7 @@ mod tests {
             path: None,
             audio: vec![0.25; 2 * bar_frames],
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         for _ in 0..100 {
@@ -20947,6 +20959,7 @@ mod tests {
             path: None,
             audio: vec![0.25; bar_frames],
             varied: false,
+            stretched: None,
         };
         assert!(tracks.host.tracks.load_take(take).is_ok());
         let run = |time: &mut time::TimeHost,

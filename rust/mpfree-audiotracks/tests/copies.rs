@@ -48,6 +48,7 @@ fn take(frames: usize, audio: Vec<f32>) -> TakeFile {
         pass: 0,
         bpm: 120.0,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,

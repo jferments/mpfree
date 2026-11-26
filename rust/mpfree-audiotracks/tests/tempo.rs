@@ -65,6 +65,7 @@ fn take(id: u16, track: usize, bpm: f64, frames: usize, audio: Vec<f32>) -> Take
         pass: 0,
         bpm,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,

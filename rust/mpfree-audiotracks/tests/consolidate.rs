@@ -43,6 +43,7 @@ fn tone(id: u16, hz: f64, amp: f64, bpm: f64, frames: usize) -> TakeFile {
         pass: 0,
         bpm,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,

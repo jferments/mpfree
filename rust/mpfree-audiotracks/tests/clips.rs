@@ -60,6 +60,7 @@ fn take(k: u16, frames: usize, f: impl Fn(u64) -> (f32, f32)) -> TakeFile {
         path: None,
         audio,
         varied: false,
+        stretched: None,
     }
 }
 

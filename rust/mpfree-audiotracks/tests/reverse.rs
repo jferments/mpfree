@@ -37,6 +37,7 @@ fn take(id: u16, bpm: f64, audio: Vec<f32>) -> TakeFile {
         pass: 0,
         bpm,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames: audio.len(),
         channels: 1,

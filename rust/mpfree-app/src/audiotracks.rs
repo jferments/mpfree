@@ -2340,7 +2340,8 @@ impl TrackHost {
                 format!("{who}: not consolidated: {}", failure_words(f))
             }
             RenderOutcome::Cancelled => format!("{who}: consolidating stopped"),
-            RenderOutcome::Committed { .. } => return None,
+            // Commit stretch's (6.1.4): its screens come next.
+            RenderOutcome::Committed { .. } | RenderOutcome::Stretched { .. } => return None,
         };
         Some(line)
     }
@@ -4320,6 +4321,7 @@ fn failure_words(f: RenderFailure) -> &'static str {
         RenderFailure::NoRoom => "there's no room for another take",
         RenderFailure::NothingPlaysIt => "nothing plays it any more",
         RenderFailure::Tempo => "the song's tempo changed while it was made",
+        RenderFailure::Stretch => "its stretch couldn't be made",
     }
 }
 
@@ -6754,6 +6756,7 @@ mod tests {
                 path: Some(path.clone()),
                 audio: Vec::new(),
                 varied: false,
+                stretched: None,
             }],
         };
         r.h.clear();

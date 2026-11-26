@@ -103,6 +103,7 @@ impl StretchJob {
                 pass: self.take.pass,
                 bpm: self.now_bpm,
                 varied: false,
+                stretched: None,
                 anchor: self.take.anchor,
                 frames,
                 channels: ch,

@@ -5395,6 +5395,7 @@ fn audio_clips(rate: u32) -> Case {
             path: None,
             audio,
             varied: false,
+            stretched: None,
         };
         assert!(a.load_take(f).is_ok(), "a take loads");
     }

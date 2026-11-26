@@ -47,7 +47,7 @@ take=3 rec=5b2f0d9c41e8a7763c0f12ab9e4d8c01 track=0 group=1 pass=0 bpm=120 ancho
 
 **The `audio-provenance` gate:** a project whose audio tracks' part has a take with provenance needs `audio-provenance` (`save::needs_provenance`, the app's `project::AUDIO_PROVENANCE`), so a build from before 6.0.1, which would skip the words and drop them at its next save, refuses it instead.
 
-**Kept by the host through a save.** The audio thread never holds provenance (it allocates). When a project opens, each take's provenance is moved off its `TakeFile` and sent to the worker (`ToWorker::Prov`, beside the take's file name in `ToWorker::Known`), on every path a take opens by: as its file, written to a file first, copied into memory, or left out (then only to be dropped there). The worker's file table keeps it by recording id (`Files::set_prov`) and lets it go when the tracks are emptied; a save's `Files::name_save` writes it on the take line again. A committed render (6.0.3) gives it the same way.
+**Kept by the host through a save.** The audio thread never holds provenance (it allocates). When a project opens, each take's provenance is moved off its `TakeFile` and sent to the worker (`ToWorker::Prov`, beside the take's file name in `ToWorker::Known`), on every path a take opens by: as its file, written to a file first, copied into memory, or left out (then only to be dropped there). The worker's file table keeps it by recording id (`Files::set_prov`) and lets it go when the tracks are emptied; a save's `Files::name_save` writes it on the take line again. A committed render (6.0.3) gives it the same way. A take Commit stretch made (6.1.4) also has `stretched=` after `bpm=` (`Stretched::word`: the original recording, the original's frame its frame 0 is, the speed, the original's made-at tempo, `r` or `f`): unlike provenance it is the take's own (`TakeFile::stretched`, `TakeInfo::stretched`, no allocation), since `Command::Unstretch` reads it on the audio thread.
 
 ## Three kinds of audio (6.0.1, as built)
 
@@ -95,6 +95,10 @@ The audio thread's side allocates nothing: `tests/no_alloc.rs` `a_render_through
 ## A run of regions (6.1.3, as built)
 
 Consolidate renders a run of regions, a song track's or a clip's, with the same seven steps: its job (`host::Consolidate`) carries the regions, the tempo map it renders along and the region it makes, and the audio thread renders it with `AudioTracks::render_run`, reading the regions as the player does, a few periods' worth a period. It commits with `Command::Consolidate` on the song, one undo step, or hands a clip's take to the app (`RenderOutcome::Consolidated`). Its reads are the track (`Dep::Track`, checked once its own take is on the track as if it weren't, `AudioTracks::track_rev_but`) or the clip (`Dep::Clip`, the app's to check), and each recording. The [audio tracks design](audio-tracks.md#consolidate-phase-613-as-built) has the rest.
+
+## A region's stretch (6.1.4, as built)
+
+Commit stretch renders the tempo copy a region on Stretch plays at the tempo now, with the same seven steps: its job (`host::CommitStretch`) carries the region, the copy's key, the region it makes and how the new recording lies on the original (`Stretched`). The audio thread reads the copy's source frames, as the copy reader does, and the render's job makes the copy on the worker before writing it (`RenderWork::copy`), so the file is the copy sample for sample. It commits with `Command::Consolidate` on the song, if the tempo still asks for that copy (else `RenderFailure::Tempo`), or hands a clip's take to the app (`RenderOutcome::Stretched`). Its reads are the track or the clip, and the recording; its quality names the stretch's settings and version. The [audio tracks design](audio-tracks.md#commit-stretch-and-stretch-from-the-original-phase-614-as-built) has the rest.
 
 ## The routing check (6.0.4, as built)
 

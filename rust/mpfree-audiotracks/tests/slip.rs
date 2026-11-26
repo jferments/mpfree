@@ -45,6 +45,7 @@ fn clicks(id: u16, bpm: f64, beats: usize) -> TakeFile {
         pass: 0,
         bpm,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,

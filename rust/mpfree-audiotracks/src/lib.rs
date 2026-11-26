@@ -345,6 +345,18 @@ pub enum Command {
     Consolidate {
         region: Region,
     },
+    /// Stretch from the original (phase 6.1.4): the region of `track`
+    /// playing at `at`, on a take Commit stretch made
+    /// ([`TakeInfo::stretched`]), plays that take's original again with
+    /// the stretch, from the same audio ([`Stretched::back`]), at the
+    /// original's made-at tempo; its place, gain, fades and how it follows
+    /// the tempo stay. One edit, one UNDO step. Refused unless the
+    /// original is here and finished (and, played backwards, in memory),
+    /// and while the region plays backwards (Reverse it off first).
+    Unstretch {
+        track: usize,
+        at: Tick,
+    },
     Undo,
     Redo,
     /// Give a take's memory back. Refused while it records or while a
@@ -883,6 +895,98 @@ pub fn src_at(map: &TempoMap, anchor: f64, t: f64, rate: u32) -> (i64, f32) {
     (src as i64, (x - src) as f32)
 }
 
+/// Where a take made by Commit stretch came from (the audio tracks
+/// rethink, phase 6.1.4): the recording it is a stretch of, and how its
+/// frames lie on that one's, so Stretch from the original goes back to
+/// it in one step rather than stretching a stretch. Its frame `y` (with
+/// its fraction) is frame `at + y * speed` of the original, counted in
+/// that recording reversed when `reverse` (frame `g` there is the
+/// recording's frame `-1 - g`, as [`Region::reverse`] counts them).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretched {
+    /// The original recording.
+    pub from: RecordingId,
+    /// The original's frame this take's frame 0 is.
+    pub at: f64,
+    /// The original's frames to one of this take's: its made-at tempo
+    /// over the original's, for the stretch's stretch of it.
+    pub speed: f64,
+    /// The tempo the original was made at.
+    pub bpm: f64,
+    /// Made from the original played backwards.
+    pub reverse: bool,
+}
+
+impl Stretched {
+    /// Its word on a take line, after `stretched=`: the original's id,
+    /// then `at`, `speed` and `bpm`, and `r` (played backwards) or `f`,
+    /// by commas.
+    pub fn word(&self) -> String {
+        format!(
+            "{},{},{},{},{}",
+            self.from,
+            self.at,
+            self.speed,
+            self.bpm,
+            if self.reverse { 'r' } else { 'f' }
+        )
+    }
+
+    /// The record a `stretched=` word holds: None unless every part is
+    /// there and in range (a speed a stretch makes, a tempo MPFree plays).
+    pub fn from_word(w: &str) -> Option<Stretched> {
+        let mut it = w.split(',');
+        let from = RecordingId::parse(it.next()?)?;
+        let at: f64 = it.next()?.parse().ok()?;
+        let speed: f64 = it.next()?.parse().ok()?;
+        let bpm: f64 = it.next()?.parse().ok()?;
+        let reverse = match it.next()? {
+            "r" => true,
+            "f" => false,
+            _ => return None,
+        };
+        let ok = it.next().is_none()
+            && from.is_given()
+            && at.is_finite()
+            && speed.is_finite()
+            && speed > 0.0
+            && valid_bpm(bpm);
+        ok.then_some(Stretched {
+            from,
+            at,
+            speed,
+            bpm,
+            reverse,
+        })
+    }
+
+    /// The original's frame (with its fraction) this take's frame `y` is.
+    pub fn original(&self, y: f64) -> f64 {
+        self.at + y * self.speed
+    }
+
+    /// This take's frame (with its fraction) the original's frame `x` is.
+    pub fn of_original(&self, x: f64) -> f64 {
+        (x - self.at) / self.speed
+    }
+
+    /// A region of this take starting at frame `src` and `phase` of it,
+    /// slipped `slip` of its frames, as the same audio on the original:
+    /// its `src`, `phase` and `slip` there.
+    pub fn back(&self, src: i64, phase: f32, slip: f64) -> (i64, f32, f64) {
+        let x = self.original(src as f64 + f64::from(phase));
+        let s = x.round();
+        // Within a rounding of the f64 sums, a region not moved since its
+        // commit comes back on its own frame, phase and slip exactly.
+        let phase = match (x - s) as f32 {
+            p if p.abs() < 1e-6 => 0.0,
+            p => p.clamp(-0.5, 0.5),
+        };
+        let slip = (slip * self.speed * 1e6).round() / 1e6;
+        (s as i64, phase, slip)
+    }
+}
+
 /// What the screen shows of a take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TakeInfo {
@@ -908,6 +1012,8 @@ pub struct TakeInfo {
     pub recording: bool,
     /// The recording stopped early because the memory was full.
     pub cut_short: bool,
+    /// Made by Commit stretch (phase 6.1.4): from what, and how.
+    pub stretched: Option<Stretched>,
 }
 
 /// A track's settings, as the commands last set them (or a load).
@@ -1042,6 +1148,8 @@ struct Take {
     bpm: f64,
     /// The tempo changed while it recorded ([`TakeInfo::varied`]).
     varied: bool,
+    /// Made by Commit stretch ([`TakeInfo::stretched`]).
+    stretched: Option<Stretched>,
     anchor: f64,
     /// Frames written.
     frames: usize,
@@ -1079,6 +1187,7 @@ const NO_TAKE: Take = Take {
     group: 0,
     bpm: 0.0,
     varied: false,
+    stretched: None,
     pass: 0,
     anchor: 0.0,
     frames: 0,
@@ -2696,6 +2805,7 @@ impl AudioTracks {
             channels: t.channels as usize,
             recording: t.recording,
             cut_short: t.cut_short,
+            stretched: t.stretched,
         })
     }
 
@@ -2922,7 +3032,20 @@ impl AudioTracks {
     /// [`AudioTracks::in_use`] but for the clip voices.
     fn in_use_apart_from_voices(&self, id: u16) -> bool {
         let uses = |rs: &[Region]| rs.iter().any(|r| r.take == id);
-        self.kept(id)
+        // The original of a take Commit stretch made (phase 6.1.4) stays
+        // while that take does, for Stretch from the original.
+        let rec = self
+            .takes
+            .get(id as usize)
+            .filter(|t| t.live)
+            .map(|t| t.rec);
+        let an_original = rec.is_some_and(|rec| {
+            self.takes
+                .iter()
+                .any(|t| t.live && t.stretched.is_some_and(|s| s.from == rec))
+        });
+        an_original
+            || self.kept(id)
             || self.tracks.iter().any(|t| uses(t.regions()))
             || (0..self.h_done + self.h_redo).any(|i| {
                 let s = &self.hist[(self.h_base + i) % HISTORY];
@@ -3580,6 +3703,42 @@ impl AudioTracks {
                     map,
                 );
             }
+            Command::Unstretch { track, at } if ok_track(track) => {
+                let Some(i) = self.tracks[track].at(at) else {
+                    return self.refuse();
+                };
+                let r = self.tracks[track].regions()[i];
+                let Some(st) = self.takes.get(r.take as usize).and_then(|t| t.stretched) else {
+                    return self.refuse();
+                };
+                let Some(orig) = self.take_of(st.from) else {
+                    return self.refuse();
+                };
+                let t = self.takes[orig as usize];
+                // Played backwards since the commit, its frames are the
+                // committed take's turned round: Reverse it off first.
+                if r.reverse || t.recording || t.loading || (st.reverse && !t.in_memory()) {
+                    return self.refuse();
+                }
+                let (src, phase, slip) = st.back(r.src, r.phase, r.slip);
+                let back = Region {
+                    take: orig,
+                    src,
+                    phase,
+                    slip,
+                    bpm: st.bpm,
+                    reverse: st.reverse,
+                    ..r
+                };
+                self.edit(
+                    track,
+                    |t, _, _| {
+                        t.regions[i] = back;
+                        true
+                    },
+                    map,
+                );
+            }
             Command::Consolidate { region } => {
                 let rate = self.rate;
                 let Some(tk) = self
@@ -3822,6 +3981,7 @@ impl AudioTracks {
             f.pass = k.pass;
             f.bpm = k.bpm;
             f.varied = k.varied;
+            f.stretched = k.stretched;
             f.anchor = k.anchor;
             f.frames = k.frames;
             f.channels = k.channels;
@@ -3917,6 +4077,7 @@ impl AudioTracks {
                 0.0
             },
             varied: f.varied,
+            stretched: f.stretched,
             anchor: f.anchor,
             loading: true,
             ..NO_TAKE
@@ -4760,6 +4921,7 @@ impl AudioTracks {
                 0.0
             },
             varied: f.varied,
+            stretched: f.stretched,
             anchor: f.anchor,
             frames: f.frames,
             store: Store::File { gen },

@@ -49,6 +49,12 @@
 //! has them ([`Saved::needs_provenance`]): a build from before would drop
 //! them at its next save.
 //!
+//! A take made by Commit stretch (phase 6.1.4, [`crate::Stretched`]) has
+//! `stretched=` after `bpm=`: the recording it is a stretch of and how
+//! its frames lie on that one's, for Stretch from the original. It always
+//! has provenance too, so the part already needs `audio-provenance`; a
+//! wrong `stretched=` refuses the part.
+//!
 //! A track line's `id` is the lasting id of its track in the project's
 //! track list (the audio tracks rethink, phase 1: an audio track is a
 //! track like any other); its `track` number only ties the takes to it in
@@ -85,7 +91,9 @@
 use mpfree_transport::time::{valid_bpm, Tick};
 
 use crate::render::Provenance;
-use crate::{FollowTempo, Input, Monitor, RecordingId, Region, MAX_REGIONS, MAX_TAKES, MAX_TRACKS};
+use crate::{
+    FollowTempo, Input, Monitor, RecordingId, Region, Stretched, MAX_REGIONS, MAX_TAKES, MAX_TRACKS,
+};
 
 /// The first line of the text.
 pub const FORMAT: &str = "mpfree-audiotracks 2";
@@ -135,6 +143,9 @@ pub struct TakeFile {
     /// The tempo changed while it recorded: `tempo=varies` in the text
     /// (phase 5).
     pub varied: bool,
+    /// Made by Commit stretch (phase 6.1.4): from what and how,
+    /// `stretched=` in the text ([`crate::Stretched::word`]).
+    pub stretched: Option<Stretched>,
     pub anchor: f64,
     pub frames: usize,
     pub channels: usize,
@@ -271,6 +282,7 @@ impl Saved {
                     pass: 0,
                     bpm: 0.0,
                     varied: false,
+                    stretched: None,
                     anchor: 0.0,
                     frames: 0,
                     channels: 1,
@@ -346,7 +358,7 @@ pub fn to_text(saved: &Saved) -> String {
     }
     for k in &saved.takes {
         s.push_str(&format!(
-            "take={} rec={} track={} group={} pass={} bpm={}{} anchor={} frames={} channels={}{} file={}\n",
+            "take={} rec={} track={} group={} pass={} bpm={}{}{} anchor={} frames={} channels={}{} file={}\n",
             k.id,
             k.rec,
             k.track,
@@ -354,6 +366,9 @@ pub fn to_text(saved: &Saved) -> String {
             k.pass,
             k.bpm,
             if k.varied { " tempo=varies" } else { "" },
+            k.stretched
+                .map(|st| format!(" stretched={}", st.word()))
+                .unwrap_or_default(),
             k.anchor,
             k.frames,
             k.channels,
@@ -581,6 +596,12 @@ pub fn from_text(text: &str) -> Result<Saved, String> {
                     .filter(|b: &f64| b.is_finite() && *b > 0.0)
                     .unwrap_or(0.0),
                 varied: get(&kv, "tempo") == Some("varies"),
+                stretched: match get(&kv, "stretched") {
+                    None => None,
+                    Some(w) => Some(Stretched::from_word(w).ok_or_else(|| {
+                        format!("line {n}: stretched={w} is not where a stretch came from")
+                    })?),
+                },
                 anchor,
                 frames,
                 channels,
@@ -797,6 +818,7 @@ mod tests {
             pass: id,
             bpm: 97.5,
             varied: false,
+            stretched: None,
             anchor: -12.345_678_9,
             frames: 44_100,
             channels: 1 + id as usize % 2,
@@ -959,6 +981,34 @@ mod tests {
         assert!(!s.needs_tempo() && !s.needs_provenance());
         let e = from_text(&t.replace("slip=-220.5", "slip=inf")).unwrap_err();
         assert!(e.contains("a bad slip"), "{e}");
+    }
+
+    /// Phase 6.1.4: a take Commit stretch made keeps where it came from
+    /// (`stretched=`, only when it has it), and comes back with it; a bad
+    /// one refuses the part.
+    #[test]
+    fn a_committed_stretchs_record_comes_back() {
+        let plain = to_text(&saved());
+        assert!(!plain.contains("stretched="), "{plain}");
+        let mut s = saved();
+        s.takes[1].stretched = Some(Stretched {
+            from: s.takes[0].rec,
+            at: -1234.5625,
+            speed: 0.833_333_333_333_333_4,
+            bpm: 120.0,
+            reverse: true,
+        });
+        let t = to_text(&s);
+        let word = format!(
+            " stretched={},-1234.5625,0.8333333333333334,120,r",
+            s.takes[0].rec
+        );
+        assert!(t.contains(&word), "{t}");
+        assert_eq!(from_text(&t), Ok(s.clone()));
+        for bad in ["120,x", "0,r", "-1,r"] {
+            let e = from_text(&t.replace("120,r", bad)).unwrap_err();
+            assert!(e.contains("is not where a stretch came from"), "{e}");
+        }
     }
 
     /// Phase 6.1: a region played backwards comes back so, its word only
