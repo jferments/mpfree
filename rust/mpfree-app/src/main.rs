@@ -9037,24 +9037,28 @@ fn looper_action(
 }
 
 /// An audio clip consolidated (phase 6.1.3,
-/// [`audiotracks::TrackHost::take_clip_made`]): its clip of one region goes
-/// in its cell as one edit UNDO takes back, if the clip there is still the
-/// one it was made from; else its recording is forgotten. The hint line.
+/// [`audiotracks::TrackHost::take_clip_made`]), or its stretch committed
+/// (6.1.4): its clip of one region goes in its cell as one edit UNDO takes
+/// back, if the clip there is still the one it was made from; else its
+/// recording is forgotten. The hint line.
 fn clip_made_in(
     time: &mut time::TimeHost,
     tracks: &mut audiotracks::TrackHost,
     m: audiotracks::ClipMade,
 ) -> String {
     let at = time.project().tracks.iter().position(|t| t.id == m.track);
+    let (was, now) = (Box::new(m.was), Box::new(m.now));
+    let set = if m.committed {
+        AudioSet::Committed { was, now }
+    } else {
+        AudioSet::Consolidated { was, now }
+    };
     let done = match at {
         Some(track) => time.act(TimeAction::AudioClip {
             track,
             slot: m.slot,
             row: mpfree_time_ui::view::AUDIO_TOOLS as u8,
-            set: AudioSet::Consolidated {
-                was: Box::new(m.was),
-                now: Box::new(m.now),
-            },
+            set,
         }),
         None => Err("its track is gone".to_string()),
     };
@@ -9063,7 +9067,12 @@ fn clip_made_in(
         Err(e) => {
             tracks.forget_recording(m.rec);
             let e = e.strip_prefix("clip: ").unwrap_or(&e);
-            format!("{}: not consolidated: {e}", m.name)
+            let what = if m.committed {
+                "its stretch not committed"
+            } else {
+                "not consolidated"
+            };
+            format!("{}: {what}: {e}", m.name)
         }
     }
 }
@@ -9153,6 +9162,32 @@ fn clip_slip_or_reverse(
     Ok((audio, said))
 }
 
+/// An audio clip's Tools' Stretch from the original (phase 6.1.4): clip
+/// `slot` of `track` back on its original recording with the stretch,
+/// worked out with the takes the audio tracks hold, as the set that puts
+/// it in, or why not.
+fn clip_unstretched(
+    time: &time::TimeHost,
+    tracks: &audiotracks::TrackHost,
+    track: usize,
+    slot: usize,
+) -> Result<AudioSet, String> {
+    let c = time
+        .project()
+        .clip(track, slot)
+        .filter(|c| c.audio.is_some())
+        .ok_or("that cell holds no audio clip")?;
+    let was = c.audio.clone().ok_or("that cell holds no audio clip")?;
+    let mut now = was.clone();
+    tracks
+        .unstretch_clip(&mut now)
+        .map_err(|why| format!("{}: {why}", c.name))?;
+    Ok(AudioSet::Unstretched {
+        was: Box::new(was),
+        now: Box::new(now),
+    })
+}
+
 fn time_action(
     out: &mut Out,
     time: &mut time::TimeHost,
@@ -9197,6 +9232,40 @@ fn time_action(
             out.show(gui::ToUi::Tell(line));
             return Vec::new();
         }
+        // Its Tools' Commit stretch (6.1.4) starts rendering it, as
+        // Consolidate; Stretch from the original puts it back on its
+        // original at once.
+        TimeAction::AudioClip {
+            track,
+            slot,
+            set: AudioSet::CommitStretch,
+            ..
+        } => {
+            let line = match tracks.commit_clip(time.project(), track, slot, time.info().bpm) {
+                Ok(line) | Err(line) => line,
+            };
+            out.note(&format!("audio tracks: {line}"));
+            out.show(gui::ToUi::Tell(line));
+            return Vec::new();
+        }
+        TimeAction::AudioClip {
+            track,
+            slot,
+            row,
+            set: AudioSet::Unstretch,
+        } => match clip_unstretched(time, tracks, track, slot) {
+            Ok(set) => TimeAction::AudioClip {
+                track,
+                slot,
+                row,
+                set,
+            },
+            Err(why) => {
+                out.note(&format!("clip: {why}"));
+                out.show(gui::ToUi::Tell(why));
+                return Vec::new();
+            }
+        },
         TimeAction::AudioClip {
             track,
             slot,

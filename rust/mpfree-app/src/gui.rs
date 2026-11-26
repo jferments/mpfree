@@ -27737,6 +27737,35 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         }
         Err(e) => eprintln!("arrange-song-region-consolidating sample: {e}"),
     }
+    // Commit stretch ready on its Edit card (phase 6.1.4, board 1b): the
+    // vocal's region on Stretch at 92 BPM, made at 120.
+    match mpfree_time_ui::sample::song_region_commit_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.region_edit = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-commit", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-commit sample: {e}"),
+    }
+    // Its stretch committed at 100 and the tempo moved to 92 (6.1.4): its
+    // Tempo card offers Stretch from the original.
+    match mpfree_time_ui::sample::song_region_committed_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-original", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-original sample: {e}"),
+    }
     // Blocks of audio clips on the guitar's lane (layout spec 4c, step
     // 2d, board E): Riff played twice, picked, and Outro, a once clip.
     match mpfree_time_ui::sample::song_audio_blocks_state() {

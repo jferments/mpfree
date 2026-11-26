@@ -146,6 +146,9 @@ pub const EDIT_ROW: usize = 0x340;
 /// The Edit card's Consolidate button (phase 6.1.3, board 1b): a tap
 /// reports `Tab(EDIT_CONSOLIDATE)`.
 pub const EDIT_CONSOLIDATE: usize = 0x348;
+/// The Edit card's Commit stretch button under it (phase 6.1.4, board
+/// 1b): a tap reports `Tab(EDIT_COMMIT)`.
+pub const EDIT_COMMIT: usize = 0x349;
 /// The Edit card's row a `Tab` or `Step` index names, if it names one.
 pub fn edit_row(index: usize) -> Option<usize> {
     index.checked_sub(EDIT_ROW).filter(|&k| k < EDIT_ROWS.len())
@@ -211,6 +214,10 @@ pub fn slip_chip(steps: i64, bpm: f64) -> String {
 pub const REGION_ROW: usize = 0x330;
 pub const REGION_FROM: usize = 0x338;
 pub const REGION_CLOSE: usize = 0x339;
+/// From its length's place once it gives way to Stretch from the original
+/// (phase 6.1.4, board 1b: a committed stretch, the tempo moved since):
+/// a tap reports `Tab(REGION_ORIGINAL)`.
+pub const REGION_ORIGINAL: usize = 0x33A;
 /// The Tempo card's row a `Tab` or `Step` index names, if it names one.
 pub fn card_row(index: usize) -> Option<usize> {
     index
@@ -218,17 +225,19 @@ pub fn card_row(index: usize) -> Option<usize> {
         .filter(|&k| k < REGION_ROWS.len())
 }
 /// The Tempo card's size, its rows' height and its value boxes' width
-/// (board 4), and the Edit card's size (board 1b: its rows, then
-/// Consolidate, phase 6.1.3, and its line; Commit stretch, 6.1.4, will add
-/// its button under Consolidate) and where its Consolidate button is, its
-/// height. A row is 48 px, Secondary's least (layout spec 1a), and
-/// answers over its whole height.
+/// (board 4); the Edit card's size (board 1b: its rows, then Consolidate,
+/// phase 6.1.3, and Commit stretch under it, 6.1.4, then its line) and
+/// where its Consolidate button is, the buttons' height and the gap
+/// between (8 px, layout spec 1a's least between independent actions). A
+/// row is 48 px, Secondary's least (spec 1a), and answers over its whole
+/// height.
 const CARD_W: i32 = 290;
 const CARD_H: i32 = 268;
 const EDIT_W: i32 = 300;
-const EDIT_H: i32 = 254;
+const EDIT_H: i32 = 330;
 const EDIT_BUTTON_Y: i32 = 144;
 const EDIT_BUTTON_H: i32 = 72;
+const EDIT_BUTTON_GAP: i32 = 8;
 const CARD_ROW: i32 = 48;
 const CARD_VALUE_W: i32 = 128;
 /// A value's ‹ and ›: each answers over 48 px of the value box's end and
@@ -281,6 +290,24 @@ pub struct RegionCard {
     /// how far it has got ("Consolidating: 40 %", `progress` filling a
     /// line under it). Empty on the Tempo card.
     pub button_line: String,
+    /// The Edit card's Commit stretch (phase 6.1.4): whether it can run,
+    /// its line, and while it runs how far it has got.
+    pub commit: CardButton,
+    /// The Tempo card's From its length has given way to Stretch from the
+    /// original (phase 6.1.4: its take a committed stretch, the tempo
+    /// moved from it); `from_ok` says whether it can run.
+    pub original: bool,
+}
+
+/// A button on a region's card with a line under it (phase 6.1.4): it can
+/// run now (else it is faint, and a tap says why), what it would do in
+/// words, or while it runs how far it has got, a line filling along its
+/// foot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardButton {
+    pub ok: bool,
+    pub line: String,
+    pub progress: Option<f32>,
 }
 
 /// Where the Tempo card's parts are: see [`SongLanes::card_parts`].
@@ -293,8 +320,10 @@ pub struct CardParts {
     pub rows: [Rect; 3],
     pub values: [Rect; 3],
     pub line: Rect,
-    /// From its length: no size on the Edit card.
+    /// From its length, or on the Edit card Consolidate.
     pub from: Rect,
+    /// The Edit card's Commit stretch: no size on the Tempo card.
+    pub commit: Rect,
 }
 /// The last two buttons while a tempo point is picked (tempo ramps).
 pub const TEMPO_BUTTONS: [&str; 2] = ["Ramp", "Delete"];
@@ -694,6 +723,58 @@ pub struct AudioBlock {
     /// Its take plays from its file (the app's: [`audio_blocks`] leaves
     /// it false), so Reverse can't turn it: its Edit card says why.
     pub on_file: bool,
+    /// Its take is a committed stretch (phase 6.1.4): its original's
+    /// made-at tempo, and whether the original is here.
+    pub committed: Option<Committed>,
+    /// The song's tempo changes over it (a step or a ramp), so Commit
+    /// stretch, which makes audio at one tempo, can't run (phase 6.1.4).
+    pub changes: bool,
+}
+
+/// A button on a region's Edit card ([`CardButton`]): `name`, and under
+/// it its line; faint when it can't run (and isn't running); a line
+/// filling along its foot while it runs.
+fn paint_card_button(cx: &mut PaintCx, b: Rect, name: &str, k: &CardButton) {
+    let t = cx.theme.clone();
+    cx.canvas.fill_round_rect(b, t.round(8), t.raised);
+    cx.canvas.stroke_round_rect(b, t.round(8), 1, t.outline);
+    let (ink, words) = if k.ok || k.progress.is_some() {
+        (t.text, t.text_dim)
+    } else {
+        (t.faded(t.text, t.raised), t.faded(t.text_dim, t.raised))
+    };
+    cx.text(
+        FontId::Bold,
+        t.size_small - 1.0,
+        Rect::new(b.x + 12, b.y + 9, b.w - 24, 22),
+        Align::Left,
+        ink,
+        name,
+    );
+    cx.text(
+        FontId::Sans,
+        t.size_small - 3.0,
+        Rect::new(b.x + 12, b.y + 34, b.w - 24, 20),
+        Align::Left,
+        words,
+        &k.line,
+    );
+    if let Some(done) = k.progress {
+        let bar = Rect::new(b.x + 12, b.bottom() - 10, b.w - 24, 3);
+        cx.canvas.fill_rect(bar, t.surface);
+        let w = (bar.w as f32 * done.clamp(0.0, 1.0)).round() as i32;
+        cx.canvas
+            .fill_rect(Rect::new(bar.x, bar.y, w, bar.h), t.accent);
+    }
+}
+
+/// A region on a take Commit stretch made (phase 6.1.4): the tempo its
+/// original was made at, and whether the original is here (for Stretch
+/// from the original).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Committed {
+    pub bpm: f64,
+    pub original: bool,
 }
 
 /// One of an audio track's takes, as its take lane shows it: see
@@ -1427,6 +1508,20 @@ pub fn audio_blocks(
                         (lo as f64, hi as f64)
                     }),
                 on_file: false,
+                committed: takes
+                    .iter()
+                    .find(|t| t.id == r.take)
+                    .and_then(|t| t.stretched)
+                    .map(|s| Committed {
+                        bpm: s.bpm,
+                        original: takes.iter().any(|o| o.rec == s.from && !o.recording),
+                    }),
+                changes: mpfree_audiotracks::copies::steady(
+                    map,
+                    r.start as f64,
+                    (r.end - r.start) as f64,
+                )
+                .is_none(),
             }
         })
         .collect()
@@ -2049,13 +2144,14 @@ impl SongLanes {
                 CARD_ROW - 12,
             )
         });
-        let (from, line) = if edit {
+        let (from, commit, line) = if edit {
             let from = Rect::new(ix, card.y + EDIT_BUTTON_Y, iw, EDIT_BUTTON_H);
-            let line = Rect::new(ix + 15, from.bottom() + 8, iw - 15, 20);
-            (from, line)
+            let commit = Rect::new(ix, from.bottom() + EDIT_BUTTON_GAP, iw, EDIT_BUTTON_H);
+            let line = Rect::new(ix + 15, commit.bottom() + 8, iw - 15, 20);
+            (from, commit, line)
         } else {
             let from = Rect::new(ix, card.bottom() - 58, iw, CARD_ROW);
-            (from, Rect::new(ix + 15, from.y - 26, iw - 15, 20))
+            (from, none, Rect::new(ix + 15, from.y - 26, iw - 15, 20))
         };
         Some(CardParts {
             card,
@@ -2064,6 +2160,7 @@ impl SongLanes {
             values,
             line,
             from,
+            commit,
         })
     }
 
@@ -2176,54 +2273,36 @@ impl SongLanes {
                 } else {
                     t.faded(t.text, t.raised)
                 },
-                "From its length",
+                if c.original {
+                    "Stretch from the original"
+                } else {
+                    "From its length"
+                },
             );
         }
-        // The Edit card's Consolidate (phase 6.1.3, board 1b): its name,
-        // and under it what it joins, or how far it has got with a line
-        // filling along the button's foot.
+        // The Edit card's Consolidate (phase 6.1.3) and Commit stretch
+        // (6.1.4, board 1b): each its name, and under it what it does, or
+        // how far it has got with a line filling along the button's foot.
         if c.kind == CardKind::Edit {
-            let b = p.from;
-            cx.canvas.fill_round_rect(b, t.round(8), t.raised);
-            cx.canvas.stroke_round_rect(b, t.round(8), 1, t.outline);
-            let (name, words) = if c.from_ok || c.progress.is_some() {
-                (t.text, t.text_dim)
-            } else {
-                (t.faded(t.text, t.raised), t.faded(t.text_dim, t.raised))
+            let consolidate = CardButton {
+                ok: c.from_ok,
+                line: c.button_line.clone(),
+                progress: c.progress,
             };
-            cx.text(
-                FontId::Bold,
-                t.size_small - 1.0,
-                Rect::new(b.x + 12, b.y + 9, b.w - 24, 22),
-                Align::Left,
-                name,
-                "Consolidate",
-            );
-            cx.text(
-                FontId::Sans,
-                t.size_small - 3.0,
-                Rect::new(b.x + 12, b.y + 34, b.w - 24, 20),
-                Align::Left,
-                words,
-                &c.button_line,
-            );
-            if let Some(done) = c.progress {
-                let bar = Rect::new(b.x + 12, b.bottom() - 10, b.w - 24, 3);
-                cx.canvas.fill_rect(bar, t.surface);
-                let w = (bar.w as f32 * done.clamp(0.0, 1.0)).round() as i32;
-                cx.canvas
-                    .fill_rect(Rect::new(bar.x, bar.y, w, bar.h), t.accent);
-            }
+            paint_card_button(cx, p.from, "Consolidate", &consolidate);
+            paint_card_button(cx, p.commit, "Commit stretch", &c.commit);
         }
         cx.canvas.set_clip(old);
     }
 
     /// Where each of the Tempo or Edit card's controls answers, and what
     /// it asks for: each row's name (it picks the row), its ‹ and › (a
-    /// step), then the Tempo card's From its length or the Edit card's
-    /// Consolidate. The targets and the touches both read it.
-    fn card_hits(p: &CardParts, kind: CardKind) -> Vec<(Rect, EventKind)> {
+    /// step), then the Tempo card's From its length (or Stretch from the
+    /// original) or the Edit card's Consolidate and Commit stretch. The
+    /// targets and the touches both read it.
+    fn card_hits(p: &CardParts, c: &RegionCard) -> Vec<(Rect, EventKind)> {
         let mut out = Vec::new();
+        let kind = c.kind;
         let n = kind.rows().len();
         for (k, (row, v)) in p.rows.iter().zip(p.values).enumerate().take(n) {
             let index = kind.base() + k;
@@ -2241,12 +2320,18 @@ impl SongLanes {
                 EventKind::Step { index, delta: 1 },
             ));
         }
-        // The Tempo card's From its length, the Edit card's Consolidate.
+        // The Tempo card's From its length (or once its stretch was
+        // committed Stretch from the original), the Edit card's Consolidate
+        // and Commit stretch.
         let below = match kind {
+            CardKind::Tempo if c.original => REGION_ORIGINAL,
             CardKind::Tempo => REGION_FROM,
             CardKind::Edit => EDIT_CONSOLIDATE,
         };
         out.push((p.from, EventKind::Tab(below)));
+        if kind == CardKind::Edit {
+            out.push((p.commit, EventKind::Tab(EDIT_COMMIT)));
+        }
         out
     }
 
@@ -2254,17 +2339,21 @@ impl SongLanes {
     /// the biggest of the bands above, below, left and right of the card
     /// that is 64 px across (Normal's least), else the biggest. A touch
     /// anywhere off the card closes it; the list names one place, so no
-    /// two of its areas overlap and none covers the card (spec 1a).
-    fn card_close_area(r: Rect, card: Rect) -> Rect {
+    /// two of its areas overlap and none covers the card (spec 1a). Off
+    /// `keep` (the Edit card's region, which drags and keeps the card
+    /// open) where a band is.
+    fn card_close_area(r: Rect, card: Rect, keep: Option<Rect>) -> Rect {
         let bands = [
             Rect::new(r.x, r.y, r.w, card.y - r.y),
             Rect::new(r.x, card.bottom(), r.w, r.bottom() - card.bottom()),
             Rect::new(r.x, card.y, card.x - r.x, card.h),
             Rect::new(card.right(), card.y, r.right() - card.right(), card.h),
         ];
+        let off = |b: &Rect| keep.is_none_or(|k| b.intersect(k).w <= 0 || b.intersect(k).h <= 0);
+        let any_off = bands.iter().any(|b| b.w > 0 && b.h > 0 && off(b));
         bands
             .into_iter()
-            .filter(|b| b.w > 0 && b.h > 0)
+            .filter(|b| b.w > 0 && b.h > 0 && (!any_off || off(b)))
             .max_by_key(|b| {
                 (
                     b.w.min(b.h) >= Class::Normal.min_px(),
@@ -2280,7 +2369,7 @@ impl SongLanes {
     /// area it must lift in, and whether it is off the card.
     fn card_hit(&self, r: Rect, x: i32, y: i32) -> Option<CardPress> {
         let p = self.card_parts(r)?;
-        let kind = self.tempo_card.as_ref()?.kind;
+        let c = self.tempo_card.as_ref()?;
         let at = |rect: Rect, ask: Option<EventKind>, off: bool| CardPress {
             press: Press::new(0, rect, x, y),
             ask,
@@ -2290,7 +2379,7 @@ impl SongLanes {
             return Some(at(r, Some(EventKind::Tab(REGION_CLOSE)), true));
         }
         Some(
-            Self::card_hits(&p, kind)
+            Self::card_hits(&p, c)
                 .into_iter()
                 .find(|(b, _)| b.contains(x, y))
                 .map_or(at(p.card, None, false), |(b, ask)| at(b, Some(ask), false)),
@@ -4624,11 +4713,30 @@ impl Widget for SongLanes {
             // back: Secondary (spec 1a), acting on the lift inside.
             let mut out = Vec::new();
             let (names, base) = (c.kind.rows(), c.kind.base());
-            for (b, ask) in Self::card_hits(&p, c.kind) {
+            for (b, ask) in Self::card_hits(&p, c) {
                 let t = match ask {
                     EventKind::Tab(REGION_FROM) => {
                         Target::tap("card-from", REGION_FROM, "From its length", b)
                             .disabled_if(!c.from_ok)
+                    }
+                    // Its stretch committed and the tempo moved (6.1.4):
+                    // in From its length's place.
+                    EventKind::Tab(REGION_ORIGINAL) => Target::tap(
+                        "card-original",
+                        REGION_ORIGINAL,
+                        "Stretch from the original",
+                        b,
+                    )
+                    .disabled_if(!c.from_ok),
+                    // The Edit card's Consolidate (6.1.3) and Commit stretch
+                    // (6.1.4): edits of the song, Normal (the default) at
+                    // 72 px, 8 px apart.
+                    EventKind::Tab(EDIT_COMMIT) => {
+                        out.push(
+                            Target::tap("card-commit", EDIT_COMMIT, "Commit stretch", b)
+                                .disabled_if(!c.commit.ok),
+                        );
+                        continue;
                     }
                     // The Edit card's Consolidate (6.1.3): an edit of the
                     // song, Normal (the default) at 72 px.
@@ -4659,8 +4767,10 @@ impl Widget for SongLanes {
             }
             // The Edit card (phase 6.1): the region under it drags (a slip
             // with the Slip row picked) and keeps it open.
+            let mut keep = None;
             if c.kind == CardKind::Edit {
                 if let Some(b) = self.edit_region_rect(r) {
+                    keep = Some(b);
                     let label = if c.row == 0 { "Slip it" } else { "Move it" };
                     // Precision (spec 1a): the region is as tall as its
                     // lane, and the Slip row's - / + and arrows do the same.
@@ -4673,7 +4783,7 @@ impl Widget for SongLanes {
                 "card-close",
                 REGION_CLOSE,
                 "Close",
-                Self::card_close_area(r, p.card),
+                Self::card_close_area(r, p.card, keep),
             ));
             return out;
         }
@@ -6344,6 +6454,8 @@ mod tests {
             progress: None,
             from_ok: true,
             button_line: String::new(),
+            commit: CardButton::default(),
+            original: false,
         };
         s.tempo_card = Some(card);
         let p = s.card_parts(r).unwrap();
@@ -6491,6 +6603,19 @@ mod tests {
             let (name, less) = (&t[3 * k], &t[3 * k + 1]);
             assert_eq!(less.rect.x - name.rect.right(), 8);
         }
+        // Its stretch committed and the tempo moved (phase 6.1.4): From
+        // its length gives way to Stretch from the original, its tap and
+        // its target.
+        s.tempo_card.as_mut().unwrap().original = true;
+        let p = s.card_parts(r).unwrap();
+        let (x, y) = (p.from.x + 10, p.from.y + 10);
+        assert_eq!(s.touch(1, Touch::Down, x, y, r), None, "on landing");
+        assert_eq!(
+            s.touch(1, Touch::Up, x, y, r),
+            Some(EventKind::Tab(REGION_ORIGINAL))
+        );
+        assert!(s.targets(r).iter().any(|t| t.id == "card-original"));
+        assert!(!s.targets(r).iter().any(|t| t.id == "card-from"));
         // Painted, with the tag on the region on Stretch.
         let mut ui = mpfree_ui::Ui::new(
             mpfree_ui::Theme::dark(),
@@ -6537,15 +6662,17 @@ mod tests {
             progress: None,
             from_ok: false,
             button_line: String::new(),
+            commit: CardButton::default(),
+            original: false,
         };
         s.tempo_card = Some(card);
         let p = s.card_parts(r).unwrap();
         let g = s.geo(r);
         let region = s.region_rect(r, 0, 1).unwrap();
-        // 300 by 254, by the Tempo card's rules: beside the region. Its
+        // 300 by 330, by the Tempo card's rules: beside the region. Its
         // rows, then Consolidate (phase 6.1.3, board 1b: 280 by 72, 144
-        // down), then its line.
-        assert_eq!((p.card.w, p.card.h), (300, 254));
+        // down) and Commit stretch 8 px under it (6.1.4), then its line.
+        assert_eq!((p.card.w, p.card.h), (300, 330));
         let both = p.card.intersect(region);
         assert!(both.w <= 0 || both.h <= 0, "{:?} over {region:?}", p.card);
         assert!(p.card.y >= g.lanes.y && p.card.bottom() <= g.lanes.bottom());
@@ -6554,8 +6681,17 @@ mod tests {
             (p.from.x - p.card.x, p.from.y - p.card.y, p.from.w, p.from.h),
             (10, 144, 280, 72)
         );
-        assert!(p.rows[1].bottom() < p.from.y && p.from.bottom() < p.line.y);
-        assert!(p.line.bottom() <= p.card.bottom());
+        assert_eq!(
+            (
+                p.commit.x - p.card.x,
+                p.commit.y - p.card.y,
+                p.commit.w,
+                p.commit.h
+            ),
+            (10, 224, 280, 72)
+        );
+        assert!(p.rows[1].bottom() < p.from.y && p.from.bottom() + 8 <= p.commit.y);
+        assert!(p.commit.bottom() < p.line.y && p.line.bottom() <= p.card.bottom());
         let edit = s.button_rects(r)[5];
         // Its controls act on the lift, still on them (spec 1a), as the
         // Tempo card's: nothing as the finger lands.
@@ -6566,6 +6702,10 @@ mod tests {
         assert_eq!(
             tap(p.from.x + 30, p.from.y + 30),
             Some(EventKind::Tab(EDIT_CONSOLIDATE))
+        );
+        assert_eq!(
+            tap(p.commit.x + 30, p.commit.y + 30),
+            Some(EventKind::Tab(EDIT_COMMIT))
         );
         let v = p.values[1];
         assert_eq!(
@@ -6627,8 +6767,8 @@ mod tests {
             s.touch(1, Touch::Up, x + beat_px, y, r),
             Some(EventKind::Marker { index: 1, .. })
         ));
-        // Its targets: two rows with arrows, Consolidate (faint: it can't
-        // run), the region to drag, Close.
+        // Its targets: two rows with arrows, Consolidate and Commit
+        // stretch (faint: they can't run), the region to drag, Close.
         let targets = s.targets(r);
         let ids: Vec<&str> = targets.iter().map(|t| t.id).collect();
         assert_eq!(
@@ -6641,15 +6781,26 @@ mod tests {
                 "card-less",
                 "card-more",
                 "card-consolidate",
+                "card-commit",
                 "card-region",
                 "card-close"
             ]
         );
-        assert!(!targets[6].enabled);
-        // Consolidating: its line says how far, a line filling under it.
+        assert!(!targets[6].enabled && !targets[7].enabled);
+        // Consolidating: its line says how far, a line filling under it;
+        // committing too.
         let c = s.tempo_card.as_mut().unwrap();
         (c.button_line, c.progress) = ("Consolidating: 40 %".into(), Some(0.4));
         paint(&s);
+        let c = s.tempo_card.as_mut().unwrap();
+        (c.button_line, c.progress) = (String::new(), None);
+        c.commit = CardButton {
+            ok: false,
+            line: "Committing: 60 %".into(),
+            progress: Some(0.6),
+        };
+        paint(&s);
+        s.tempo_card.as_mut().unwrap().commit = CardButton::default();
         // Slipped a beat before its recording's start: painted hatched.
         s.audio[0].blocks[1].src = -22_050;
         paint(&s);

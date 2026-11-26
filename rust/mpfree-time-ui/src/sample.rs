@@ -1303,6 +1303,34 @@ pub fn song_region_consolidating_state() -> Result<TimeState, String> {
     Ok(state)
 }
 
+/// A song region's Edit card with Commit stretch ready (phase 6.1.4,
+/// board 1b), from [`song_region_tempo_state`]: the vocal's region on
+/// Stretch at 92 BPM, made at 120, so Commit stretch would keep it
+/// stretched to 92 as a new recording. The app opens the card on it.
+pub fn song_region_commit_state() -> Result<TimeState, String> {
+    song_region_tempo_state()
+}
+
+/// A song region's Tempo card once its stretch is committed and the tempo
+/// moved (phase 6.1.4, board 1b), from [`song_region_tempo_state`]: the
+/// vocal's region plays a take committed at 100 BPM from its original made
+/// at 120, the song now at 92, so From its length gives way to Stretch
+/// from the original. The app opens the card on it.
+pub fn song_region_committed_state() -> Result<TimeState, String> {
+    let mut state = song_region_tempo_state()?;
+    let r = state.region.ok_or("committed sample: no region picked")?;
+    let b = state.audio[0]
+        .blocks
+        .get_mut(r.index)
+        .ok_or("committed sample: the region is gone")?;
+    b.bpm = 100.0;
+    b.committed = Some(crate::song::Committed {
+        bpm: 120.0,
+        original: true,
+    });
+    Ok(state)
+}
+
 /// The Song view with blocks of audio clips (phase 2, step 2d, layout
 /// spec 4c, board E), from [`song_audio_state`]: on Guitar's lane after
 /// its recording, Riff (its first two bars as a clip, played twice from

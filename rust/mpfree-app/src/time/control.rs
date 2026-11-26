@@ -2143,7 +2143,10 @@ impl TimeControl {
             })?;
         let mut clip = c.clone();
         let join = match set {
-            AudioSet::Name(_) | AudioSet::Consolidated { .. } => None,
+            AudioSet::Name(_)
+            | AudioSet::Consolidated { .. }
+            | AudioSet::Committed { .. }
+            | AudioSet::Unstretched { .. } => None,
             _ => Some(AUDIO_CARD_JOIN + u64::from(row)),
         };
         // What the line says it set: the row's, or Follow tempo's words.
@@ -2159,6 +2162,13 @@ impl TimeControl {
             AudioSet::Audio(_, ref said) => Some(said.clone()),
             AudioSet::Consolidated { .. } => {
                 Some("consolidated, one region on one recording".to_string())
+            }
+            AudioSet::Committed { ref now, .. } => Some(format!(
+                "stretch committed, a new recording made at {} BPM",
+                mpfree_time_ui::view::tempo_short(now.regions.first().map_or(0.0, |r| r.bpm))
+            )),
+            AudioSet::Unstretched { .. } => {
+                Some("back on its original with the stretch".to_string())
             }
             _ => None,
         };
@@ -2256,7 +2266,16 @@ impl TimeControl {
                     clip.name
                 ));
             }
-            AudioSet::Consolidated { was, now } => {
+            // Its Tools' Commit stretch (phase 6.1.4): as Consolidate.
+            AudioSet::CommitStretch | AudioSet::Unstretch => {
+                return Err(format!(
+                    "clip: {}: Commit stretch needs the audio tracks",
+                    clip.name
+                ));
+            }
+            AudioSet::Consolidated { was, now }
+            | AudioSet::Committed { was, now }
+            | AudioSet::Unstretched { was, now } => {
                 if *a != *was {
                     return Err(format!("clip: {} changed meanwhile", clip.name));
                 }

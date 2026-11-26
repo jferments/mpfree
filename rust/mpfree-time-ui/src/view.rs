@@ -56,11 +56,12 @@ use crate::list::{
 };
 use crate::report::{ReportCard, REPORT_DONE, REPORT_UNDO};
 use crate::song::{
-    card_row, edit_row, AudioBlock, AudioLane, CardKind, LaneOver, RegionCard, SongBlocks,
-    SongLanes, ADD_AUDIO, AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE, EDIT_CARD, EDIT_CONSOLIDATE,
-    EDIT_ROWS, INPUTS, INPUT_CHIP, MONITORS, NONE, PANEL, PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR,
-    PANEL_MUTE, PANEL_SOLO, PANEL_TAKES, REC, REGION_CLOSE, REGION_FROM, REGION_ROWS, REGION_SLOTS,
-    RULER_ROW, SECTION_TAP, SLIDE_ROW, SLIP_ROW, START_ROW, TEMPO_CARD, TEMPO_ROW,
+    card_row, edit_row, AudioBlock, AudioLane, CardButton, CardKind, Committed, LaneOver,
+    RegionCard, SongBlocks, SongLanes, ADD_AUDIO, AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE,
+    EDIT_CARD, EDIT_COMMIT, EDIT_CONSOLIDATE, EDIT_ROWS, INPUTS, INPUT_CHIP, MONITORS, NONE, PANEL,
+    PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR, PANEL_MUTE, PANEL_SOLO, PANEL_TAKES, REC,
+    REGION_CLOSE, REGION_FROM, REGION_ORIGINAL, REGION_ROWS, REGION_SLOTS, RULER_ROW, SECTION_TAP,
+    SLIDE_ROW, SLIP_ROW, START_ROW, TEMPO_CARD, TEMPO_ROW,
 };
 use crate::style_sheet::{StyleSheetView, STYLE_SHEET};
 use crate::widgets::{
@@ -342,6 +343,9 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
         },
     ];
     let (line, tone, progress) = region_line(b);
+    // Its stretch committed and the tempo moved since (phase 6.1.4):
+    // From its length gives way to Stretch from the original.
+    let original = b.committed.is_some() && (b.bpm - b.at_bpm).abs() >= 0.05;
     Some(RegionCard {
         kind: CardKind::Tempo,
         region: (r.track, r.index),
@@ -351,9 +355,28 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
         line,
         tone,
         progress,
-        from_ok: region_from_length(&lane.name, b, meter).is_ok(),
+        from_ok: if original {
+            original_why(b).is_none()
+        } else {
+            region_from_length(&lane.name, b, meter).is_ok()
+        },
         button_line: String::new(),
+        commit: CardButton::default(),
+        original,
     })
+}
+
+/// Why Stretch from the original (phase 6.1.4) can't put region `b`, on
+/// a committed stretch, back on its original recording now, if it can't:
+/// the original isn't here, or the region plays backwards (its frames are
+/// the committed take's turned round).
+pub fn original_why(b: &AudioBlock) -> Option<String> {
+    match b.committed {
+        None => Some("Its stretch isn't committed: it plays its original already".to_string()),
+        Some(c) if !c.original => Some("Its original recording isn't here".to_string()),
+        Some(_) if b.reverse => Some("It plays backwards: turn Reverse off first".to_string()),
+        Some(_) => None,
+    }
 }
 
 /// A song region's card's title: "VOCAL · TAKE 2 · BARS 5–8".
@@ -415,6 +438,18 @@ pub fn edit_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard> 
         Some(n) => format!("Consolidating: {:.0} %", 100.0 * n.progress.clamp(0.0, 1.0)),
         None => join,
     };
+    let (keep, no_commit) = commit_words(st, r);
+    let committing = st
+        .committing
+        .filter(|n| n.track == r.track && (n.from, n.to) == (b.start, b.end));
+    let commit = CardButton {
+        ok: no_commit.is_none(),
+        line: match committing {
+            Some(n) => format!("Committing: {:.0} %", 100.0 * n.progress.clamp(0.0, 1.0)),
+            None => keep,
+        },
+        progress: committing.map(|n| n.progress),
+    };
     Some(RegionCard {
         kind: CardKind::Edit,
         region: (r.track, r.index),
@@ -426,8 +461,71 @@ pub fn edit_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard> 
         progress: now.map(|n| n.progress),
         from_ok: why.is_none(),
         button_line,
+        commit,
+        original: false,
     })
 }
+
+/// A render under way that isn't the one asked for (phase 6.1.3 and
+/// 6.1.4: the host makes one at a time), in words, if one is.
+fn other_render(st: &TimeState) -> Option<String> {
+    if st.consolidating.is_some() || clip_consolidating(st).is_some() {
+        Some("A run is being consolidated: one at a time".to_string())
+    } else if st.committing.is_some() || clip_committing(st).is_some() {
+        Some("A stretch is being committed: one at a time".to_string())
+    } else {
+        None
+    }
+}
+
+/// What the Edit card's Commit stretch (phase 6.1.4, board 1b) does with
+/// region `r`, in words ("Keep it stretched to 100 BPM as a new
+/// recording"), and why it can't now, if it can't (its button faint, a
+/// tap saying so): it isn't on Stretch away from the tempo it was made
+/// at, the tempo changes over it, the tempo is further from its own than
+/// a stretch goes, its take plays from its file, or a render is under
+/// way.
+pub fn commit_words(st: &TimeState, r: RegionId) -> (String, Option<String>) {
+    let Some(b) = st
+        .audio
+        .iter()
+        .find(|l| l.track == r.track)
+        .and_then(|l| l.blocks.get(r.index))
+    else {
+        return (String::new(), Some("That region is gone".to_string()));
+    };
+    let words = format!(
+        "Keep it stretched to {} BPM as a new recording",
+        tempo_short(b.at_bpm)
+    );
+    let speed = b.at_bpm / b.bpm;
+    let why = if st
+        .committing
+        .is_some_and(|n| n.track == r.track && (n.from, n.to) == (b.start, b.end))
+    {
+        Some("Committing it now".to_string())
+    } else if let Some(other) = other_render(st) {
+        Some(other)
+    } else if b.follow != FollowTempo::Stretch || b.bpm <= 0.0 {
+        Some("It isn't on Stretch: there's no stretch to commit".to_string())
+    } else if b.changes {
+        Some("The tempo changes over it: commit its stretch where the tempo holds".to_string())
+    } else if (b.bpm - b.at_bpm).abs() < 0.05 {
+        Some("It plays at the tempo it was made at: there's no stretch to commit".to_string())
+    } else if !(STRETCH_SPEEDS.0..=STRETCH_SPEEDS.1).contains(&speed) {
+        Some("The tempo is further from its own than a stretch goes: it plays Repitch".to_string())
+    } else if b.on_file {
+        Some("Its take is on its file: Commit stretch reads it from memory".to_string())
+    } else {
+        None
+    };
+    (words, why)
+}
+
+/// The speeds a stretch makes and a region plays at (the stretch's
+/// tenfold either way, and `MAX_SPEED`): past them a region on Stretch
+/// plays Repitch, with no copy to commit.
+const STRETCH_SPEEDS: (f64, f64) = (0.1, mpfree_audiotracks::MAX_SPEED);
 
 /// The run Consolidate joins from song region `index` of `lane` (phase
 /// 6.1.3, board 1b): it and every region touching it, end to start, as
@@ -492,6 +590,8 @@ pub fn consolidate_words(st: &TimeState, r: RegionId) -> (String, Option<String>
         })
     } else if clip_consolidating(st).is_some() {
         Some("Another run is being consolidated: one at a time".to_string())
+    } else if st.committing.is_some() || clip_committing(st).is_some() {
+        Some("A stretch is being committed: one at a time".to_string())
     } else if run.iter().any(|b| b.on_file) {
         Some("A take it plays is on its file: Consolidate reads its takes from memory".to_string())
     } else if run.iter().any(follows)
@@ -522,6 +622,89 @@ pub fn clip_consolidating(st: &TimeState) -> Option<(usize, usize)> {
             })
             .map(|s| (t, s))
     })
+}
+
+/// The audio clip whose Tools' Commit stretch is under way (phase
+/// 6.1.4), if one is: its track and cell.
+pub fn clip_committing(st: &TimeState) -> Option<(usize, usize)> {
+    st.tracks.iter().enumerate().find_map(|(t, tr)| {
+        tr.slots
+            .iter()
+            .position(|c| {
+                c.as_ref()
+                    .and_then(|c| c.audio.as_ref())
+                    .is_some_and(|a| a.committing.is_some())
+            })
+            .map(|s| (t, s))
+    })
+}
+
+/// An audio clip's stretch committed and the tempo moved from it since
+/// (phase 6.1.4): its Tools offer Stretch from the original in the place
+/// of Commit stretch.
+fn clip_original(st: &TimeState, a: &AudioCellInfo) -> bool {
+    a.committed.is_some() && a.tempos.len() == 1 && (a.tempos[0] - st.transport.bpm).abs() >= 0.05
+}
+
+/// What an audio clip's Tools' Commit stretch (phase 6.1.4) does, in
+/// words, and why it can't now when it can't: it has several regions
+/// (Consolidate first), isn't on Stretch away from the tempo it was made
+/// at, the tempo is further from its own than a stretch goes, a recording
+/// isn't here or is on its file, or a render is under way.
+pub fn clip_commit_words(st: &TimeState, c: &ClipInfo) -> (String, Option<String>) {
+    use mpfree_seq::FollowTempo as F;
+    let Some(a) = &c.audio else {
+        return (
+            String::new(),
+            Some("That cell holds no audio clip".to_string()),
+        );
+    };
+    let bpm = st.transport.bpm;
+    let words = format!(
+        "Keep it stretched to {} BPM as a new recording",
+        tempo_short(bpm)
+    );
+    let made = a.tempos.first().copied().unwrap_or(0.0);
+    let why = if a.committing.is_some() {
+        Some("Committing it now".to_string())
+    } else if let Some(other) = other_render(st) {
+        Some(other)
+    } else if a.tempos.len() != 1 {
+        Some("It has several regions: consolidate it first (Tools)".to_string())
+    } else if let Some(m) = &a.missing {
+        Some(format!("A recording it plays isn't here: {m}"))
+    } else if a.follow().is_none_or(|f| f.0 != F::Stretch) || made <= 0.0 {
+        Some("It isn't on Stretch: there's no stretch to commit".to_string())
+    } else if (made - bpm).abs() < 0.05 {
+        Some("It plays at the tempo it was made at: there's no stretch to commit".to_string())
+    } else if !(STRETCH_SPEEDS.0..=STRETCH_SPEEDS.1).contains(&(bpm / made)) {
+        Some("The tempo is further from its own than a stretch goes: it plays Repitch".to_string())
+    } else if a.on_file {
+        Some("Its take is on its file: Commit stretch reads it from memory".to_string())
+    } else {
+        None
+    };
+    (words, why)
+}
+
+/// Why an audio clip's Tools' Stretch from the original (phase 6.1.4)
+/// can't put it back on its original recording now, if it can't.
+pub fn clip_original_why(st: &TimeState, c: &ClipInfo) -> Option<String> {
+    let Some(a) = &c.audio else {
+        return Some("That cell holds no audio clip".to_string());
+    };
+    match a.committed {
+        _ if a.tempos.len() != 1 => {
+            Some("It has several regions: Stretch from the original takes one".to_string())
+        }
+        None => Some("Its stretch isn't committed: it plays its original already".to_string()),
+        Some(k) if !k.original => Some("Its original recording isn't here".to_string()),
+        Some(_) if a.reverse => Some("It plays backwards: turn Reverse off first".to_string()),
+        Some(_) if !clip_original(st, a) => {
+            Some("It plays at the tempo its stretch was committed at".to_string())
+        }
+        Some(_) => None,
+    }
 }
 
 /// What an audio clip's Tools' Consolidate would make, in words (phase
@@ -576,6 +759,8 @@ pub fn clip_consolidate_words(st: &TimeState, c: &ClipInfo) -> (String, Option<S
         Some("Consolidating it now".to_string())
     } else if st.consolidating.is_some() || clip_consolidating(st).is_some() {
         Some("Another run is being consolidated: one at a time".to_string())
+    } else if st.committing.is_some() || clip_committing(st).is_some() {
+        Some("A stretch is being committed: one at a time".to_string())
     } else if let Some(m) = &a.missing {
         Some(format!("A recording it plays isn't here: {m}"))
     } else if a.on_file {
@@ -622,31 +807,70 @@ pub fn clip_tools(
             }
         }
     };
+    // Commit stretch (phase 6.1.4), or once committed and the tempo
+    // moved, Stretch from the original.
+    let second = match (a.committing, a.committed) {
+        (Some(p), _) => ToolButton {
+            name: "Commit stretch".to_string(),
+            line: format!(
+                "Committing: {} %",
+                (p.clamp(0.0, 1.0) * 100.0).floor() as u32
+            ),
+            ok: false,
+            progress: Some(p),
+        },
+        (None, Some(k)) if clip_original(st, a) => ToolButton {
+            name: "Stretch from the original".to_string(),
+            line: format!(
+                "Back to its original, made at {} BPM, with the stretch",
+                tempo_short(k.bpm)
+            ),
+            ok: clip_original_why(st, c).is_none(),
+            progress: None,
+        },
+        (None, _) => {
+            let (line, why) = clip_commit_words(st, c);
+            ToolButton {
+                name: "Commit stretch".to_string(),
+                line,
+                ok: why.is_none(),
+                progress: None,
+            }
+        }
+    };
     Some(ClipTools {
         title: format!("{} \u{b7} TOOLS", c.name.to_uppercase()),
-        tools: vec![consolidate],
+        tools: vec![consolidate, second],
     })
 }
 
 /// What a tap on tool `k` of the focused audio clip's tools asks for
-/// (phase 6.1.3): Consolidate's [`AudioSet::Consolidate`], or why it
-/// can't run now.
+/// (phase 6.1.3 and 6.1.4): Consolidate's [`AudioSet::Consolidate`];
+/// Commit stretch's [`AudioSet::CommitStretch`], or in its place once
+/// committed and the tempo moved, Stretch from the original's
+/// [`AudioSet::Unstretch`]; or why it can't run now.
 pub fn tool_action(st: &TimeState, k: usize) -> Result<TimeAction, String> {
     let (track, slot, c) = focused_audio(st).ok_or("Pick an audio clip first")?;
-    match k {
-        0 => {
-            if let Some(why) = clip_consolidate_words(st, c).1 {
-                return Err(format!("{}: {why}", c.name));
-            }
-            Ok(TimeAction::AudioClip {
-                track,
-                slot,
-                row: AUDIO_TOOLS as u8,
-                set: AudioSet::Consolidate,
-            })
-        }
-        _ => Err(String::new()),
+    let why = match k {
+        0 => clip_consolidate_words(st, c).1,
+        1 if c.audio.as_ref().is_some_and(|a| clip_original(st, a)) => clip_original_why(st, c),
+        1 => clip_commit_words(st, c).1,
+        _ => return Err(String::new()),
+    };
+    if let Some(why) = why {
+        return Err(format!("{}: {why}", c.name));
     }
+    let set = match k {
+        0 => AudioSet::Consolidate,
+        _ if c.audio.as_ref().is_some_and(|a| clip_original(st, a)) => AudioSet::Unstretch,
+        _ => AudioSet::CommitStretch,
+    };
+    Ok(TimeAction::AudioClip {
+        track,
+        slot,
+        row: AUDIO_TOOLS as u8,
+        set,
+    })
 }
 
 /// Whether `k` is a tool's tap (`Toggle(TOOLS_TAP + k)`, phase 6.1.3).
@@ -726,6 +950,17 @@ fn region_line(b: &AudioBlock) -> (String, NoteTone, Option<f32>) {
         );
     }
     if (b.bpm - now).abs() < 0.05 {
+        // A committed stretch (phase 6.1.4) at the tempo it was made at.
+        if let Some(c) = b.committed {
+            return (
+                format!(
+                    "Stretch committed: from its original at {} BPM",
+                    tempo_short(c.bpm)
+                ),
+                NoteTone::Dim,
+                None,
+            );
+        }
         return ("Made at the song's tempo here".into(), NoteTone::Dim, None);
     }
     if b.follow != FollowTempo::Off && now / b.bpm > mpfree_audiotracks::MAX_SPEED {
@@ -1328,6 +1563,26 @@ pub enum AudioSet {
         was: Box<mpfree_seq::AudioClip>,
         now: Box<mpfree_seq::AudioClip>,
     },
+    /// Its Tools' Commit stretch (phase 6.1.4): the app renders its one
+    /// region as it plays at the tempo now, a moment, and sends
+    /// [`AudioSet::Committed`] once it is in.
+    CommitStretch,
+    /// The clip's stretch committed: as [`AudioSet::Consolidated`], its
+    /// one region on the new recording made at the tempo now.
+    Committed {
+        was: Box<mpfree_seq::AudioClip>,
+        now: Box<mpfree_seq::AudioClip>,
+    },
+    /// Its Tools' Stretch from the original (phase 6.1.4): its one region
+    /// back on the original recording with the stretch. The app works it
+    /// out and sends [`AudioSet::Unstretched`].
+    Unstretch,
+    /// The clip back on its original: as [`AudioSet::Consolidated`], its
+    /// one region on the original recording with the stretch.
+    Unstretched {
+        was: Box<mpfree_seq::AudioClip>,
+        now: Box<mpfree_seq::AudioClip>,
+    },
 }
 /// The clip card's Continue row (composing tools, phase 1 step 4): either
 /// arrow opens the note editor on the clip with Continue open.
@@ -1570,6 +1825,13 @@ pub struct AudioCellInfo {
     /// Its Tools' Consolidate under way (phase 6.1.3, board 1a), this far,
     /// 0 to 1. The app sets it.
     pub consolidating: Option<f32>,
+    /// Its Tools' Commit stretch under way (phase 6.1.4), this far, 0 to
+    /// 1. The app sets it.
+    pub committing: Option<f32>,
+    /// Its one region plays a take Commit stretch made (phase 6.1.4): the
+    /// tempo its original was made at, and whether the original is here,
+    /// for its Tools' Stretch from the original. The app sets it.
+    pub committed: Option<Committed>,
 }
 
 impl AudioCellInfo {
@@ -2147,6 +2409,10 @@ pub struct TimeState {
     /// A run of song regions being consolidated (phase 6.1.3), for the
     /// Edit card's Consolidate. The app sets it.
     pub consolidating: Option<RunNow>,
+    /// A song region's stretch being committed (phase 6.1.4): its track,
+    /// its ticks and how far, for the Edit card's Commit stretch. The app
+    /// sets it.
+    pub committing: Option<RunNow>,
     /// The audio tracks' memory: seconds free and seconds in all, for the
     /// Song view's legend. The app sets it.
     pub audio_free: Option<(f64, f64)>,
@@ -2524,6 +2790,7 @@ impl TimeState {
             waves: Vec::new(),
             region: None,
             consolidating: None,
+            committing: None,
             audio_free: None,
             audio_copies: AudioCopies::default(),
             audio_counts: Vec::new(),
@@ -3257,6 +3524,15 @@ pub enum AudioAction {
     /// recording played where they were. The app renders it, a moment, and
     /// it commits as one region edit.
     Consolidate(RegionId),
+    /// Commit stretch (audio tracks phase 6.1.4, board 1b): the region on
+    /// Stretch kept as it plays at the tempo now, a new recording made at
+    /// that tempo. The app renders it, a moment, and it commits as one
+    /// region edit.
+    CommitStretch(RegionId),
+    /// Stretch from the original (phase 6.1.4): the region on a committed
+    /// stretch back on its original recording with the stretch
+    /// (`mpfree_audiotracks::Command::Unstretch`). One region edit.
+    Unstretch(RegionId),
     /// A drag along the region while its Edit card's Slip row is picked
     /// (phase 6.1, board 6a): its audio slipped `steps` whole 16ths (a
     /// [`AudioAction::Slip`]), or with `fine` (SHIFT held: the app sets
@@ -3978,6 +4254,22 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
                 .is_none()
                 .then_some(TimeAction::Audio(AudioAction::Consolidate(r)))
         }
+        // Commit stretch on a song region's Edit card, and Stretch from
+        // the original in From its length's place on its Tempo card
+        // (phase 6.1.4).
+        (SONG, EventKind::Tab(EDIT_COMMIT)) => {
+            let r = st.region?;
+            commit_words(st, r)
+                .1
+                .is_none()
+                .then_some(TimeAction::Audio(AudioAction::CommitStretch(r)))
+        }
+        (SONG, EventKind::Tab(REGION_ORIGINAL)) => {
+            let (r, _, b) = picked_region(st)?;
+            original_why(b)
+                .is_none()
+                .then_some(TimeAction::Audio(AudioAction::Unstretch(r)))
+        }
         // From its length on a song region's Tempo card (phase 5c.3).
         (SONG, EventKind::Tab(REGION_FROM)) => {
             let (region, lane, b) = picked_region(st)?;
@@ -4420,6 +4712,8 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
             region_from_length(&lane.name, b, st.transport.meter).err()
         }
         (SONG, EventKind::Tab(EDIT_CONSOLIDATE)) => consolidate_words(st, st.region?).1,
+        (SONG, EventKind::Tab(EDIT_COMMIT)) => commit_words(st, st.region?).1,
+        (SONG, EventKind::Tab(REGION_ORIGINAL)) => original_why(picked_region(st)?.2),
         (MORPH, EventKind::Tab(3)) | (CLIP_CARD, EventKind::Toggle(1)) => Some(match st.focus() {
             None => "Arm a track with a clip: Reload clip reloads its clip".to_string(),
             Some(_) => {
@@ -14058,6 +14352,347 @@ mod tests {
         assert!(!page.region_card_open(&st));
     }
 
+    /// Track 2's audio lane, "Vocal", with `blocks`.
+    fn vocal_lane(blocks: Vec<crate::song::AudioBlock>) -> crate::song::AudioLane {
+        crate::song::AudioLane {
+            track: 2,
+            row: usize::MAX,
+            name: "Vocal".into(),
+            color: audio_color(2),
+            armed: false,
+            input: Input::Left,
+            mix: None,
+            level: 0.0,
+            volume: 1.0,
+            pan: 0.0,
+            monitor: Monitor::Auto,
+            mute: false,
+            solo: false,
+            blocks,
+            takes: Vec::new(),
+            recording: None,
+            clips: Vec::new(),
+        }
+    }
+
+    /// Board 1b (phase 6.1.4): the Edit card's Commit stretch says what it
+    /// keeps ("Keep it stretched to 100 BPM as a new recording") and asks
+    /// for it; faint, a tap saying why, off Stretch, at the tempo it was
+    /// made at, over a tempo change, further than a stretch goes, on its
+    /// file, or while a render runs; while its own runs, how far.
+    #[test]
+    fn a_regions_edit_card_commits_its_stretch() {
+        use crate::song::AudioBlock;
+        let mut st = state();
+        st.audio = vec![vocal_lane(vec![AudioBlock {
+            start: 4 * BAR,
+            end: 8 * BAR,
+            take: 1,
+            gain: 1.0,
+            follow: FollowTempo::Stretch,
+            bpm: 120.0,
+            at_bpm: 100.0,
+            number: 1,
+            ..AudioBlock::default()
+        }])];
+        let r = RegionId { track: 2, index: 0 };
+        st.region = Some(r);
+        let tap = ev(SONG, EventKind::Tab(EDIT_COMMIT));
+        assert_eq!(
+            commit_words(&st, r),
+            (
+                "Keep it stretched to 100 BPM as a new recording".to_string(),
+                None
+            )
+        );
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::Audio(AudioAction::CommitStretch(r)))
+        );
+        let card = edit_card(&st, r, 0).unwrap();
+        assert!(card.commit.ok);
+        assert_eq!(
+            card.commit.line,
+            "Keep it stretched to 100 BPM as a new recording"
+        );
+        // Why it can't.
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioBlock)| f(&mut st.audio[0].blocks[0]);
+        let why = |st: &TimeState| {
+            assert_eq!(action(&tap, st), None);
+            assert!(!edit_card(st, r, 0).unwrap().commit.ok);
+            why_not(&tap, st).unwrap()
+        };
+        set(&mut st, &|b| b.follow = FollowTempo::Repitch);
+        assert_eq!(
+            why(&st),
+            "It isn't on Stretch: there's no stretch to commit"
+        );
+        set(&mut st, &|b| {
+            b.follow = FollowTempo::Stretch;
+            b.changes = true;
+        });
+        assert_eq!(
+            why(&st),
+            "The tempo changes over it: commit its stretch where the tempo holds"
+        );
+        set(&mut st, &|b| {
+            b.changes = false;
+            b.at_bpm = 120.0;
+        });
+        assert_eq!(
+            why(&st),
+            "It plays at the tempo it was made at: there's no stretch to commit"
+        );
+        set(&mut st, &|b| b.at_bpm = 500.0);
+        assert_eq!(
+            why(&st),
+            "The tempo is further from its own than a stretch goes: it plays Repitch"
+        );
+        set(&mut st, &|b| {
+            b.at_bpm = 100.0;
+            b.on_file = true;
+        });
+        assert_eq!(
+            why(&st),
+            "Its take is on its file: Commit stretch reads it from memory"
+        );
+        set(&mut st, &|b| b.on_file = false);
+        // A run consolidating: one render at a time, both ways.
+        st.consolidating = Some(RunNow {
+            track: 2,
+            from: 0,
+            to: BAR,
+            progress: 0.5,
+        });
+        assert_eq!(why(&st), "A run is being consolidated: one at a time");
+        st.consolidating = None;
+        // Its own committing: how far, a line filling under it.
+        st.committing = Some(RunNow {
+            track: 2,
+            from: 4 * BAR,
+            to: 8 * BAR,
+            progress: 0.6,
+        });
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(
+            (card.commit.line.as_str(), card.commit.progress),
+            ("Committing: 60 %", Some(0.6))
+        );
+        assert_eq!(why(&st), "Committing it now");
+        assert_eq!(
+            consolidate_words(&st, r).1.as_deref(),
+            Some("A stretch is being committed: one at a time")
+        );
+        // Another region's: one at a time.
+        st.committing = Some(RunNow {
+            track: 2,
+            from: 0,
+            to: BAR,
+            progress: 0.6,
+        });
+        assert_eq!(why(&st), "A stretch is being committed: one at a time");
+    }
+
+    /// Board 1b (phase 6.1.4): once committed, the region's line says so at
+    /// the tempo it was committed at; once the tempo moves, its Tempo
+    /// card's From its length gives way to Stretch from the original,
+    /// which asks for it, or says why it can't.
+    #[test]
+    fn a_committed_regions_tempo_card_offers_stretch_from_the_original() {
+        use crate::song::{AudioBlock, Committed};
+        let mut st = state();
+        st.audio = vec![vocal_lane(vec![AudioBlock {
+            start: 4 * BAR,
+            end: 8 * BAR,
+            take: 3,
+            gain: 1.0,
+            follow: FollowTempo::Stretch,
+            bpm: 100.0,
+            at_bpm: 100.0,
+            number: 2,
+            committed: Some(Committed {
+                bpm: 120.0,
+                original: true,
+            }),
+            ..AudioBlock::default()
+        }])];
+        let r = RegionId { track: 2, index: 0 };
+        st.region = Some(r);
+        let card = region_card(&st, r, 0).unwrap();
+        assert!(!card.original);
+        assert_eq!(card.line, "Stretch committed: from its original at 120 BPM");
+        assert_eq!(
+            commit_words(&st, r).1.as_deref(),
+            Some("It plays at the tempo it was made at: there's no stretch to commit")
+        );
+        // The tempo moved: Stretch from the original.
+        st.audio[0].blocks[0].at_bpm = 92.0;
+        let card = region_card(&st, r, 0).unwrap();
+        assert!(card.original && card.from_ok);
+        let tap = ev(SONG, EventKind::Tab(REGION_ORIGINAL));
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::Audio(AudioAction::Unstretch(r)))
+        );
+        assert_eq!(why_not(&tap, &st), None);
+        // Played backwards, or its original gone: faint, saying why.
+        st.audio[0].blocks[0].reverse = true;
+        assert!(!region_card(&st, r, 0).unwrap().from_ok);
+        assert_eq!(action(&tap, &st), None);
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("It plays backwards: turn Reverse off first")
+        );
+        st.audio[0].blocks[0].reverse = false;
+        st.audio[0].blocks[0].committed = Some(Committed {
+            bpm: 120.0,
+            original: false,
+        });
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("Its original recording isn't here")
+        );
+        // Not a committed stretch: From its length as ever.
+        st.audio[0].blocks[0].committed = None;
+        assert!(!region_card(&st, r, 0).unwrap().original);
+    }
+
+    /// Board 1a (phase 6.1.4): an audio clip's tools' second button,
+    /// Commit stretch, keeps a clip of one region on Stretch as it plays at
+    /// the tempo now; once committed and the tempo moved, it is Stretch
+    /// from the original. Each asks for it, or says why it can't.
+    #[test]
+    fn an_audio_clips_tools_commit_its_stretch_and_stretch_it_from_the_original() {
+        use crate::song::Committed;
+        use mpfree_seq::FollowTempo as F;
+        let mut st = state();
+        st.transport.bpm = 100.0;
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 8.0,
+            tempo: (F::Stretch, false),
+            tempos: vec![120.0],
+            ..AudioCellInfo::default()
+        });
+        st.audio_focus = Some(2);
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioCellInfo)| {
+            f(st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap())
+        };
+        let second = |st: &TimeState| clip_tools(st, 2, 0).unwrap().tools[1].clone();
+        let t = second(&st);
+        assert_eq!(
+            (t.name.as_str(), t.line.as_str(), t.ok),
+            (
+                "Commit stretch",
+                "Keep it stretched to 100 BPM as a new recording",
+                true
+            )
+        );
+        assert_eq!(
+            tool_action(&st, 1),
+            Ok(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::CommitStretch,
+            })
+        );
+        // Why it can't.
+        let why = |st: &TimeState| {
+            assert!(!second(st).ok);
+            tool_action(st, 1).unwrap_err()
+        };
+        set(&mut st, &|a| a.tempos = vec![120.0, 96.0]);
+        assert_eq!(
+            why(&st),
+            "A: It has several regions: consolidate it first (Tools)"
+        );
+        set(&mut st, &|a| {
+            a.tempos = vec![120.0];
+            a.tempo = (F::Repitch, false);
+        });
+        assert_eq!(
+            why(&st),
+            "A: It isn't on Stretch: there's no stretch to commit"
+        );
+        set(&mut st, &|a| {
+            a.tempo = (F::Stretch, false);
+            a.on_file = true;
+        });
+        assert_eq!(
+            why(&st),
+            "A: Its take is on its file: Commit stretch reads it from memory"
+        );
+        set(&mut st, &|a| {
+            a.on_file = false;
+            a.committing = Some(0.3);
+        });
+        let t = second(&st);
+        assert_eq!(
+            (t.line.as_str(), t.progress),
+            ("Committing: 30 %", Some(0.3))
+        );
+        assert_eq!(why(&st), "A: Committing it now");
+        assert_eq!(clip_committing(&st), Some((2, 0)));
+        assert_eq!(
+            clip_consolidate_words(&st, st.clip(2, 0).unwrap())
+                .1
+                .as_deref(),
+            Some("A stretch is being committed: one at a time")
+        );
+        // Committed at 100, the tempo still 100: Commit stretch, faint.
+        set(&mut st, &|a| {
+            a.committing = None;
+            a.tempos = vec![100.0];
+            a.committed = Some(Committed {
+                bpm: 120.0,
+                original: true,
+            });
+        });
+        assert_eq!(second(&st).name, "Commit stretch");
+        assert_eq!(
+            why(&st),
+            "A: It plays at the tempo it was made at: there's no stretch to commit"
+        );
+        // The tempo moved: Stretch from the original.
+        st.transport.bpm = 92.0;
+        let t = second(&st);
+        assert_eq!(
+            (t.name.as_str(), t.line.as_str(), t.ok),
+            (
+                "Stretch from the original",
+                "Back to its original, made at 120 BPM, with the stretch",
+                true
+            )
+        );
+        assert_eq!(
+            tool_action(&st, 1),
+            Ok(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::Unstretch,
+            })
+        );
+        set(&mut st, &|a| a.reverse = true);
+        assert_eq!(why(&st), "A: It plays backwards: turn Reverse off first");
+        set(&mut st, &|a| {
+            a.reverse = false;
+            a.committed = Some(Committed {
+                bpm: 120.0,
+                original: false,
+            });
+        });
+        assert_eq!(why(&st), "A: Its original recording isn't here");
+    }
+
     /// Board 1b (phase 6.1.3): the Edit card's Consolidate says what it
     /// joins, the region and every region touching it on its lane, and is
     /// faint, a tap saying why, when it can't; while it runs its line says
@@ -16137,8 +16772,9 @@ mod tests {
         );
         let open = ui.get::<ClipGrid>(CLIPS).unwrap().tools.clone().unwrap();
         assert_eq!(open.title, "A \u{b7} TOOLS");
-        assert_eq!(open.tools.len(), 1);
+        assert_eq!(open.tools.len(), 2);
         assert_eq!(open.tools[0].name, "Consolidate");
+        assert_eq!(open.tools[1].name, "Commit stretch");
         assert!(open.tools[0].ok);
         assert_eq!(open.tools[0].line, words(&st).0);
         // Over the grid they take its touches: a tool, or one off them.
@@ -16158,7 +16794,7 @@ mod tests {
                 Some(EventKind::Toggle(TOOLS_CLOSE))
             );
             let ids: Vec<&str> = g.targets(r).iter().map(|t| t.id).collect();
-            assert_eq!(ids, ["tool", "tools-close"]);
+            assert_eq!(ids, ["tool", "tool", "tools-close"]);
         }
         // Its tap asks for it; one that can't run says why.
         let tap = ev(CLIPS, EventKind::Toggle(TOOLS_TAP));
