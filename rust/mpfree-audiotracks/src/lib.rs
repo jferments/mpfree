@@ -337,6 +337,14 @@ pub enum Command {
         track: usize,
         at: Tick,
     },
+    /// Play `region` over what is there on its take's track: a render of
+    /// the run of regions it covers (phase 6.1.3, Consolidate, which sends
+    /// it once its take is in). One undo step, which UNDO takes back in one
+    /// press, the run's regions coming back. Refused unless its take is
+    /// here, finished, and holds the region's frames.
+    Consolidate {
+        region: Region,
+    },
     Undo,
     Redo,
     /// Give a take's memory back. Refused while it records or while a
@@ -1540,6 +1548,27 @@ pub fn nearest(x: f64) -> i64 {
     (x + 0.5 + 1e-6).floor() as i64
 }
 
+/// Frames a render of a run of regions works through at a time
+/// ([`AudioTracks::render_run`]): the most the tracks run in one go
+/// ([`RUN`]), whose scratch a read following the tempo fills.
+const RENDER_RUN: usize = RUN;
+
+/// The song frame (along `map`, from tick 0) a region starting on tick
+/// `start` plays its frame 0 on: the first whose frames from `start` come
+/// to 0 by [`nearest`]. A render of a run starting there takes it as its
+/// frame 0 ([`AudioTracks::render_run`]), so its frames are the frames the
+/// player played, and a region of the render starting on `start` plays
+/// them on the same song frames.
+pub fn run_origin(map: &TempoMap, start: Tick, rate: u32) -> i64 {
+    let x = frames_from(map, 0.0, start as f64, rate);
+    (x - 0.5 - 1e-6).ceil() as i64
+}
+
+/// The ticks `frames` frames take from tick `a` along `map`.
+fn tick_span(map: &TempoMap, a: f64, frames: f64, rate: u32) -> f64 {
+    tick_after(map, a, frames, rate) - a
+}
+
 /// The tick (fractional) `frames` frames after tick `a` along the tempo map.
 pub fn tick_after(map: &TempoMap, a: f64, frames: f64, rate: u32) -> f64 {
     map.tick_after(a, frames, rate)
@@ -1569,6 +1598,12 @@ enum Join {
     /// one gain to the other. Equal power there would be 3 dB louder in
     /// the middle.
     Ramp,
+    /// Only as a render's last region ends (phase 6.1.3, Consolidate,
+    /// [`AudioTracks::render_run`]): no fade, its audio running on past
+    /// its end at its own gain for as long as the render runs ([`FADE`]
+    /// frames on the song, a clip's ring), so the region made from the
+    /// render fades out over them, or rings on, as the run did.
+    Tail,
 }
 
 /// How `b` meets `a`, the region before it, along `map`. The same take
@@ -2045,10 +2080,11 @@ impl Reader<'_> {
         // Frames since the region's start at the run's first frame.
         let e0 = r.frames_to(map, p.at, tick0, rate);
         let stop = len_f
-            + if after == Join::Straight {
-                0
-            } else {
-                FADE as i64
+            + match after {
+                Join::Straight => 0,
+                // A render's last region rings on as long as it is asked.
+                Join::Tail => i64::MAX / 4,
+                _ => FADE as i64,
             };
         if e0 >= stop || e0 + len as i64 <= 0 {
             return;
@@ -2072,7 +2108,7 @@ impl Reader<'_> {
                 match before {
                     Join::Fade => g *= fade[e as usize],
                     Join::Ramp => g *= e as f32 / FADE as f32,
-                    Join::Straight => {}
+                    Join::Straight | Join::Tail => {}
                 }
             }
             if e >= len_f {
@@ -2080,6 +2116,7 @@ impl Reader<'_> {
                 let j = FADE as i64 - (e - len_f);
                 match after {
                     Join::Ramp => g *= j as f32 / FADE as f32,
+                    Join::Tail => {}
                     _ => g *= fade[j as usize],
                 }
             }
@@ -2281,6 +2318,10 @@ impl Reader<'_> {
 /// pitched-reads standard at every speed, so a region never changes read
 /// (and needs no fade between two) as the tempo moves.
 const READ: mpfree_stream::cursor::Read = mpfree_stream::cursor::Read::Sinc8;
+
+/// That read's version, for a render's quality ([`render::Quality::interp`]):
+/// raised if a region following the tempo ever reads another way.
+pub const READ_VERSION: u32 = 1;
 
 /// Take `id`'s frames `k..` into `out` (stereo, interleaved, zeroed by
 /// the caller), from wherever they are, as a region reads them: a frame
@@ -2674,6 +2715,13 @@ impl AudioTracks {
     /// is the one read ([`render::changed`]). None for a track that isn't
     /// there. Cheap, and it allocates nothing.
     pub fn track_rev(&self, track: usize) -> Option<u64> {
+        self.track_rev_but(track, None)
+    }
+
+    /// [`Self::track_rev`] as if take `but` weren't there: what a render
+    /// that read the track checks once its own take has come in on it
+    /// (phase 6.1.3), the number it read before that take was.
+    pub fn track_rev_but(&self, track: usize, but: Option<u16>) -> Option<u64> {
         let t = self.tracks.get(track)?;
         let mut h = render::Fnv64::new();
         h.u64(t.n as u64);
@@ -2697,7 +2745,7 @@ impl AudioTracks {
             }
         }
         for (i, k) in self.takes.iter().enumerate() {
-            if k.live && k.track as usize == track {
+            if k.live && k.track as usize == track && but != Some(i as u16) {
                 h.u64(i as u64);
                 h.u128(k.rec.0);
                 h.u64(k.frames as u64);
@@ -2746,6 +2794,12 @@ impl AudioTracks {
     /// their files). Does not allocate.
     pub fn fresh_rec(&mut self) -> RecordingId {
         self.ids.fresh()
+    }
+
+    /// The group a new recording of its own takes (one press of Record's,
+    /// or a render of a run: phase 6.1.3).
+    pub fn next_group(&self) -> u16 {
+        self.groups.wrapping_add(1)
     }
 
     /// An id no take has, for a take made off the audio thread (a stretch)
@@ -3523,6 +3577,28 @@ impl AudioTracks {
                         t.regions[i].reverse_it(m, rate);
                         true
                     },
+                    map,
+                );
+            }
+            Command::Consolidate { region } => {
+                let rate = self.rate;
+                let Some(tk) = self
+                    .takes
+                    .get(region.take as usize)
+                    .filter(|t| t.live && !t.recording && !t.loading)
+                    .copied()
+                else {
+                    return self.refuse();
+                };
+                let len = region.frames_to(map, region.start as f64, region.end as f64, rate);
+                let need = region.src + region.src_len(len, rate);
+                if region.start >= region.end || region.src < 0 || need > tk.frames as i64 {
+                    return self.refuse();
+                }
+                self.put_edit(
+                    tk.track as usize,
+                    (region.start, region.end),
+                    |t, m, rate| t.put(m, rate, region),
                     map,
                 );
             }
@@ -5202,6 +5278,91 @@ impl AudioTracks {
                 copy,
             };
             reader.add(&placed, map, rate, span.bpm, tick0, f0, dst);
+        }
+    }
+
+    /// A render of a run of regions (phase 6.1.3, Consolidate): adds the
+    /// run's frames `f..` into `dst` (stereo, zeroed by the caller).
+    /// `regions` are in order, none overlapping, placed on song ticks along
+    /// `map`; the run's frame 0 is where a region starting on the first's
+    /// start plays its frame 0 ([`run_origin`]). Each plays as the player
+    /// plays it (its gain, fades, slip and reverse, its tempo along `map`)
+    /// and meets the next as the player joins them, but nothing fades where
+    /// the run starts, and its last region's audio runs on past its end as
+    /// long as the render does ([`Join::Tail`]: [`FADE`] frames on the
+    /// song, which one region of the render placed where the run was fades
+    /// out over as the run did; a clip's ring for a clip). No
+    /// copies: a region on Stretch reads its recording (the caller renders
+    /// none at another tempo than its own), and a take not in memory is
+    /// silent (the caller refuses one). Does not allocate.
+    pub fn render_run(&mut self, regions: &[Region], map: &TempoMap, f: u64, dst: &mut [f32]) {
+        let Some(first) = regions.first() else {
+            return;
+        };
+        let rate = self.rate;
+        let m0 = run_origin(map, first.start, rate);
+        let tail = |r: &Region| r.end as f64 + tick_span(map, r.end as f64, FADE as f64, rate);
+        let AudioTracks {
+            takes,
+            pool,
+            fade,
+            player,
+            reads,
+            gathered,
+            pitched,
+            stats,
+            copies,
+            ..
+        } = self;
+        let mut reader = Reader {
+            takes,
+            pool,
+            fade,
+            player,
+            reads,
+            gathered,
+            pitched,
+            stats,
+            copies,
+        };
+        let n = dst.len() / 2;
+        let mut done = 0;
+        while done < n {
+            let len = (n - done).min(RENDER_RUN);
+            let f0 = f + done as u64;
+            let tick0 = tick_after(map, 0.0, (m0 + f0 as i64) as f64, rate);
+            let tick1 = tick_after(map, tick0, len as f64, rate) + 1.0;
+            let bpm = map.play_bpm(tick0.floor() as Tick, rate);
+            let out = &mut dst[2 * done..2 * (done + len)];
+            for (i, r) in regions.iter().enumerate() {
+                if r.start as f64 >= tick1 {
+                    break;
+                }
+                // The last rings on as long as the render runs.
+                if tail(r) < tick0 && i + 1 < regions.len() {
+                    continue;
+                }
+                let before = match i.checked_sub(1) {
+                    None => Join::Straight,
+                    Some(h) => join(&regions[h], r, map, rate),
+                };
+                let after = match regions.get(i + 1) {
+                    None => Join::Tail,
+                    Some(nx) => join(r, nx, map, rate),
+                };
+                let (start, end) = (r.start as f64, r.end as f64);
+                let placed = Placed {
+                    r,
+                    at: start,
+                    len_f: r.frames_to(map, start, end, rate),
+                    before,
+                    after,
+                    shape: Shape::OPEN,
+                    copy: None,
+                };
+                reader.add(&placed, map, rate, bpm, tick0, f0, out);
+            }
+            done += len;
         }
     }
 

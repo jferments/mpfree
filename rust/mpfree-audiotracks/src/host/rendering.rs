@@ -46,10 +46,12 @@ use std::sync::Arc;
 use mpfree_stretch::sched;
 
 use super::{AudioHost, FromWorker, ToWorker};
+use crate::clips::ClipRegion;
 use crate::files::{FileView, RenderFile};
-use crate::render::{changed, Dep, Provenance, Range, RenderDesc, Runs, Source};
+use crate::render::{changed, Dep, Provenance, Range, Read, RenderDesc, Runs, Source};
 use crate::save::TakeFile;
-use crate::{Command, RecordingId, TakeInfo, MAX_TRACKS};
+use crate::{Command, FollowTempo, RecordingId, Region, TakeInfo, MAX_TRACKS};
+use mpfree_transport::time::{TempoMap, Tick};
 
 /// The scheduler's kind for the tracks' renders.
 pub(super) const RENDER_KIND: &str = "audio tracks render";
@@ -89,6 +91,61 @@ pub enum RenderRefused {
     Changed(Dep),
 }
 
+/// Why a run can't be consolidated (phase 6.1.3), before anything starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunRefused {
+    /// No region in it.
+    Empty,
+    /// A region crosses its start or its end.
+    Straddles,
+    /// A region's take is recording, isn't here, or plays from its file.
+    NotInMemory,
+    /// Its regions don't all play alike: some Off and some following the
+    /// tempo, or some on Repitch and some on Stretch.
+    Mixed,
+    /// A region on Stretch was made at another tempo than the run's: its
+    /// stretch to that tempo isn't made here yet.
+    StretchFit,
+    /// The host has no lasting number for its track.
+    NoTrack,
+    /// Its tempo isn't one MPFree plays.
+    Tempo,
+}
+
+impl RunRefused {
+    /// Why, in a musician's words, after the thing's name and a colon.
+    pub fn words(self) -> &'static str {
+        match self {
+            RunRefused::Empty => "nothing plays there to consolidate",
+            RunRefused::Straddles => "a region runs past where it starts or ends",
+            RunRefused::NotInMemory => "a take it plays is recording or plays from its file",
+            RunRefused::Mixed => {
+                "its regions don't all follow the tempo alike: set them the same first"
+            }
+            RunRefused::StretchFit => {
+                "a region on Stretch was made at another tempo: commit its stretch first"
+            }
+            RunRefused::NoTrack => "its track isn't ready yet",
+            RunRefused::Tempo => "MPFree doesn't play at its tempo",
+        }
+    }
+}
+
+/// Where a run plays: on the song, along its tempo map as it is now; or a
+/// clip's, at its own tempo, with frames it rings on for past its end.
+#[derive(Clone, Copy, Debug)]
+#[allow(clippy::large_enum_variant)] // made once, off the audio thread, never kept
+enum RunAt {
+    Song(TempoMap),
+    Clip { bpm: f64, ring: usize },
+}
+
+/// How many times slower than a take's frames are copied a run's are
+/// played into its render ([`AudioHost::tend_render`]): playing is the
+/// player's work, so a few periods' worth a period, not
+/// [`super::READ_SPEED`]'s.
+const RUN_SLOWER: usize = 8;
+
 /// What came of a render ([`AudioHost::render_outcome`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderOutcome {
@@ -98,6 +155,14 @@ pub enum RenderOutcome {
         old: u16,
         new: u16,
         rec: RecordingId,
+    },
+    /// A run consolidated (phase 6.1.3): take `take`, recording `rec`, is
+    /// in. On the song (`song`) its region plays where the run was, as one
+    /// undo step; for a clip it is the app's to put in the clip.
+    Consolidated {
+        take: u16,
+        rec: RecordingId,
+        song: bool,
     },
     /// What it read changed under it, as said: nothing committed; its file
     /// is kept, a recording no lane plays (in Recordings from the next
@@ -127,6 +192,9 @@ pub enum RenderFailure {
     NoRoom,
     /// Nothing plays its source any more.
     NothingPlaysIt,
+    /// The song's tempo changed under a run on Off (whose frames it
+    /// renders along the tempo as it was).
+    Tempo,
 }
 
 /// What a render leaves for the worker to drop: the audio thread never
@@ -134,6 +202,9 @@ pub enum RenderFailure {
 pub(super) struct Leftovers {
     pub desc: Option<RenderDesc>,
     pub prov: Option<Provenance>,
+    /// A consolidated run's regions, held only to be dropped on the worker.
+    #[allow(dead_code)]
+    pub run: Option<Box<Consolidate>>,
     /// Held only to be dropped on the worker.
     #[allow(dead_code)]
     pub name: Option<String>,
@@ -147,6 +218,7 @@ impl Leftovers {
         Leftovers {
             desc: None,
             prov: None,
+            run: None,
             name: None,
             path: None,
             audio,
@@ -158,6 +230,15 @@ impl Leftovers {
         Leftovers {
             desc: Some(desc),
             ..Leftovers::audio(Vec::new())
+        }
+    }
+
+    /// A description and what it rendered from: a take's frames hold
+    /// nothing to drop, a run its regions.
+    fn of(desc: RenderDesc, what: What) -> Leftovers {
+        Leftovers {
+            run: what.run(),
+            ..Leftovers::desc(desc)
         }
     }
 
@@ -176,32 +257,93 @@ impl Leftovers {
     }
 }
 
+/// A run of regions to make one recording of (phase 6.1.3, Consolidate):
+/// what [`AudioHost::consolidate`] renders and commits. Made off the audio
+/// thread ([`AudioHost::consolidate_run`], [`AudioHost::consolidate_clip`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Consolidate {
+    /// The engine track it is for: the track of its take.
+    pub track: usize,
+    /// The run's regions, in order, none overlapping, on song ticks (a
+    /// clip's on its own ticks from 0).
+    pub regions: Vec<Region>,
+    /// The tempo map they play along: the song's for a run on Off, else
+    /// the one steady tempo the render is made at.
+    pub map: TempoMap,
+    /// The region made of the render (its take to come): the run's ticks,
+    /// from frame 0, at gain 1 with no fades of its own, Off or following
+    /// the tempo from the tempo the render is made at.
+    pub made: Region,
+    /// Frames rendered: the region's, then what rings on past its end
+    /// ([`crate::FADE`] on the song; a clip's ring).
+    pub frames: usize,
+    /// 1 when every take it reads is mono, else 2.
+    pub channels: usize,
+    /// On the song: its region goes on the track in the same undo step as
+    /// its take ([`Command::Consolidate`]). Else a clip's, for the app.
+    pub song: bool,
+    /// Regions read at another tempo than their own, fitted to it.
+    pub fitted: usize,
+}
+
+/// What a render makes its recording from.
+pub(super) enum What {
+    /// A take's frames, as they are (6.0.3).
+    Take(TakeInfo),
+    /// A run of regions as they play (6.1.3).
+    Run(Box<Consolidate>),
+}
+
+impl What {
+    fn frames(&self) -> usize {
+        match self {
+            What::Take(t) => t.frames,
+            What::Run(r) => r.frames,
+        }
+    }
+
+    fn channels(&self) -> usize {
+        match self {
+            What::Take(t) => t.channels,
+            What::Run(r) => r.channels,
+        }
+    }
+
+    fn run(self) -> Option<Box<Consolidate>> {
+        match self {
+            What::Take(_) => None,
+            What::Run(r) => Some(r),
+        }
+    }
+}
+
 /// A render under way, on the audio thread's side.
 pub(super) enum Rendering {
     /// Waiting for the worker's buffer for its source.
     Sizing {
         desc: RenderDesc,
-        take: TakeInfo,
+        what: What,
         rec: RecordingId,
         at: u64,
     },
     /// Its source being read out of memory, `frame` frames so far.
     Reading {
         desc: RenderDesc,
-        take: TakeInfo,
+        what: What,
         rec: RecordingId,
         at: u64,
         audio: Vec<f32>,
         frame: usize,
     },
     /// Its job on the scheduler, which holds the description.
-    Making { take: TakeInfo, rec: RecordingId },
+    Making { what: What, rec: RecordingId },
     /// Its take coming in; then the commit.
     Loading {
         desc: RenderDesc,
         old: u16,
         new: u16,
         rec: RecordingId,
+        run: Option<Box<Consolidate>>,
     },
 }
 
@@ -259,19 +401,7 @@ impl AudioHost {
     pub fn render(&mut self, desc: RenderDesc, at: u64) -> Result<(), RenderRefused> {
         match self.prepare(&desc) {
             Ok((take, frames)) => {
-                let rec = self.tracks.fresh_rec();
-                self.render.outcome = None;
-                self.render.progress.store(0, Ordering::Relaxed);
-                self.send(ToWorker::RenderBuffer {
-                    n: frames * take.channels,
-                    gen: self.generation,
-                });
-                self.render.state = Some(Rendering::Sizing {
-                    desc,
-                    take,
-                    rec,
-                    at,
-                });
+                self.start_render(desc, What::Take(take), frames * take.channels, at);
                 Ok(())
             }
             Err(why) => {
@@ -279,6 +409,347 @@ impl AudioHost {
                 Err(why)
             }
         }
+    }
+
+    /// The render's first step: a lasting id for what it makes, and the
+    /// worker asked for a buffer of `n` samples.
+    fn start_render(&mut self, desc: RenderDesc, what: What, n: usize, at: u64) {
+        let rec = self.tracks.fresh_rec();
+        self.render.outcome = None;
+        self.render.progress.store(0, Ordering::Relaxed);
+        self.send(ToWorker::RenderBuffer {
+            n,
+            gen: self.generation,
+        });
+        self.render.state = Some(Rendering::Sizing {
+            desc,
+            what,
+            rec,
+            at,
+        });
+    }
+
+    /// Start consolidating a run (phase 6.1.3): `job` as
+    /// [`AudioHost::consolidate_run`] or [`AudioHost::consolidate_clip`]
+    /// made it, `desc` its description, made at `at` (seconds since 1970,
+    /// for its provenance). Its regions are played into a buffer the
+    /// worker made, a few periods' worth a period, then written and made
+    /// durable as a 6.0.3 render is; once its take is in and what it read
+    /// still holds, a run on the song becomes its one region in one undo
+    /// step ([`Command::Consolidate`]), and a clip's take is the app's to
+    /// put in the clip ([`RenderOutcome::Consolidated`]). A refusal
+    /// changes nothing. Does not allocate.
+    pub fn consolidate(
+        &mut self,
+        job: Box<Consolidate>,
+        desc: RenderDesc,
+        at: u64,
+    ) -> Result<(), RenderRefused> {
+        match self.prepare_run(&job, &desc) {
+            Ok(()) => {
+                let n = 2 * job.frames;
+                self.start_render(desc, What::Run(job), n, at);
+                Ok(())
+            }
+            Err(why) => {
+                self.leave(Leftovers {
+                    run: Some(job),
+                    ..Leftovers::desc(desc)
+                });
+                Err(why)
+            }
+        }
+    }
+
+    /// Whether a run can start rendering.
+    fn prepare_run(&self, job: &Consolidate, desc: &RenderDesc) -> Result<(), RenderRefused> {
+        use RenderRefused as No;
+        if self.render.state.is_some() {
+            return Err(No::Busy);
+        }
+        if self.tx.is_none() {
+            return Err(No::NoWorker);
+        }
+        desc.check().map_err(No::Bad)?;
+        if desc.runs != Runs::Worker {
+            return Err(No::NotOnWorker);
+        }
+        match (&desc.source, job.song) {
+            (Source::Regions(_), true) | (Source::Clip(_), false) => {}
+            _ => return Err(No::Bad("a run is a track's regions or a clip's")),
+        }
+        if job.regions.is_empty() || job.frames == 0 || job.track >= MAX_TRACKS {
+            return Err(No::Bad("an empty run"));
+        }
+        let known = |d: &Dep| match *d {
+            Dep::Recording(_) | Dep::Project => true,
+            Dep::Track(id) => self.track_slot(id).is_some(),
+            // A clip's run: the app checks its clip as it takes the take.
+            Dep::Clip(_) => !job.song,
+            Dep::Loop(_) | Dep::Routes => false,
+        };
+        if !desc.reads.iter().all(|r| known(&r.dep)) {
+            return Err(No::Reads);
+        }
+        for r in &job.regions {
+            let take = self.tracks.take(r.take).ok_or(No::NotHere)?;
+            if take.recording {
+                return Err(No::Recording);
+            }
+            if !self.tracks.in_memory(r.take) {
+                return Err(No::OnFile);
+            }
+        }
+        match self.holds_audio(&desc.reads, None) {
+            Some(d) => Err(No::Changed(d)),
+            None => Ok(()),
+        }
+    }
+
+    /// [`AudioHost::holds`] for the render under way: a clip it read (only
+    /// a clip's run reads one, [`Self::prepare_run`]) is the app's to
+    /// check, so it is left out; and once its own take `new` has come in, a
+    /// track it read is checked as if that take weren't on it yet.
+    fn holds_audio(&self, reads: &[crate::render::Read], new: Option<u16>) -> Option<Dep> {
+        reads
+            .iter()
+            .filter(|r| !matches!(r.dep, Dep::Clip(_)))
+            .find(|r| {
+                let now = match r.dep {
+                    Dep::Track(id) => self
+                        .track_slot(id)
+                        .and_then(|t| self.tracks.track_rev_but(t, new)),
+                    d => self.rev(d, |id| self.track_slot(id)),
+                };
+                now != Some(r.rev)
+            })
+            .map(|r| r.dep)
+    }
+
+    /// The run of engine track `track`'s song regions from tick `from` to
+    /// `to` (each wholly inside), to consolidate (phase 6.1.3): its job
+    /// and description, or why not. Allocates: for the screen, never the
+    /// audio thread. Its regions all Off render along the song's tempo map
+    /// as it is now, and its region plays Off; all following the tempo the
+    /// same way, at the first one's tempo (the others fitted to it on
+    /// Repitch), and its region follows the tempo from there.
+    pub fn consolidate_run(
+        &self,
+        track: usize,
+        from: Tick,
+        to: Tick,
+    ) -> Result<(Box<Consolidate>, RenderDesc), RunRefused> {
+        if from >= to {
+            return Err(RunRefused::Empty);
+        }
+        let regions: Vec<Region> = self
+            .tracks
+            .regions(track)
+            .iter()
+            .filter(|r| r.end > from && r.start < to)
+            .copied()
+            .collect();
+        if regions.is_empty() {
+            return Err(RunRefused::Empty);
+        }
+        if regions.iter().any(|r| r.start < from || r.end > to) {
+            return Err(RunRefused::Straddles);
+        }
+        let id = self
+            .render
+            .ids
+            .get(track)
+            .copied()
+            .filter(|&i| i != 0)
+            .ok_or(RunRefused::NoTrack)?;
+        let rev = self.tracks.track_rev(track).ok_or(RunRefused::NoTrack)?;
+        let song = *self.tracks.tempo_map();
+        let read = Read {
+            dep: Dep::Track(id),
+            rev,
+        };
+        self.run_job(track, regions, (from, to), RunAt::Song(song), read)
+    }
+
+    /// An audio clip's regions (on its ticks, `0..length`), to consolidate
+    /// (phase 6.1.3): one recording at the clip's own tempo `bpm`, its
+    /// regions made at another fitted to it (on Repitch), ringing on past
+    /// its end to `last_frame` of its last region's recording as the clip
+    /// does (at least [`crate::FADE`] frames, which a looping clip fades
+    /// out over). `clip` and `rev` name the clip and its revision, for the
+    /// provenance; the app checks its clip as it takes the take, and puts
+    /// it in the clip ([`RenderOutcome::Consolidated`]). Allocates: for the
+    /// screen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn consolidate_clip(
+        &self,
+        track: usize,
+        clip_regions: &[ClipRegion],
+        length: Tick,
+        bpm: f64,
+        last_frame: i64,
+        clip: u32,
+        rev: u64,
+    ) -> Result<(Box<Consolidate>, RenderDesc), RunRefused> {
+        if clip_regions.is_empty() || length <= 0 {
+            return Err(RunRefused::Empty);
+        }
+        if clip_regions.iter().any(|r| r.start < 0 || r.end > length) {
+            return Err(RunRefused::Straddles);
+        }
+        // As the player places them ([`crate::clips`]): each its take, its
+        // made-at tempo its recording's where it says none.
+        let mut regions = Vec::with_capacity(clip_regions.len());
+        for r in clip_regions {
+            let take = self.tracks.take_of(r.rec).ok_or(RunRefused::NotInMemory)?;
+            let info = self.tracks.take(take).ok_or(RunRefused::NotInMemory)?;
+            let made_at = if info.varied { 0.0 } else { info.bpm };
+            regions.push(Region {
+                start: r.start,
+                end: r.end,
+                take,
+                src: r.src,
+                phase: r.phase,
+                gain: r.gain,
+                fade_in: r.fade_in,
+                fade_out: r.fade_out,
+                into: r.into,
+                left: r.left,
+                follow: r.follow,
+                keep_pitch: r.keep_pitch,
+                bpm: if r.bpm == 0.0 { made_at } else { r.bpm },
+                slip: 0.0,
+                reverse: r.reverse,
+            });
+        }
+        let rate = self.tracks.rate();
+        let map = TempoMap::constant(bpm).ok_or(RunRefused::Tempo)?;
+        let last = regions[regions.len() - 1];
+        let len = last.frames_to(&map, last.start as f64, last.end as f64, rate);
+        let ends = last.src + last.src_len(len, rate);
+        let ring = usize::try_from(last_frame - ends)
+            .unwrap_or(0)
+            .max(crate::FADE);
+        let read = Read {
+            dep: Dep::Clip(clip),
+            rev,
+        };
+        self.run_job(track, regions, (0, length), RunAt::Clip { bpm, ring }, read)
+    }
+
+    /// A run's job and description.
+    fn run_job(
+        &self,
+        track: usize,
+        regions: Vec<Region>,
+        (from, to): (Tick, Tick),
+        at: RunAt,
+        read: Read,
+    ) -> Result<(Box<Consolidate>, RenderDesc), RunRefused> {
+        let rate = self.tracks.rate();
+        let mut channels = 1;
+        let mut reads = vec![read];
+        for r in &regions {
+            let take = self.tracks.take(r.take).ok_or(RunRefused::NotInMemory)?;
+            if take.recording || !self.tracks.in_memory(r.take) {
+                return Err(RunRefused::NotInMemory);
+            }
+            channels = channels.max(take.channels);
+            let rec = Read {
+                dep: Dep::Recording(take.rec),
+                rev: take.frames as u64,
+            };
+            if !reads.contains(&rec) {
+                reads.push(rec);
+            }
+        }
+        let first = regions[0];
+        let follows = |r: &Region| r.per_tick(rate).is_some();
+        let (map, follow, bpm, fitted) = if !regions.iter().any(follows) {
+            // As heard: each its frames as recorded, along the song's
+            // tempo (a clip's, at its own); made at its takes' tempo
+            // where they share one.
+            let bpm = if regions.iter().all(|r| r.bpm == first.bpm) {
+                first.bpm
+            } else {
+                0.0
+            };
+            let map = match at {
+                RunAt::Song(map) => map,
+                RunAt::Clip { bpm, .. } => TempoMap::constant(bpm).ok_or(RunRefused::Tempo)?,
+            };
+            (map, FollowTempo::Off, bpm, 0)
+        } else if regions
+            .iter()
+            .all(|r| follows(r) && r.follow == first.follow)
+        {
+            let tempo = match at {
+                RunAt::Song(_) => first.bpm,
+                RunAt::Clip { bpm, .. } => bpm,
+            };
+            let map = TempoMap::constant(tempo).ok_or(RunRefused::Tempo)?;
+            let fitted = regions.iter().filter(|r| r.bpm != tempo).count();
+            if first.follow == FollowTempo::Stretch && fitted > 0 {
+                return Err(RunRefused::StretchFit);
+            }
+            (map, first.follow, tempo, fitted)
+        } else {
+            return Err(RunRefused::Mixed);
+        };
+        let mut made = Region::of(from, to, 0, (0, 0.0), bpm);
+        made.follow = follow;
+        made.keep_pitch = follow == FollowTempo::Stretch && first.keep_pitch;
+        let len = made.frames_to(&map, from as f64, to as f64, rate);
+        let (ring, song, source, range) = match at {
+            RunAt::Song(_) => {
+                let Dep::Track(id) = read.dep else {
+                    return Err(RunRefused::NoTrack);
+                };
+                let range = Range::Song {
+                    from: from as f64,
+                    to: to as f64,
+                    tempo: map.bpm_at(from),
+                    shape: crate::copies::shape_of(&map, from as f64, (to - from) as f64),
+                };
+                (crate::FADE, true, Source::Regions(id), range)
+            }
+            RunAt::Clip { ring, .. } => {
+                let Dep::Clip(id) = read.dep else {
+                    return Err(RunRefused::Empty);
+                };
+                let range = Range::Cycle {
+                    ticks: (to - from) as u64,
+                };
+                (ring, false, Source::Clip(id), range)
+            }
+        };
+        let frames = made.src_len(len, rate).max(0) as usize + ring;
+        let desc = RenderDesc {
+            source,
+            range,
+            capture: crate::render::Capture::Alone,
+            tail: ring as u64,
+            preroll: 0,
+            quality: crate::render::Quality {
+                interp: if fitted > 0 { crate::READ_VERSION } else { 0 },
+                ..Default::default()
+            },
+            seed: 0,
+            reads,
+            purpose: crate::render::Purpose::Recording,
+            runs: Runs::Worker,
+        };
+        let job = Consolidate {
+            track,
+            regions,
+            map,
+            made,
+            frames,
+            channels,
+            song,
+            fitted,
+        };
+        Ok((Box::new(job), desc))
     }
 
     /// Whether `desc` can start: its take and frames.
@@ -337,15 +808,22 @@ impl AudioHost {
 
     /// How far the render under way has got, 0 to 1, roughly: reading its
     /// source is the first tenth, its job to 0.9, its take coming in the
-    /// rest.
+    /// rest. A run's regions (Consolidate) play at a few times their
+    /// speed, the longest part, so its reading is the first six tenths
+    /// and its job to 0.9.
     pub fn render_progress(&self) -> Option<f32> {
+        let reads = |what: &What| match what {
+            What::Take(_) => 0.1,
+            What::Run(_) => 0.6,
+        };
         Some(match self.render.state.as_ref()? {
             Rendering::Sizing { .. } => 0.0,
-            Rendering::Reading { take, frame, .. } => {
-                0.1 * (*frame as f32 / take.frames.max(1) as f32).min(1.0)
+            Rendering::Reading { what, frame, .. } => {
+                reads(what) * (*frame as f32 / what.frames().max(1) as f32).min(1.0)
             }
-            Rendering::Making { .. } => {
-                0.1 + 0.8 * f32::from_bits(self.render.progress.load(Ordering::Relaxed))
+            Rendering::Making { what, .. } => {
+                let made = f32::from_bits(self.render.progress.load(Ordering::Relaxed));
+                reads(what) + (0.9 - reads(what)) * made
             }
             Rendering::Loading { .. } => 0.9,
         })
@@ -369,16 +847,27 @@ impl AudioHost {
     pub(super) fn stop_render(&mut self) -> bool {
         match self.render.state.take() {
             None => return false,
-            Some(Rendering::Sizing { desc, .. }) => self.leave(Leftovers::desc(desc)),
-            Some(Rendering::Reading { desc, audio, .. }) => self.leave(Leftovers {
+            Some(Rendering::Sizing { desc, what, .. }) => self.leave(Leftovers::of(desc, what)),
+            Some(Rendering::Reading {
+                desc, what, audio, ..
+            }) => self.leave(Leftovers {
                 audio,
-                ..Leftovers::desc(desc)
+                ..Leftovers::of(desc, what)
             }),
             // The job says so when it stops; what it sends is left.
-            Some(Rendering::Making { rec, .. }) => self.send(ToWorker::CancelRender(rec)),
-            Some(Rendering::Loading { desc, new, .. }) => {
+            Some(Rendering::Making { what, rec }) => {
+                self.send(ToWorker::CancelRender(rec));
+                self.leave(Leftovers {
+                    run: what.run(),
+                    ..Leftovers::audio(Vec::new())
+                });
+            }
+            Some(Rendering::Loading { desc, new, run, .. }) => {
                 self.tracks.command(Command::Forget(new));
-                self.leave(Leftovers::desc(desc));
+                self.leave(Leftovers {
+                    run,
+                    ..Leftovers::desc(desc)
+                });
             }
         }
         true
@@ -390,8 +879,11 @@ impl AudioHost {
     pub(super) fn clear_render(&mut self) {
         let stopped = match self.render.state.take() {
             None => false,
-            Some(Rendering::Loading { desc, .. }) => {
-                self.leave(Leftovers::desc(desc));
+            Some(Rendering::Loading { desc, run, .. }) => {
+                self.leave(Leftovers {
+                    run,
+                    ..Leftovers::desc(desc)
+                });
                 true
             }
             Some(s) => {
@@ -414,13 +906,13 @@ impl AudioHost {
         match self.render.state.take() {
             Some(Rendering::Sizing {
                 desc,
-                take,
+                what,
                 rec,
                 at,
             }) if gen == self.generation => {
                 self.render.state = Some(Rendering::Reading {
                     desc,
-                    take,
+                    what,
                     rec,
                     at,
                     audio,
@@ -440,36 +932,60 @@ impl AudioHost {
         match self.render.state.take() {
             Some(Rendering::Reading {
                 desc,
-                take,
+                what,
                 rec,
                 at,
                 mut audio,
                 mut frame,
             }) => {
-                let ch = take.channels;
-                let to = (frame + budget).min(take.frames);
-                match self
-                    .tracks
-                    .read_take(take.id, frame, &mut audio[frame * ch..to * ch])
-                {
-                    Some(n) if frame + n >= take.frames => {
+                let total = what.frames();
+                let read = match &what {
+                    What::Take(take) => {
+                        let ch = take.channels;
+                        let to = (frame + budget).min(total);
+                        self.tracks
+                            .read_take(take.id, frame, &mut audio[frame * ch..to * ch])
+                    }
+                    What::Run(run) => {
+                        // Played, not copied: a period's worth of playing
+                        // a few times over.
+                        let to = (frame + budget / RUN_SLOWER).min(total);
+                        let dst = &mut audio[2 * frame..2 * to];
+                        self.tracks
+                            .render_run(&run.regions, &run.map, frame as u64, dst);
+                        Some(to - frame)
+                    }
+                };
+                match read {
+                    Some(n) if frame + n >= total => {
+                        let ch = what.channels();
+                        if let What::Run(_) = what {
+                            if ch == 1 {
+                                // Its takes all mono, played on both sides
+                                // alike: one side, in place.
+                                for i in 0..total {
+                                    audio[i] = audio[2 * i];
+                                }
+                                audio.truncate(total);
+                            }
+                        }
                         self.send(ToWorker::Render {
                             desc,
                             audio,
                             channels: ch,
-                            frames: take.frames,
+                            frames: total,
                             rec,
                             at,
                             gen: self.generation,
                             progress: self.render.progress.clone(),
                         });
-                        self.render.state = Some(Rendering::Making { take, rec });
+                        self.render.state = Some(Rendering::Making { what, rec });
                     }
                     Some(n) => {
                         frame += n;
                         self.render.state = Some(Rendering::Reading {
                             desc,
-                            take,
+                            what,
                             rec,
                             at,
                             audio,
@@ -479,7 +995,7 @@ impl AudioHost {
                     None => {
                         self.leave(Leftovers {
                             audio,
-                            ..Leftovers::desc(desc)
+                            ..Leftovers::of(desc, what)
                         });
                         self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::Read));
                     }
@@ -490,43 +1006,79 @@ impl AudioHost {
                 old,
                 new,
                 rec,
+                run,
             }) => {
                 if self.tracks.take(new).is_some() && self.tracks.loading() == 0 {
-                    let track = self.tracks.take(old).map(|t| t.track);
-                    let plays =
-                        track.is_some_and(|t| self.tracks.regions(t).iter().any(|r| r.take == old));
-                    self.render.outcome = Some(match self.holds(&desc.reads) {
-                        Some(d) => {
+                    let outcome = match (self.holds_audio(&desc.reads, Some(new)), &run) {
+                        (Some(d), _) => {
                             self.tracks.command(Command::Forget(new));
                             RenderOutcome::Changed(d)
                         }
-                        None if !plays => {
-                            self.tracks.command(Command::Forget(new));
-                            RenderOutcome::Failed(RenderFailure::NothingPlaysIt)
-                        }
-                        None => {
-                            self.tracks.command(Command::Swap {
-                                old,
-                                new,
-                                ratio: 1.0,
+                        (None, Some(job)) => self.commit_run(job, new, rec),
+                        (None, None) => {
+                            let track = self.tracks.take(old).map(|t| t.track);
+                            let plays = track.is_some_and(|t| {
+                                self.tracks.regions(t).iter().any(|r| r.take == old)
                             });
-                            RenderOutcome::Committed { old, new, rec }
+                            if plays {
+                                self.tracks.command(Command::Swap {
+                                    old,
+                                    new,
+                                    ratio: 1.0,
+                                });
+                                RenderOutcome::Committed { old, new, rec }
+                            } else {
+                                self.tracks.command(Command::Forget(new));
+                                RenderOutcome::Failed(RenderFailure::NothingPlaysIt)
+                            }
                         }
+                    };
+                    self.render.outcome = Some(outcome);
+                    self.leave(Leftovers {
+                        run,
+                        ..Leftovers::desc(desc)
                     });
-                    self.leave(Leftovers::desc(desc));
                 } else if self.tracks.take(new).is_some() || self.coming(new) {
                     self.render.state = Some(Rendering::Loading {
                         desc,
                         old,
                         new,
                         rec,
+                        run,
                     });
                 } else {
-                    self.leave(Leftovers::desc(desc));
+                    self.leave(Leftovers {
+                        run,
+                        ..Leftovers::desc(desc)
+                    });
                     self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::NoRoom));
                 }
             }
             other => self.render.state = other,
+        }
+    }
+
+    /// A consolidated run's take `new` is in, and what it read holds: on
+    /// the song its region goes where the run was, as one undo step; a
+    /// clip's is the app's. A run on Off is refused if the song's tempo
+    /// has moved from the one it rendered along.
+    fn commit_run(&mut self, job: &Consolidate, new: u16, rec: RecordingId) -> RenderOutcome {
+        if job.song {
+            let off = job.made.per_tick(self.tracks.rate()).is_none();
+            if off && *self.tracks.tempo_map() != job.map {
+                self.tracks.command(Command::Forget(new));
+                return RenderOutcome::Failed(RenderFailure::Tempo);
+            }
+            let region = Region {
+                take: new,
+                ..job.made
+            };
+            self.tracks.command(Command::Consolidate { region });
+        }
+        RenderOutcome::Consolidated {
+            take: new,
+            rec,
+            song: job.song,
         }
     }
 
@@ -547,6 +1099,7 @@ impl AudioHost {
         let gone = |audio, desc, prov, name, path, remove| Leftovers {
             desc: Some(desc),
             prov: Some(prov),
+            run: None,
             name: Some(name),
             path: Some(path),
             audio,
@@ -558,32 +1111,54 @@ impl AudioHost {
             self.leave(gone(audio, desc, prov, name, path, true));
             return;
         }
-        let Some(Rendering::Making { take, .. }) = self.render.state.take() else {
+        let Some(Rendering::Making { what, .. }) = self.render.state.take() else {
             return;
         };
-        if let Some(d) = self.holds(&desc.reads) {
+        if let Some(d) = self.holds_audio(&desc.reads, None) {
             // Kept, a recording no lane plays.
-            self.leave(gone(audio, desc, prov, name, path, false));
+            self.leave(Leftovers {
+                run: what.run(),
+                ..gone(audio, desc, prov, name, path, false)
+            });
             self.render.outcome = Some(RenderOutcome::Changed(d));
             return;
         }
         let Some(new) = self.tracks.free_take_id() else {
-            self.leave(gone(audio, desc, prov, name, path, true));
+            self.leave(Leftovers {
+                run: what.run(),
+                ..gone(audio, desc, prov, name, path, true)
+            });
             self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::NoRoom));
             return;
         };
-        let frames = audio.len() / take.channels.max(1);
+        let channels = what.channels();
+        let frames = audio.len() / channels.max(1);
+        // A take's render plays where it did, so it is of its group; a
+        // run's is a new recording of its own, made at the tempo its
+        // region follows from (or its takes' own, on Off).
+        let (old, track, group, pass, bpm, varied, anchor) = match &what {
+            What::Take(t) => (t.id, t.track, t.group, t.pass, t.bpm, t.varied, t.anchor),
+            What::Run(r) => (
+                u16::MAX,
+                r.track,
+                self.tracks.next_group(),
+                0,
+                r.made.bpm,
+                false,
+                r.made.start as f64,
+            ),
+        };
         let k = TakeFile {
             id: new,
             rec,
-            track: take.track,
-            group: take.group,
-            pass: take.pass,
-            bpm: take.bpm,
-            varied: take.varied,
-            anchor: take.anchor,
+            track,
+            group,
+            pass,
+            bpm,
+            varied,
+            anchor,
             frames,
-            channels: take.channels,
+            channels,
             file: String::new(),
             path: None,
             audio,
@@ -598,18 +1173,22 @@ impl AudioHost {
                     name,
                     path: Some(path),
                     frames,
-                    channels: take.channels,
+                    channels,
                 });
                 self.keep_prov(rec, Some(prov));
                 self.render.state = Some(Rendering::Loading {
                     desc,
-                    old: take.id,
+                    old,
                     new,
                     rec,
+                    run: what.run(),
                 });
             }
             Err(k) => {
-                self.leave(gone(k.audio, desc, prov, name, path, true));
+                self.leave(Leftovers {
+                    run: what.run(),
+                    ..gone(k.audio, desc, prov, name, path, true)
+                });
                 self.render.outcome = Some(RenderOutcome::Failed(RenderFailure::NoRoom));
             }
         }
@@ -627,7 +1206,12 @@ impl AudioHost {
         self.leave(l);
         let mine = matches!(self.render.state, Some(Rendering::Making { rec: r, .. }) if r == rec);
         if gen == self.generation && mine {
-            self.render.state = None;
+            if let Some(Rendering::Making { what, .. }) = self.render.state.take() {
+                self.leave(Leftovers {
+                    run: what.run(),
+                    ..Leftovers::audio(Vec::new())
+                });
+            }
             self.render.outcome = Some(why);
         }
     }
@@ -666,6 +1250,7 @@ impl RenderWork {
         Leftovers {
             desc: self.desc.take(),
             prov: self.prov.take(),
+            run: None,
             name: None,
             path: None,
             audio: std::mem::take(&mut self.audio),
@@ -752,6 +1337,7 @@ impl sched::Work for RenderWork {
                         leftovers: Leftovers {
                             desc,
                             prov,
+                            run: None,
                             name: Some(name),
                             path: Some(path),
                             audio: l.audio,

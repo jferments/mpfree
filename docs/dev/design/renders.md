@@ -92,6 +92,10 @@ A description's `reads` are its snapshot: each thing it read with its revision t
 
 The audio thread's side allocates nothing: `tests/no_alloc.rs` `a_render_through_the_host_hardly_allocates` counts only the worker channel's blocks now and then.
 
+## A run of regions (6.1.3, as built)
+
+Consolidate renders a run of regions, a song track's or a clip's, with the same seven steps: its job (`host::Consolidate`) carries the regions, the tempo map it renders along and the region it makes, and the audio thread renders it with `AudioTracks::render_run`, reading the regions as the player does, a few periods' worth a period. It commits with `Command::Consolidate` on the song, one undo step, or hands a clip's take to the app (`RenderOutcome::Consolidated`). Its reads are the track (`Dep::Track`, checked once its own take is on the track as if it weren't, `AudioTracks::track_rev_but`) or the clip (`Dep::Clip`, the app's to check), and each recording. The [audio tracks design](audio-tracks.md#consolidate-phase-613-as-built) has the rest.
+
 ## The routing check (6.0.4, as built)
 
 A render can always be made as a recording; it replaces its source only when the mixer says the mix stays the same (the plan's "Standing in for the original", Jay's review). `Mixer::stand_in(selection, capture)` (`mpfree-fx` `mixer.rs`, beside `capture_for`) answers on the routes as they are, from the mixer's own graph, allocating nothing; a route changed while a render runs is the snapshot's to catch (`Dep::Routes`, the app's from 6.3).
@@ -115,4 +119,4 @@ Every answer gives `latency`, the frames between a block's track inputs and the 
 
 ## Not built yet
 
-- **Renders past a whole recording:** part of one, several, a clip, a loop, through the mixer (6.1 to 6.3), and a source playing from its file.
+- **Renders past a whole recording and a run of regions:** part of one, a loop, through the mixer (6.2 and 6.3), and a source playing from its file.

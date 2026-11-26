@@ -87,6 +87,7 @@ fn a_render_descriptions_fingerprint_is_fixed_and_every_part_changes_it() {
     each(&|c| c.source = Source::Mix);
     each(&|c| c.source = Source::Clip(9));
     each(&|c| c.source = Source::Loop(9));
+    each(&|c| c.source = Source::Regions(9));
     each(&|c| {
         c.source = Source::Recording {
             rec: REC,

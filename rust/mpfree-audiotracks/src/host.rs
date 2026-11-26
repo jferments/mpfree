@@ -89,7 +89,7 @@ use mpfree_stretch::sched::{self, Sched};
 
 mod rendering;
 use rendering::{render_key, Leftovers, RenderSide, RenderWork};
-pub use rendering::{RenderFailure, RenderOutcome, RenderRefused};
+pub use rendering::{Consolidate, RenderFailure, RenderOutcome, RenderRefused, RunRefused};
 
 /// The most starts held in the cache: every region of every track, and
 /// each track's frame at the loop's start.
@@ -3602,6 +3602,7 @@ impl Worker {
                         leftovers: Leftovers {
                             desc: Some(desc),
                             prov: Some(prov),
+                            run: None,
                             name: None,
                             path: None,
                             audio,

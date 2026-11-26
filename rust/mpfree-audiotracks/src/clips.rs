@@ -179,7 +179,7 @@ pub(crate) fn edge(j: Join, k: usize, fade: &[f32; FADE + 1]) -> f32 {
     match j {
         Join::Fade => fade[k],
         Join::Ramp => k as f32 / FADE as f32,
-        Join::Straight => 1.0,
+        Join::Straight | Join::Tail => 1.0,
     }
 }
 
