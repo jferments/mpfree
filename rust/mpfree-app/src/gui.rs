@@ -27709,6 +27709,21 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         }
         Err(e) => eprintln!("arrange-song-region-edit sample: {e}"),
     }
+    // Its run being consolidated (phase 6.1.3, board 1b): Consolidate's
+    // line says how far, 40 %.
+    match mpfree_time_ui::sample::song_region_consolidating_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.region_edit = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-consolidating", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-consolidating sample: {e}"),
+    }
     // Blocks of audio clips on the guitar's lane (layout spec 4c, step
     // 2d, board E): Riff played twice, picked, and Outro, a once clip.
     match mpfree_time_ui::sample::song_audio_blocks_state() {
@@ -39368,7 +39383,9 @@ mod tests {
     #[test]
     fn a_song_regions_edit_card_slips_reverses_and_a_drag_slips() {
         use crate::app::RowKey;
-        use mpfree_time_ui::song::{SongLanes, EDIT_CARD, EDIT_ROW, REGION_CLOSE, SLIP_ROW};
+        use mpfree_time_ui::song::{
+            SongLanes, EDIT_CARD, EDIT_CONSOLIDATE, EDIT_ROW, REGION_CLOSE, SLIP_ROW,
+        };
         let mut p = sample_player(Fonts::embedded());
         let st = mpfree_time_ui::sample::song_region_edit_state().unwrap();
         let r = st.region.unwrap();
@@ -39417,6 +39434,11 @@ mod tests {
         assert_eq!(hint(&p), time_view::REVERSE_HINT);
         p.apply(ToUi::Rows(RowKey::Step(1)));
         assert_eq!(p.take_actions(), [audio(AudioAction::Reverse(r))]);
+        // Consolidate (phase 6.1.3): a tap on it joins the region's run.
+        assert_eq!(
+            song(&mut p, mpfree_ui::EventKind::Tab(EDIT_CONSOLIDATE)),
+            Some(audio(AudioAction::Consolidate(r)))
+        );
         // A drag on the region, a beat: a slip of 4 16ths; with SHIFT
         // the region moved there, off the grid.
         let drag = mpfree_ui::EventKind::Place {

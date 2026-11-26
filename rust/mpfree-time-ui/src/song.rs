@@ -143,6 +143,9 @@ pub const EDIT_ROWS: [&str; 2] = ["Slip", "Reverse"];
 /// it, `Tab(EDIT_ROW + k)`; its ‹ and › `Step { index: EDIT_ROW + k,
 /// delta: -1 or 1 }`; a touch off the card [`REGION_CLOSE`].
 pub const EDIT_ROW: usize = 0x340;
+/// The Edit card's Consolidate button (phase 6.1.3, board 1b): a tap
+/// reports `Tab(EDIT_CONSOLIDATE)`.
+pub const EDIT_CONSOLIDATE: usize = 0x348;
 /// The Edit card's row a `Tab` or `Step` index names, if it names one.
 pub fn edit_row(index: usize) -> Option<usize> {
     index.checked_sub(EDIT_ROW).filter(|&k| k < EDIT_ROWS.len())
@@ -215,14 +218,17 @@ pub fn card_row(index: usize) -> Option<usize> {
         .filter(|&k| k < REGION_ROWS.len())
 }
 /// The Tempo card's size, its rows' height and its value boxes' width
-/// (board 4), and the Edit card's size (board 6a: Consolidate and Commit
-/// stretch, phase 6.1.3 and 6.1.4, will add their buttons under its
-/// rows). A row is 48 px, Secondary's least (layout spec 1a), and answers
-/// over its whole height.
+/// (board 4), and the Edit card's size (board 1b: its rows, then
+/// Consolidate, phase 6.1.3, and its line; Commit stretch, 6.1.4, will add
+/// its button under Consolidate) and where its Consolidate button is, its
+/// height. A row is 48 px, Secondary's least (layout spec 1a), and
+/// answers over its whole height.
 const CARD_W: i32 = 290;
 const CARD_H: i32 = 268;
 const EDIT_W: i32 = 300;
-const EDIT_H: i32 = 172;
+const EDIT_H: i32 = 254;
+const EDIT_BUTTON_Y: i32 = 144;
+const EDIT_BUTTON_H: i32 = 72;
 const CARD_ROW: i32 = 48;
 const CARD_VALUE_W: i32 = 128;
 /// A value's ‹ and ›: each answers over 48 px of the value box's end and
@@ -266,9 +272,15 @@ pub struct RegionCard {
     pub line: String,
     pub tone: NoteTone,
     pub progress: Option<f32>,
-    /// From its length would set a tempo: else it is faint, and a tap
-    /// says why. (The Tempo card's: the Edit card has no From its length.)
+    /// Its button can run now (the Tempo card's From its length would set
+    /// a tempo; the Edit card's Consolidate can join its run): else it is
+    /// faint, and a tap says why.
     pub from_ok: bool,
+    /// The Edit card's Consolidate's line (phase 6.1.3): what it joins
+    /// ("Bars 5–12: takes 1, 2 and 3 as one region"), or while it runs
+    /// how far it has got ("Consolidating: 40 %", `progress` filling a
+    /// line under it). Empty on the Tempo card.
+    pub button_line: String,
 }
 
 /// Where the Tempo card's parts are: see [`SongLanes::card_parts`].
@@ -2038,8 +2050,9 @@ impl SongLanes {
             )
         });
         let (from, line) = if edit {
-            let line = Rect::new(ix + 15, card.bottom() - 34, iw - 15, 20);
-            (none, line)
+            let from = Rect::new(ix, card.y + EDIT_BUTTON_Y, iw, EDIT_BUTTON_H);
+            let line = Rect::new(ix + 15, from.bottom() + 8, iw - 15, 20);
+            (from, line)
         } else {
             let from = Rect::new(ix, card.bottom() - 58, iw, CARD_ROW);
             (from, Rect::new(ix + 15, from.y - 26, iw - 15, 20))
@@ -2142,7 +2155,7 @@ impl SongLanes {
             &c.line,
         );
         // A copy being made: a line fills under its words.
-        if let Some(done) = c.progress {
+        if let (Some(done), CardKind::Tempo) = (c.progress, c.kind) {
             let bar = Rect::new(p.line.x, p.line.bottom() + 1, p.line.w - 10, 3);
             cx.canvas.fill_rect(bar, t.raised);
             let w = (bar.w as f32 * done.clamp(0.0, 1.0)).round() as i32;
@@ -2166,13 +2179,49 @@ impl SongLanes {
                 "From its length",
             );
         }
+        // The Edit card's Consolidate (phase 6.1.3, board 1b): its name,
+        // and under it what it joins, or how far it has got with a line
+        // filling along the button's foot.
+        if c.kind == CardKind::Edit {
+            let b = p.from;
+            cx.canvas.fill_round_rect(b, t.round(8), t.raised);
+            cx.canvas.stroke_round_rect(b, t.round(8), 1, t.outline);
+            let (name, words) = if c.from_ok || c.progress.is_some() {
+                (t.text, t.text_dim)
+            } else {
+                (t.faded(t.text, t.raised), t.faded(t.text_dim, t.raised))
+            };
+            cx.text(
+                FontId::Bold,
+                t.size_small - 1.0,
+                Rect::new(b.x + 12, b.y + 9, b.w - 24, 22),
+                Align::Left,
+                name,
+                "Consolidate",
+            );
+            cx.text(
+                FontId::Sans,
+                t.size_small - 3.0,
+                Rect::new(b.x + 12, b.y + 34, b.w - 24, 20),
+                Align::Left,
+                words,
+                &c.button_line,
+            );
+            if let Some(done) = c.progress {
+                let bar = Rect::new(b.x + 12, b.bottom() - 10, b.w - 24, 3);
+                cx.canvas.fill_rect(bar, t.surface);
+                let w = (bar.w as f32 * done.clamp(0.0, 1.0)).round() as i32;
+                cx.canvas
+                    .fill_rect(Rect::new(bar.x, bar.y, w, bar.h), t.accent);
+            }
+        }
         cx.canvas.set_clip(old);
     }
 
     /// Where each of the Tempo or Edit card's controls answers, and what
     /// it asks for: each row's name (it picks the row), its ‹ and › (a
-    /// step), then the Tempo card's From its length. The targets and the
-    /// touches both read it.
+    /// step), then the Tempo card's From its length or the Edit card's
+    /// Consolidate. The targets and the touches both read it.
     fn card_hits(p: &CardParts, kind: CardKind) -> Vec<(Rect, EventKind)> {
         let mut out = Vec::new();
         let n = kind.rows().len();
@@ -2192,9 +2241,12 @@ impl SongLanes {
                 EventKind::Step { index, delta: 1 },
             ));
         }
-        if kind == CardKind::Tempo {
-            out.push((p.from, EventKind::Tab(REGION_FROM)));
-        }
+        // The Tempo card's From its length, the Edit card's Consolidate.
+        let below = match kind {
+            CardKind::Tempo => REGION_FROM,
+            CardKind::Edit => EDIT_CONSOLIDATE,
+        };
+        out.push((p.from, EventKind::Tab(below)));
         out
     }
 
@@ -4578,6 +4630,15 @@ impl Widget for SongLanes {
                         Target::tap("card-from", REGION_FROM, "From its length", b)
                             .disabled_if(!c.from_ok)
                     }
+                    // The Edit card's Consolidate (6.1.3): an edit of the
+                    // song, Normal (the default) at 72 px.
+                    EventKind::Tab(EDIT_CONSOLIDATE) => {
+                        out.push(
+                            Target::tap("card-consolidate", EDIT_CONSOLIDATE, "Consolidate", b)
+                                .disabled_if(!c.from_ok),
+                        );
+                        continue;
+                    }
                     EventKind::Tab(i) => {
                         // The row picked already: a tap picks nothing new
                         // (as an option list's picked row).
@@ -5270,6 +5331,7 @@ mod tests {
             REGION_CLOSE,
             EDIT_ROW,
             EDIT_ROW + 1,
+            EDIT_CONSOLIDATE,
             BARS_BACK,
             BARS_ON,
             TEMPO_ROW,
@@ -6281,6 +6343,7 @@ mod tests {
             tone: NoteTone::Good,
             progress: None,
             from_ok: true,
+            button_line: String::new(),
         };
         s.tempo_card = Some(card);
         let p = s.card_parts(r).unwrap();
@@ -6473,18 +6536,26 @@ mod tests {
             tone: NoteTone::Dim,
             progress: None,
             from_ok: false,
+            button_line: String::new(),
         };
         s.tempo_card = Some(card);
         let p = s.card_parts(r).unwrap();
         let g = s.geo(r);
         let region = s.region_rect(r, 0, 1).unwrap();
-        // 300 by 172, by the Tempo card's rules: beside the region.
-        assert_eq!((p.card.w, p.card.h), (300, 172));
+        // 300 by 254, by the Tempo card's rules: beside the region. Its
+        // rows, then Consolidate (phase 6.1.3, board 1b: 280 by 72, 144
+        // down), then its line.
+        assert_eq!((p.card.w, p.card.h), (300, 254));
         let both = p.card.intersect(region);
         assert!(both.w <= 0 || both.h <= 0, "{:?} over {region:?}", p.card);
         assert!(p.card.y >= g.lanes.y && p.card.bottom() <= g.lanes.bottom());
-        assert!(p.rows[1].bottom() < p.line.y && p.line.bottom() <= p.card.bottom());
-        assert_eq!((p.rows[2].w, p.from.w), (0, 0));
+        assert_eq!(p.rows[2].w, 0);
+        assert_eq!(
+            (p.from.x - p.card.x, p.from.y - p.card.y, p.from.w, p.from.h),
+            (10, 144, 280, 72)
+        );
+        assert!(p.rows[1].bottom() < p.from.y && p.from.bottom() < p.line.y);
+        assert!(p.line.bottom() <= p.card.bottom());
         let edit = s.button_rects(r)[5];
         // Its controls act on the lift, still on them (spec 1a), as the
         // Tempo card's: nothing as the finger lands.
@@ -6492,6 +6563,10 @@ mod tests {
             assert_eq!(s.touch(1, Touch::Down, x, y, r), None, "on landing");
             s.touch(1, Touch::Up, x, y, r)
         };
+        assert_eq!(
+            tap(p.from.x + 30, p.from.y + 30),
+            Some(EventKind::Tab(EDIT_CONSOLIDATE))
+        );
         let v = p.values[1];
         assert_eq!(
             tap(v.right() - 4, v.y + 4),
@@ -6552,8 +6627,10 @@ mod tests {
             s.touch(1, Touch::Up, x + beat_px, y, r),
             Some(EventKind::Marker { index: 1, .. })
         ));
-        // Its targets: two rows with arrows, the region to drag, Close.
-        let ids: Vec<&str> = s.targets(r).iter().map(|t| t.id).collect();
+        // Its targets: two rows with arrows, Consolidate (faint: it can't
+        // run), the region to drag, Close.
+        let targets = s.targets(r);
+        let ids: Vec<&str> = targets.iter().map(|t| t.id).collect();
         assert_eq!(
             ids,
             [
@@ -6563,10 +6640,16 @@ mod tests {
                 "card-row",
                 "card-less",
                 "card-more",
+                "card-consolidate",
                 "card-region",
                 "card-close"
             ]
         );
+        assert!(!targets[6].enabled);
+        // Consolidating: its line says how far, a line filling under it.
+        let c = s.tempo_card.as_mut().unwrap();
+        (c.button_line, c.progress) = ("Consolidating: 40 %".into(), Some(0.4));
+        paint(&s);
         // Slipped a beat before its recording's start: painted hatched.
         s.audio[0].blocks[1].src = -22_050;
         paint(&s);

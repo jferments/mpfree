@@ -169,7 +169,7 @@ If the sound you picked goes away (its channel is taken out of the mix), the tra
 
 ## Editing regions
 
-Tap a region to pick it. The buttons along the bottom become **Split**, **Erase**, **Fades**, **Gain**, **Tempo**, **Edit**, **Takes** and **To a cell** for that region; tap empty space to go back to the song's own buttons. (**To a cell** makes the region an audio clip: see [Audio clips](#audio-clips). **Tempo** and **Edit** are below: [A region's tempo](#a-regions-tempo) and [Slip and Reverse](#slip-and-reverse).)
+Tap a region to pick it. The buttons along the bottom become **Split**, **Erase**, **Fades**, **Gain**, **Tempo**, **Edit**, **Takes** and **To a cell** for that region; tap empty space to go back to the song's own buttons. (**To a cell** makes the region an audio clip: see [Audio clips](#audio-clips). **Tempo** and **Edit** are below: [A region's tempo](#a-regions-tempo), [Slip and Reverse](#slip-and-reverse) and [Consolidate](#consolidate).)
 
 - **Split** cuts the region at the playhead, so put the playhead inside it first. Nothing you hear changes: a fade the cut goes through carries on across it, each part showing its share of the slope.
 - **Erase** takes the region out.
@@ -214,6 +214,17 @@ The wheel picks a row, and **-** and **+** change it; you can also tap a row's *
 Tap **Edit** again, or anywhere off the card, to close it. Tapping the region itself leaves it open.
 
 {{shot: arrange-song-region-edit | The vocal's take 2 slipped a beat later: its first beat, before the recording starts, is hatched. Its Edit card is open on Slip.}}
+
+### Consolidate
+
+Under the Edit card's rows, **Consolidate** makes the region and every region touching it on its lane one recording, played where they were. A comp from your take lanes is such a run: Consolidate turns its pieces of takes 1, 2 and 3 into one region, with each piece's gain, fades, slip and reverse as you hear them now. The button says what it joins, such as "Bars 5–12: takes 1, 2 and 3 as one region", or "this region as a recording of its own" for a region on its own.
+
+- It takes a moment: MPFree plays the run into a new recording a few times faster than it plays. The button says how far it has got ("Consolidating: 40 %"), and a line says when it's done. Keep playing and editing meanwhile, but an edit on that track before it's done means nothing changes (the line says so).
+- It sounds the same afterwards. **UNDO** brings back the regions as they were, in one step. Your takes and their lanes are all still there, so you can comp again, and the new recording joins them as the newest take.
+- A run on **Off** stays on Off. A run following the tempo comes back following it, made at the first region's tempo; a region on **Repitch** made at another tempo is fitted to it.
+- The button is faint, and a tap says why, while another run is being consolidated, when a take it plays is played from the drive rather than from memory, when its regions don't all follow the tempo the same way, or when a region on **Stretch** was made at another tempo than the first.
+
+{{shot: arrange-song-region-consolidating | The vocal's run of takes being consolidated: Consolidate's line says it is 40 % done.}}
 
 ## Comping with take lanes
 

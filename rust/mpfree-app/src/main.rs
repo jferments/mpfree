@@ -16300,6 +16300,12 @@ fn player_session(
         if tracks.take_joined() {
             out.show(gui::ToUi::Edited);
         }
+        // A run consolidated (phase 6.1.3): what came of it, on the screen
+        // too, as it took a moment.
+        if let Some(line) = tracks.take_render_line() {
+            out.note(&format!("audio tracks: {line}"));
+            out.show(gui::ToUi::Tell(line));
+        }
         while let Some(r) = tracks.take_problem() {
             out.show(gui::ToUi::Problem(r));
         }

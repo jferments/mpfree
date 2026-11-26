@@ -56,7 +56,10 @@
 //! (phase 3b).
 
 use mpfree_audiotracks::copying::{ClipWant, CopyState};
-use mpfree_audiotracks::host::{AudioHost, CueAudio, ImportRefused, TakeWave, MAX_COLUMNS};
+use mpfree_audiotracks::host::{
+    AudioHost, CueAudio, ImportRefused, RenderFailure, RenderOutcome, RenderRefused, TakeWave,
+    MAX_COLUMNS,
+};
 use mpfree_audiotracks::save::{Saved, TrackFile};
 use mpfree_audiotracks::streaming::StreamConfig;
 use mpfree_audiotracks::{
@@ -71,7 +74,7 @@ use mpfree_time_ui::song::{
     audio_blocks, input_chip, take_lanes, AudioLane, ClipBlock, ClipPiece, MixFrom, MONITORS,
 };
 use mpfree_time_ui::view::{
-    audio_color, track_color, AudioAction, RegionId, StretchNow, TimeState, TransportInfo,
+    audio_color, track_color, AudioAction, RegionId, RunNow, StretchNow, TimeState, TransportInfo,
 };
 use mpfree_time_ui::widgets::CELL_WAVE;
 use mpfree_transport::{Block, TempoMap, Tick};
@@ -81,6 +84,16 @@ use crate::mixing::MixHost;
 use crate::time::{AudioNeed, CopyNeed, CueKey};
 use crate::PERIOD;
 use mpfree_fx::ids::mixer as mx;
+
+/// A run of engine track `track`'s song regions being consolidated
+/// (phase 6.1.3, [`AudioAction::Consolidate`]): song ticks `from..to`, and
+/// its bars in words for the line when it is done ("bars 5–12").
+struct Consolidating {
+    track: usize,
+    from: Tick,
+    to: Tick,
+    bars: String,
+}
 
 /// Put in a cell under way ([`TrackHost::bring_to_cell`]): the sound
 /// copying in as a take of its own, for a clip in project track `track`.
@@ -560,6 +573,10 @@ pub struct TrackHost {
     pending: Option<Saved>,
     /// A line for the log from the open.
     note: Option<String>,
+    /// A run of song regions being consolidated (phase 6.1.3), and the
+    /// percent its progress last showed ([`TrackHost::take_render_line`]).
+    consolidating: Option<Consolidating>,
+    shown_pct: u8,
     /// What the open couldn't put back, for the screen
     /// ([`TrackHost::take_left_out`]).
     left_out: Option<String>,
@@ -676,6 +693,8 @@ impl TrackHost {
             clearing: false,
             pending: None,
             note: None,
+            consolidating: None,
+            shown_pct: 0,
             left_out: None,
             meter: [0.0; MAX_TRACKS],
             meter_shown: [0.0; MAX_TRACKS],
@@ -908,6 +927,16 @@ impl TrackHost {
         self.slots = slots;
         self.place = [None; MAX_TRACKS];
         self.changed = true;
+        self.tell_ids();
+    }
+
+    /// The host told which project track each engine track plays, so a
+    /// render's reads can name it (phase 6.1.3: Consolidate reads its
+    /// track). Does not allocate.
+    fn tell_ids(&mut self) {
+        for (s, id) in self.slots.0.iter().enumerate() {
+            self.host.set_track_id(s, id.0);
+        }
     }
 
     /// Each period, before [`TrackHost::period`]: the audio tracks of the
@@ -965,6 +994,7 @@ impl TrackHost {
                     self.changed = true;
                 }
             }
+            self.tell_ids();
         }
         for s in 0..MAX_TRACKS {
             let quiet = self.slots.0[s].is_given()
@@ -2206,6 +2236,40 @@ impl TrackHost {
         self.note.take()
     }
 
+    /// While a run is consolidated (phase 6.1.3): the Song view shown again
+    /// as its progress moves a percent, and once it is done, the line
+    /// saying what came of it. A project opening stops it with no line.
+    pub fn take_render_line(&mut self) -> Option<String> {
+        let c = self.consolidating.as_ref()?;
+        let who = self.who(c.track);
+        let line = match self.host.render_outcome() {
+            Some(RenderOutcome::Consolidated { song: true, .. }) => format!(
+                "{who}: {} consolidated, one region on one recording (Undo takes it back)",
+                c.bars
+            ),
+            Some(RenderOutcome::Changed(d)) => {
+                format!("{who}: not consolidated: {}", d.changed_words(&who))
+            }
+            Some(RenderOutcome::Failed(f)) => {
+                format!("{who}: not consolidated: {}", failure_words(f))
+            }
+            Some(RenderOutcome::Cancelled) => format!("{who}: consolidating stopped"),
+            Some(_) => String::new(),
+            None if self.host.rendering() => {
+                let pct = (100.0 * self.host.render_progress().unwrap_or(0.0)) as u8;
+                if pct != self.shown_pct {
+                    self.shown_pct = pct;
+                    self.changed = true;
+                }
+                return None;
+            }
+            None => String::new(),
+        };
+        self.consolidating = None;
+        self.changed = true;
+        (!line.is_empty()).then_some(line)
+    }
+
     /// What the open couldn't put back (takes or tracks with no room), a
     /// few words for the screen, once: the project isn't saved over.
     pub fn take_left_out(&mut self) -> Option<String> {
@@ -2498,6 +2562,12 @@ impl TrackHost {
             })
             .collect();
         st.waves = self.waves.clone();
+        st.consolidating = self.consolidating.as_ref().map(|c| RunNow {
+            track: c.track,
+            from: c.from,
+            to: c.to,
+            progress: self.host.render_progress().unwrap_or(0.9),
+        });
         st.audio_panel = self.panel;
         st.audio_takes = self.takes_open;
         st.audio_free = (!st.audio.is_empty()).then(|| {
@@ -3275,6 +3345,44 @@ impl TrackHost {
                 let now = if reg.reverse { "Off" } else { "On" };
                 format!("{}: Reverse {now} (Undo takes it back)", self.who(r.track))
             }
+            // Consolidate (phase 6.1.3, board 1b): the region and every
+            // region touching it rendered as one recording, a moment; its
+            // region goes in where the run was as one region edit
+            // ([`TrackHost::take_render_line`] says when).
+            AudioAction::Consolidate(r) => {
+                region(tr, r)?;
+                if self.host.rendering() {
+                    return Err("another render is under way: one at a time".into());
+                }
+                let (from, to) = run_span(tr.regions(r.track), r.index);
+                let (job, desc) = self
+                    .host
+                    .consolidate_run(r.track, from, to)
+                    .map_err(|why| {
+                        format!("{}: can't consolidate: {}", self.who(r.track), why.words())
+                    })?;
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                self.host.consolidate(job, desc, at).map_err(|why| {
+                    format!(
+                        "{}: can't consolidate: {}",
+                        self.who(r.track),
+                        refused_words(why)
+                    )
+                })?;
+                let bars = bars_words(from, to, self.time_sig);
+                let line = format!("{}: consolidating {bars}, a moment", self.who(r.track));
+                self.consolidating = Some(Consolidating {
+                    track: r.track,
+                    from,
+                    to,
+                    bars,
+                });
+                self.shown_pct = 0;
+                self.changed = true;
+                line
+            }
             AudioAction::Fades(r) => {
                 region(tr, r)?;
                 "Q4 turns the region's fades, SHIFT for fine steps".into()
@@ -3977,6 +4085,63 @@ const REVERSE_ON_FILE: &str = "Reverse needs its take in memory, and it plays fr
 const RATE_FOR_TEXT: f64 = crate::RATE as f64;
 
 /// Region `r` as the tracks have it now.
+/// The run Consolidate joins from region `index` (phase 6.1.3, as the
+/// Edit card says, `view::consolidate_run`): it and every region touching
+/// it, end to start, as song ticks.
+fn run_span(regions: &[Region], index: usize) -> (Tick, Tick) {
+    let (mut first, mut last) = (index, index);
+    while first > 0 && regions[first - 1].end == regions[first].start {
+        first -= 1;
+    }
+    while last + 1 < regions.len() && regions[last].end == regions[last + 1].start {
+        last += 1;
+    }
+    (regions[first].start, regions[last].end)
+}
+
+/// Song ticks `from..to` as bars: "bar 5", "bars 5–12".
+fn bars_words(from: Tick, to: Tick, meter: mpfree_transport::time::Meter) -> String {
+    let bar = meter.bar_ticks().max(1);
+    let (a, z) = (
+        from.div_euclid(bar) + 1,
+        (to - 1).max(from).div_euclid(bar) + 1,
+    );
+    if a == z {
+        format!("bar {a}")
+    } else {
+        format!("bars {a}\u{2013}{z}")
+    }
+}
+
+/// Why a render didn't start, in a musician's words.
+fn refused_words(why: RenderRefused) -> String {
+    match why {
+        RenderRefused::Busy => "another render is under way".into(),
+        RenderRefused::NoWorker => "MPFree's background worker isn't running".into(),
+        RenderRefused::Recording => "a take it plays is still recording".into(),
+        RenderRefused::OnFile => "a take it plays is on its file".into(),
+        RenderRefused::NotHere => "a take it plays isn't here".into(),
+        RenderRefused::Changed(_) => "it changed as it started; try again".into(),
+        RenderRefused::Reads => "its track isn't ready yet".into(),
+        RenderRefused::Bad(w) => w.into(),
+        RenderRefused::NotOnWorker | RenderRefused::Part => "it can't be rendered here".into(),
+    }
+}
+
+/// Why a render made nothing, in a musician's words.
+fn failure_words(f: RenderFailure) -> &'static str {
+    match f {
+        RenderFailure::NoWorkFolder => "recording to files is off, so there's nowhere to write it",
+        RenderFailure::Full => "the drive is full",
+        RenderFailure::Write => "its file couldn't be written",
+        RenderFailure::NoMemory => "there was no memory to make it",
+        RenderFailure::Read => "a take it plays couldn't be read",
+        RenderFailure::NoRoom => "there's no room for another take",
+        RenderFailure::NothingPlaysIt => "nothing plays it any more",
+        RenderFailure::Tempo => "the song's tempo changed while it was made",
+    }
+}
+
 fn region(
     tr: &mpfree_audiotracks::AudioTracks,
     r: RegionId,
@@ -5684,6 +5849,92 @@ mod tests {
         a.regions.truncate(1);
         a.regions[0].rec = RecId(12_345);
         assert!(r.h.reverse_clip(&mut a, 120.0).is_err());
+    }
+
+    /// Phase 6.1.3: the Edit card's Consolidate. The region and the one
+    /// touching it (Split in two) render as one recording, a moment, the
+    /// Song view showing how far; then one region plays where they were,
+    /// a line says so, and one UNDO brings the two back.
+    #[test]
+    fn a_song_run_consolidates_into_one_region_and_one_undo_brings_it_back() {
+        let dir =
+            std::env::temp_dir().join(format!("mpfree-th-consolidate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = Rig::with(1);
+        r.h.record_to(dir.clone());
+        r.periods(2);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 2 * 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.live = false;
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        // Split at bar 2: a run of two regions of one take.
+        r.command(T::Locate(3840));
+        r.periods(2);
+        let reg = RegionId { track: 0, index: 0 };
+        r.h.action(AudioAction::Split(reg), &r.info(), true)
+            .unwrap();
+        r.periods(2);
+        let two = r.h.host.tracks.regions(0).to_vec();
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert_eq!(run_span(&two, 1), (two[0].start, two[1].end));
+        let st = r.state();
+        let (words, why) = mpfree_time_ui::view::consolidate_words(&st, reg);
+        assert_eq!(
+            (words.as_str(), why),
+            ("Bars 1\u{2013}2: take 1's 2 regions as one region", None)
+        );
+        // Started: the Song view shows how far it has got.
+        let line = r.h.action(AudioAction::Consolidate(reg), &r.info(), true);
+        assert_eq!(
+            line.unwrap(),
+            "Vocal: consolidating bars 1\u{2013}2, a moment"
+        );
+        assert_eq!(
+            r.h.action(AudioAction::Consolidate(reg), &r.info(), true)
+                .unwrap_err(),
+            "another render is under way: one at a time"
+        );
+        let now = r.state().consolidating.expect("consolidating");
+        assert_eq!((now.track, now.from, now.to), (0, two[0].start, two[1].end));
+        let t0 = Instant::now();
+        let mut seen = 0.0f32;
+        let line = loop {
+            assert!(t0.elapsed() < Duration::from_secs(60), "never done");
+            r.period();
+            if let Some(n) = r.state().consolidating {
+                seen = seen.max(n.progress);
+            }
+            if let Some(line) = r.h.take_render_line() {
+                break line;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        };
+        assert!(seen > 0.0, "its progress showed");
+        assert_eq!(
+            line,
+            "Vocal: bars 1\u{2013}2 consolidated, one region on one recording (Undo takes it back)"
+        );
+        assert_eq!(r.state().consolidating, None);
+        r.periods(2);
+        let one = r.h.host.tracks.regions(0).to_vec();
+        assert_eq!(one.len(), 1, "{one:?}");
+        assert_eq!((one[0].start, one[0].end), (two[0].start, two[1].end));
+        assert_ne!(one[0].take, two[0].take, "a recording of its own");
+        assert_eq!(r.h.take_render_line(), None, "said once");
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert_eq!(r.h.host.tracks.regions(0).to_vec(), two);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1284,6 +1284,25 @@ pub fn song_region_edit_state() -> Result<TimeState, String> {
     Ok(state)
 }
 
+/// A song region's Edit card while its run is consolidated (phase 6.1.3,
+/// board 1b), from [`song_region_edit_state`]: Consolidate's line says
+/// how far it has got, 40 %, a line filling under it.
+pub fn song_region_consolidating_state() -> Result<TimeState, String> {
+    let mut state = song_region_edit_state()?;
+    let r = state
+        .region
+        .ok_or("consolidating sample: no region picked")?;
+    let (from, to) = crate::view::consolidate_span(&state.audio[0], r.index)
+        .ok_or("consolidating sample: the region is gone")?;
+    state.consolidating = Some(crate::view::RunNow {
+        track: r.track,
+        from,
+        to,
+        progress: 0.4,
+    });
+    Ok(state)
+}
+
 /// The Song view with blocks of audio clips (phase 2, step 2d, layout
 /// spec 4c, board E), from [`song_audio_state`]: on Guitar's lane after
 /// its recording, Riff (its first two bars as a clip, played twice from

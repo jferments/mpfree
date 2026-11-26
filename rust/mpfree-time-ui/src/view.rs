@@ -57,10 +57,10 @@ use crate::list::{
 use crate::report::{ReportCard, REPORT_DONE, REPORT_UNDO};
 use crate::song::{
     card_row, edit_row, AudioBlock, AudioLane, CardKind, LaneOver, RegionCard, SongBlocks,
-    SongLanes, ADD_AUDIO, AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE, EDIT_CARD, EDIT_ROWS, INPUTS,
-    INPUT_CHIP, MONITORS, NONE, PANEL, PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR, PANEL_MUTE,
-    PANEL_SOLO, PANEL_TAKES, REC, REGION_CLOSE, REGION_FROM, REGION_ROWS, REGION_SLOTS, RULER_ROW,
-    SECTION_TAP, SLIDE_ROW, SLIP_ROW, START_ROW, TEMPO_CARD, TEMPO_ROW,
+    SongLanes, ADD_AUDIO, AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE, EDIT_CARD, EDIT_CONSOLIDATE,
+    EDIT_ROWS, INPUTS, INPUT_CHIP, MONITORS, NONE, PANEL, PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR,
+    PANEL_MUTE, PANEL_SOLO, PANEL_TAKES, REC, REGION_CLOSE, REGION_FROM, REGION_ROWS, REGION_SLOTS,
+    RULER_ROW, SECTION_TAP, SLIDE_ROW, SLIP_ROW, START_ROW, TEMPO_CARD, TEMPO_ROW,
 };
 use crate::style_sheet::{StyleSheetView, STYLE_SHEET};
 use crate::widgets::{
@@ -345,6 +345,7 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
         tone,
         progress,
         from_ok: region_from_length(&lane.name, b, meter).is_ok(),
+        button_line: String::new(),
     })
 }
 
@@ -399,6 +400,14 @@ pub fn edit_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard> 
     } else {
         (String::new(), NoteTone::Dim)
     };
+    let (join, why) = consolidate_words(st, r);
+    let now = st
+        .consolidating
+        .filter(|n| n.track == r.track && consolidate_span(lane, r.index) == Some((n.from, n.to)));
+    let button_line = match now {
+        Some(n) => format!("Consolidating: {:.0} %", 100.0 * n.progress.clamp(0.0, 1.0)),
+        None => join,
+    };
     Some(RegionCard {
         kind: CardKind::Edit,
         region: (r.track, r.index),
@@ -407,9 +416,103 @@ pub fn edit_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard> 
         row: row.min(EDIT_ROWS.len() - 1),
         line,
         tone,
-        progress: None,
-        from_ok: false,
+        progress: now.map(|n| n.progress),
+        from_ok: why.is_none(),
+        button_line,
     })
+}
+
+/// The run Consolidate joins from song region `index` of `lane` (phase
+/// 6.1.3, board 1b): it and every region touching it, end to start, as
+/// block indexes `first..=last`. None when the region is gone.
+pub fn consolidate_run(lane: &AudioLane, index: usize) -> Option<(usize, usize)> {
+    let b = &lane.blocks;
+    b.get(index)?;
+    let (mut first, mut last) = (index, index);
+    while first > 0 && b[first - 1].end == b[first].start {
+        first -= 1;
+    }
+    while last + 1 < b.len() && b[last].end == b[last + 1].start {
+        last += 1;
+    }
+    Some((first, last))
+}
+
+/// That run's song ticks.
+pub fn consolidate_span(lane: &AudioLane, index: usize) -> Option<(Tick, Tick)> {
+    let (first, last) = consolidate_run(lane, index)?;
+    Some((lane.blocks[first].start, lane.blocks[last].end))
+}
+
+/// What the Edit card's Consolidate joins from region `r`, in words
+/// ("Bars 5–12: takes 1, 2 and 3 as one region"; "Bar 3: this region as
+/// a recording of its own"), and why it can't now, if it can't (its
+/// button faint, a tap saying so): a run being consolidated already, a
+/// take on its file, regions that don't follow the tempo alike, or a
+/// region on Stretch made at another tempo than the first.
+pub fn consolidate_words(st: &TimeState, r: RegionId) -> (String, Option<String>) {
+    let Some(lane) = st.audio.iter().find(|l| l.track == r.track) else {
+        return (String::new(), Some("That region is gone".to_string()));
+    };
+    let Some((first, last)) = consolidate_run(lane, r.index) else {
+        return (String::new(), Some("That region is gone".to_string()));
+    };
+    let run = &lane.blocks[first..=last];
+    let bar = st.transport.meter.bar_ticks().max(1);
+    let (a, z) = (run[0].start, run[run.len() - 1].end);
+    let (b0, b1) = (a.div_euclid(bar) + 1, (z - 1).max(a).div_euclid(bar) + 1);
+    let bars = if b0 == b1 {
+        format!("Bar {b0}")
+    } else {
+        format!("Bars {b0}\u{2013}{b1}")
+    };
+    let mut takes: Vec<usize> = run.iter().map(|b| b.number).collect();
+    let numbered = takes.iter().all(|&n| n > 0);
+    takes.sort_unstable();
+    takes.dedup();
+    let what = match (run.len(), numbered, takes.as_slice()) {
+        (1, _, _) => "this region as a recording of its own".to_string(),
+        (n, true, [t]) => format!("take {t}'s {n} regions as one region"),
+        (_, true, ts) => format!("takes {} as one region", and_list(ts)),
+        (n, false, _) => format!("{n} regions as one region"),
+    };
+    let follows = |b: &AudioBlock| b.follow != FollowTempo::Off && b.bpm > 0.0;
+    let why = if let Some(n) = st.consolidating {
+        Some(if n.track == r.track && (n.from, n.to) == (a, z) {
+            "Consolidating it now".to_string()
+        } else {
+            "Another run is being consolidated: one at a time".to_string()
+        })
+    } else if run.iter().any(|b| b.on_file) {
+        Some("A take it plays is on its file: Consolidate reads its takes from memory".to_string())
+    } else if run.iter().any(follows)
+        && !run.iter().all(|b| follows(b) && b.follow == run[0].follow)
+    {
+        Some("Its regions don't all follow the tempo alike: set them the same first".to_string())
+    } else if run[0].follow == FollowTempo::Stretch
+        && run.iter().any(|b| b.bpm != run[0].bpm)
+        && run.iter().all(follows)
+    {
+        Some("A region on Stretch was made at another tempo: commit its stretch first".to_string())
+    } else {
+        None
+    };
+    (format!("{bars}: {what}"), why)
+}
+
+/// "1", "1 and 2", "1, 2 and 3".
+fn and_list(v: &[usize]) -> String {
+    match v {
+        [] => String::new(),
+        [a] => a.to_string(),
+        [rest @ .., z] => format!(
+            "{} and {z}",
+            rest.iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// A step of the open Edit card's row `row` (phase 6.1): Slip `delta`
@@ -1676,6 +1779,17 @@ pub struct AudioCopies {
     pub whose: Vec<String>,
 }
 
+/// A run of an audio track's song regions being consolidated (phase
+/// 6.1.3): engine track `track`, song ticks `from..to`, and how far it
+/// has got, 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RunNow {
+    pub track: usize,
+    pub from: Tick,
+    pub to: Tick,
+    pub progress: f32,
+}
+
 /// Everything the time engine's screens show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TimeState {
@@ -1851,6 +1965,9 @@ pub struct TimeState {
     /// The audio region picked on the Song view. The app sets it; it and
     /// `selected` are never both set (see [`TimeState::pick`]).
     pub region: Option<RegionId>,
+    /// A run of song regions being consolidated (phase 6.1.3), for the
+    /// Edit card's Consolidate. The app sets it.
+    pub consolidating: Option<RunNow>,
     /// The audio tracks' memory: seconds free and seconds in all, for the
     /// Song view's legend. The app sets it.
     pub audio_free: Option<(f64, f64)>,
@@ -2227,6 +2344,7 @@ impl TimeState {
             audio: Vec::new(),
             waves: Vec::new(),
             region: None,
+            consolidating: None,
             audio_free: None,
             audio_copies: AudioCopies::default(),
             audio_counts: Vec::new(),
@@ -2955,6 +3073,11 @@ pub enum AudioAction {
     /// 6.1, `mpfree_audiotracks::Command::Reverse`): the Edit card's
     /// Reverse row, Off or On. One region edit.
     Reverse(RegionId),
+    /// Consolidate (audio tracks phase 6.1.3, board 1b): the region and
+    /// every region touching it on its lane, end to start, made one
+    /// recording played where they were. The app renders it, a moment, and
+    /// it commits as one region edit.
+    Consolidate(RegionId),
     /// A drag along the region while its Edit card's Slip row is picked
     /// (phase 6.1, board 6a): its audio slipped `steps` whole 16ths (a
     /// [`AudioAction::Slip`]), or with `fine` (SHIFT held: the app sets
@@ -3662,6 +3785,14 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
                 _ => AudioAction::ToCell(r),
             }))
         }
+        // Consolidate on a song region's Edit card (phase 6.1.3).
+        (SONG, EventKind::Tab(EDIT_CONSOLIDATE)) => {
+            let r = st.region?;
+            consolidate_words(st, r)
+                .1
+                .is_none()
+                .then_some(TimeAction::Audio(AudioAction::Consolidate(r)))
+        }
         // From its length on a song region's Tempo card (phase 5c.3).
         (SONG, EventKind::Tab(REGION_FROM)) => {
             let (region, lane, b) = picked_region(st)?;
@@ -4103,6 +4234,7 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
             let (_, lane, b) = picked_region(st)?;
             region_from_length(&lane.name, b, st.transport.meter).err()
         }
+        (SONG, EventKind::Tab(EDIT_CONSOLIDATE)) => consolidate_words(st, st.region?).1,
         (MORPH, EventKind::Tab(3)) | (CLIP_CARD, EventKind::Toggle(1)) => Some(match st.focus() {
             None => "Arm a track with a clip: Reload clip reloads its clip".to_string(),
             Some(_) => {
@@ -13682,6 +13814,146 @@ mod tests {
         assert!(page.edit_card_open(&st));
         assert!(page.page_tracks(&tab(EDIT_CARD), &st));
         assert!(!page.region_card_open(&st));
+    }
+
+    /// Board 1b (phase 6.1.3): the Edit card's Consolidate says what it
+    /// joins, the region and every region touching it on its lane, and is
+    /// faint, a tap saying why, when it can't; while it runs its line says
+    /// how far it has got.
+    #[test]
+    fn a_regions_edit_card_consolidates_its_run() {
+        use crate::song::{AudioBlock, AudioLane, EDIT_CONSOLIDATE};
+        let mut st = state();
+        st.song_view = true;
+        let block = |bar: Tick, take: u16, number: usize| AudioBlock {
+            start: bar * BAR,
+            end: (bar + 1) * BAR,
+            take,
+            gain: 1.0,
+            number,
+            frames: 88_200.0,
+            rec: (0.0, 600_000.0),
+            ..AudioBlock::default()
+        };
+        // A comp of takes 1, 2 and 3 over bars 5 to 7, then bar 9 alone.
+        st.audio = vec![AudioLane {
+            track: 2,
+            row: usize::MAX,
+            name: "Vocal".into(),
+            color: audio_color(2),
+            armed: false,
+            input: Input::Left,
+            mix: None,
+            level: 0.0,
+            volume: 1.0,
+            pan: 0.0,
+            monitor: Monitor::Auto,
+            mute: false,
+            solo: false,
+            blocks: vec![
+                block(4, 0, 1),
+                block(5, 1, 2),
+                block(6, 2, 3),
+                block(8, 1, 2),
+            ],
+            takes: Vec::new(),
+            recording: None,
+            clips: Vec::new(),
+        }];
+        let r = RegionId { track: 2, index: 1 };
+        st.region = Some(r);
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(
+            card.button_line,
+            "Bars 5\u{2013}7: takes 1, 2 and 3 as one region"
+        );
+        assert!(card.from_ok);
+        assert_eq!(card.progress, None);
+        assert_eq!(consolidate_span(&st.audio[0], 0), Some((4 * BAR, 7 * BAR)));
+        let tap = ev(SONG, EventKind::Tab(EDIT_CONSOLIDATE));
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::Audio(AudioAction::Consolidate(r)))
+        );
+        assert_eq!(why_not(&tap, &st), None);
+        let words = |st: &TimeState, index| consolidate_words(st, RegionId { track: 2, index }).0;
+        assert_eq!(
+            words(&st, 3),
+            "Bar 9: this region as a recording of its own"
+        );
+        // Two pieces of one take; a region with no take number.
+        st.audio[0].blocks[2].number = 2;
+        assert_eq!(
+            words(&st, 0),
+            "Bars 5\u{2013}7: takes 1 and 2 as one region"
+        );
+        st.audio[0].blocks[0].number = 2;
+        assert_eq!(
+            words(&st, 0),
+            "Bars 5\u{2013}7: take 2's 3 regions as one region"
+        );
+        st.audio[0].blocks[0].number = 0;
+        assert_eq!(words(&st, 0), "Bars 5\u{2013}7: 3 regions as one region");
+        // Faint, a tap saying why: one region on Repitch among Off ones,
+        let set = |st: &mut TimeState, k: usize, f: &dyn Fn(&mut AudioBlock)| {
+            f(&mut st.audio[0].blocks[k])
+        };
+        set(&mut st, 2, &|b| {
+            b.follow = FollowTempo::Repitch;
+            b.bpm = 120.0;
+        });
+        assert!(!edit_card(&st, r, 0).unwrap().from_ok);
+        assert_eq!(action(&tap, &st), None);
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "Its regions don't all follow the tempo alike: set them the same first"
+        );
+        // all on Stretch, one made at another tempo,
+        for k in 0..3 {
+            set(&mut st, k, &|b| {
+                b.follow = FollowTempo::Stretch;
+                b.bpm = 120.0;
+            });
+        }
+        assert_eq!(why_not(&tap, &st), None, "all at 120: fine");
+        set(&mut st, 1, &|b| b.bpm = 100.0);
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "A region on Stretch was made at another tempo: commit its stretch first"
+        );
+        // and a take playing from its file.
+        set(&mut st, 1, &|b| {
+            b.bpm = 120.0;
+            b.on_file = true;
+        });
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "A take it plays is on its file: Consolidate reads its takes from memory"
+        );
+        set(&mut st, 1, &|b| b.on_file = false);
+        // Consolidating this run: how far, faint; another run: one at a
+        // time.
+        st.consolidating = Some(RunNow {
+            track: 2,
+            from: 4 * BAR,
+            to: 7 * BAR,
+            progress: 0.4,
+        });
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(
+            (card.button_line.as_str(), card.progress, card.from_ok),
+            ("Consolidating: 40 %", Some(0.4), false)
+        );
+        assert_eq!(why_not(&tap, &st).unwrap(), "Consolidating it now");
+        st.region = Some(RegionId { track: 2, index: 3 });
+        assert_eq!(
+            edit_card(&st, st.region.unwrap(), 0).unwrap().progress,
+            None
+        );
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "Another run is being consolidated: one at a time"
+        );
     }
 
     #[test]
