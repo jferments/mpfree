@@ -10088,6 +10088,10 @@ impl Player {
                     time_view::LINKED_LIST_HINT.to_string()
                 }
                 View::Arrange if self.time.list_view => time_view::LIST_HINT.to_string(),
+                // A song region's Edit card (phase 6.1): by its row.
+                View::Arrange if self.time.song_view && self.time_page.edit_card_open(&self.time) => {
+                    time_view::edit_card_hint(self.time_page.region_row).to_string()
+                }
                 // A song region's Tempo card (phase 5c.3).
                 View::Arrange if self.time.song_view && self.time_page.region_card_open(&self.time) => {
                     time_view::REGION_CARD_HINT.to_string()
@@ -14183,16 +14187,26 @@ impl Player {
         }
         // A song region's Tempo card (phase 5c.3, board 4): the wheel
         // picks a row, - / + (or the wheel once pushed) change it, SHIFT
-        // a whole BPM on Made at; each change one region edit.
+        // a whole BPM on Made at; each change one region edit. Its Edit
+        // card (phase 6.1) the same way.
         if self.view == View::Arrange && self.time_page.region_card_open(&self.time) {
             match k {
                 RowKey::Pick(d) => {
                     self.time_page.pick_region_row(d);
                     self.time_page.update(&mut self.ui, &self.time);
+                    // The Edit card's hint line is its row's (6.1).
+                    self.refresh_hint();
                 }
                 RowKey::Step(d) => {
                     let row = self.time_page.region_row;
-                    match time_view::region_step(&self.time, row, d, self.status.shift) {
+                    // The Edit card's (phase 6.1): Slip a 16th, SHIFT 1
+                    // ms; Reverse On or Off.
+                    let step = if self.time_page.region_edit {
+                        time_view::edit_step(&self.time, row, d, self.status.shift)
+                    } else {
+                        time_view::region_step(&self.time, row, d, self.status.shift)
+                    };
+                    match step {
                         Ok(a) => self.outbox.push(FromUi::Time(a)),
                         Err(why) if !why.is_empty() => self.tell(&why),
                         Err(_) => {}
@@ -20512,6 +20526,21 @@ impl Player {
                     }
                 }
             }
+            // SHIFT + its Edit card's arrows (phase 6.1): Slip a ms.
+            (time_view::SONG, EventKind::Step { index, delta })
+                if self.status.shift && mpfree_time_ui::song::edit_row(index).is_some() =>
+            {
+                let row = mpfree_time_ui::song::edit_row(index)?;
+                match time_view::edit_step(&self.time, row, delta, true) {
+                    Ok(a) => Some(FromUi::Time(a)),
+                    Err(why) => {
+                        if !why.is_empty() {
+                            self.tell(&why);
+                        }
+                        None
+                    }
+                }
+            }
             // SHIFT + a tap on a clip, a row's scene button, Stop all, Back
             // to song or a track's name: MIDI Learn waits for a control to
             // press it (sequencer S5, Jay's card of 18 Nov). SHIFT + a drag
@@ -20704,6 +20733,16 @@ impl Player {
                         TimeAction::Audio(AudioAction::Move { region, to, .. }) => {
                             TimeAction::Audio(AudioAction::Move { region, to, fine })
                         }
+                        // The Edit card's slip drag (phase 6.1): SHIFT
+                        // moves the region instead, as it would.
+                        TimeAction::Audio(AudioAction::SlipDrag {
+                            region, steps, to, ..
+                        }) => TimeAction::Audio(AudioAction::SlipDrag {
+                            region,
+                            steps,
+                            to,
+                            fine,
+                        }),
                         // SHIFT + "+ Track": an audio track (board 1).
                         TimeAction::AddTrack if fine && plus => TimeAction::AddAudioTrack,
                         // SHIFT + a tap on a block adds it to what is
@@ -27625,6 +27664,22 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             out.push(("arrange-song-region-tempo", p));
         }
         Err(e) => eprintln!("arrange-song-region-tempo sample: {e}"),
+    }
+    // A song region's Edit card (phase 6.1, boards 1b and 6a): the
+    // vocal's region slipped a beat later, its first beat hatched, its
+    // card open on Slip.
+    match mpfree_time_ui::sample::song_region_edit_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.region_edit = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-edit", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-edit sample: {e}"),
     }
     // Blocks of audio clips on the guitar's lane (layout spec 4c, step
     // 2d, board E): Riff played twice, picked, and Outro, a once clip.
@@ -39195,6 +39250,89 @@ mod tests {
         assert_eq!(song(&mut p, mpfree_ui::EventKind::Tab(REGION_CLOSE)), None);
         assert!(!p.time_page.region_card_open(&p.time));
         assert_eq!(row(&p), None);
+        assert_eq!(hint(&p), time_view::song_hint(&p.time));
+    }
+
+    /// Phase 6.1 (boards 1b and 6a): the region's Edit button opens its
+    /// Edit card, the hint line says what Slip does, - / + slip a 16th
+    /// (SHIFT a ms, the card's ‹ too), the wheel picks Reverse and +
+    /// turns it On; a drag on the region slips it by whole 16ths, and
+    /// with SHIFT moves the region as SHIFT + drag would.
+    #[test]
+    fn a_song_regions_edit_card_slips_reverses_and_a_drag_slips() {
+        use crate::app::RowKey;
+        use mpfree_time_ui::song::{SongLanes, EDIT_CARD, EDIT_ROW, REGION_CLOSE, SLIP_ROW};
+        let mut p = sample_player(Fonts::embedded());
+        let st = mpfree_time_ui::sample::song_region_edit_state().unwrap();
+        let r = st.region.unwrap();
+        let start = st.audio[0].blocks[r.index].start;
+        p.apply(ToUi::Time(Box::new(st)));
+        p.apply(ToUi::Show(View::Arrange));
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let song = |p: &mut Player, kind| {
+            p.on_event(mpfree_ui::UiEvent {
+                widget: time_view::SONG.to_string(),
+                kind,
+            })
+        };
+        let card = |p: &Player| {
+            p.ui.get::<SongLanes>(time_view::SONG)
+                .and_then(|l| l.tempo_card.as_ref().map(|c| (c.kind, c.row)))
+        };
+        let audio = |a| FromUi::Time(TimeAction::Audio(a));
+        let slip = |steps, fine| {
+            audio(AudioAction::Slip {
+                region: r,
+                steps,
+                fine,
+            })
+        };
+        assert_eq!(song(&mut p, mpfree_ui::EventKind::Tab(EDIT_CARD)), None);
+        assert!(p.time_page.edit_card_open(&p.time));
+        assert_eq!(card(&p), Some((mpfree_time_ui::song::CardKind::Edit, 0)));
+        assert_eq!(hint(&p), time_view::SLIP_HINT);
+        p.take_actions();
+        p.apply(ToUi::Rows(RowKey::Step(1)));
+        assert_eq!(p.take_actions(), [slip(1, false)]);
+        p.status.shift = true;
+        p.apply(ToUi::Rows(RowKey::Step(-1)));
+        assert_eq!(p.take_actions(), [slip(-1, true)]);
+        let less = mpfree_ui::EventKind::Step {
+            index: EDIT_ROW,
+            delta: -1,
+        };
+        assert_eq!(song(&mut p, less), Some(slip(-1, true)));
+        p.status.shift = false;
+        // The wheel picks Reverse: its hint, and + turns it On.
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        assert_eq!(card(&p), Some((mpfree_time_ui::song::CardKind::Edit, 1)));
+        assert_eq!(hint(&p), time_view::REVERSE_HINT);
+        p.apply(ToUi::Rows(RowKey::Step(1)));
+        assert_eq!(p.take_actions(), [audio(AudioAction::Reverse(r))]);
+        // A drag on the region, a beat: a slip of 4 16ths; with SHIFT
+        // the region moved there, off the grid.
+        let drag = mpfree_ui::EventKind::Place {
+            index: r.track * mpfree_time_ui::song::REGION_SLOTS + r.index,
+            row: SLIP_ROW,
+            at: 960,
+        };
+        let slip_drag = |fine| {
+            Some(audio(AudioAction::SlipDrag {
+                region: r,
+                steps: 4,
+                to: start + 960,
+                fine,
+            }))
+        };
+        assert_eq!(song(&mut p, drag.clone()), slip_drag(false));
+        p.status.shift = true;
+        assert_eq!(song(&mut p, drag), slip_drag(true));
+        p.status.shift = false;
+        // A tap off it closes it, and the hint line is the Song view's.
+        assert_eq!(song(&mut p, mpfree_ui::EventKind::Tab(REGION_CLOSE)), None);
+        assert!(!p.time_page.region_card_open(&p.time));
+        assert_eq!(card(&p), None);
         assert_eq!(hint(&p), time_view::song_hint(&p.time));
     }
 

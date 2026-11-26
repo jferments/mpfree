@@ -167,7 +167,7 @@ If the sound you picked goes away (its channel is taken out of the mix), the tra
 
 ## Editing regions
 
-Tap a region to pick it. The buttons along the bottom become **Split**, **Erase**, **Fades**, **Gain**, **Tempo**, **Takes** and **To a cell** for that region; tap empty space to go back to the song's own buttons. (**To a cell** makes the region an audio clip: see [Audio clips](#audio-clips). **Tempo** is below: [A region's tempo](#a-regions-tempo).)
+Tap a region to pick it. The buttons along the bottom become **Split**, **Erase**, **Fades**, **Gain**, **Tempo**, **Edit**, **Takes** and **To a cell** for that region; tap empty space to go back to the song's own buttons. (**To a cell** makes the region an audio clip: see [Audio clips](#audio-clips). **Tempo** and **Edit** are below: [A region's tempo](#a-regions-tempo) and [Slip and Reverse](#slip-and-reverse).)
 
 - **Split** cuts the region at the playhead, so put the playhead inside it first. Nothing you hear changes: a fade the cut goes through carries on across it, each part showing its share of the slope.
 - **Erase** takes the region out.
@@ -193,6 +193,25 @@ Under the rows a line says what it does at the song's tempo there ("Stretch: the
 {{shot: arrange-song-region-tempo | The vocal's take 2 at 92 BPM: made at 120, on Stretch, its card open. The guitar's recording on Repitch carries its tag.}}
 
 A region on **Repitch** or **Stretch** carries a small tag after its name. **Split**, **Takes** and **To a cell** keep a region's setting: a part comped from another take keeps the setting of what it plays over, at its own take's tempo.
+
+### Slip and Reverse
+
+Pick a region and tap **Edit**. Its Edit card opens where the Tempo card would, with the region's name, take and bars, and two rows:
+
+| Row | What it does |
+|---|---|
+| **Slip** | Moves the audio inside the region, earlier or later, while the region, its length and its fades stay where they are. It reads "0" where it was recorded, then "+1 beat", "–3/16" or, after a fine step, "+12 ms". |
+| **Reverse** | **Off** or **On**: the region plays backwards, at once, whatever its length. |
+
+The wheel picks a row, and **-** and **+** change it; you can also tap a row's **‹** and **›**. Each change is one step **UNDO** takes back.
+
+- **Slip** steps a 16th at a time, and **SHIFT + -** or **+** a millisecond. With the Slip row picked you can also drag along the region: the audio moves inside it a 16th at a time, and a chip under the region says how far and how long that is at the song's tempo ("Slip +1 beat · 652 ms later"). One drag is one step for **UNDO**. **SHIFT + drag** still moves the whole region freely, as it always does, and with the card closed or the Reverse row picked a drag moves the region.
+- Where you slip the audio past the start or end of its recording, that part of the region plays silence. It is hatched, and the card says "Silent where hatched: past its recording".
+- **Reverse** turns the region round where it is: it still starts and ends on the same bars, and plays its audio from the end back to the start. It works on a region following the tempo too. A long recording that MPFree plays from the drive rather than from memory can't be reversed: the row stays a faint **Off** and the card says "Plays from its file, so it can't reverse" in amber.
+
+Tap **Edit** again, or anywhere off the card, to close it. Tapping the region itself leaves it open.
+
+{{shot: arrange-song-region-edit | The vocal's take 2 slipped a beat later: its first beat, before the recording starts, is hatched. Its Edit card is open on Slip.}}
 
 ## Comping with take lanes
 

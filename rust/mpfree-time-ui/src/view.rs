@@ -56,11 +56,11 @@ use crate::list::{
 };
 use crate::report::{ReportCard, REPORT_DONE, REPORT_UNDO};
 use crate::song::{
-    card_row, AudioBlock, AudioLane, LaneOver, RegionCard, SongBlocks, SongLanes, ADD_AUDIO,
-    AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE, INPUTS, INPUT_CHIP, MONITORS, NONE, PANEL,
-    PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR, PANEL_MUTE, PANEL_SOLO, PANEL_TAKES, REC,
-    REGION_CLOSE, REGION_FROM, REGION_ROWS, REGION_SLOTS, RULER_ROW, SECTION_TAP, SLIDE_ROW,
-    START_ROW, TEMPO_CARD, TEMPO_ROW,
+    card_row, edit_row, AudioBlock, AudioLane, CardKind, LaneOver, RegionCard, SongBlocks,
+    SongLanes, ADD_AUDIO, AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE, EDIT_CARD, EDIT_ROWS, INPUTS,
+    INPUT_CHIP, MONITORS, NONE, PANEL, PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR, PANEL_MUTE,
+    PANEL_SOLO, PANEL_TAKES, REC, REGION_CLOSE, REGION_FROM, REGION_ROWS, REGION_SLOTS, RULER_ROW,
+    SECTION_TAP, SLIDE_ROW, SLIP_ROW, START_ROW, TEMPO_CARD, TEMPO_ROW,
 };
 use crate::style_sheet::{StyleSheetView, STYLE_SHEET};
 use crate::widgets::{
@@ -268,6 +268,22 @@ pub fn made_at_hint(st: &TimeState) -> Option<String> {
 /// open (phase 5c.3, board 4).
 pub const REGION_CARD_HINT: &str = "Tempo: wheel picks a row, - / + change it   ·   each change one region edit, UNDO goes back   ·   Tempo again or a tap off it: closed";
 
+/// The hint line under the Song view while a song region's Edit card is
+/// open (phase 6.1, boards 1b and 6a), by the row picked: Slip, Reverse.
+pub const SLIP_HINT: &str = "Slip: drag on the region, or - / + a 16th (SHIFT 1 ms)   ·   one drag one region edit, UNDO goes back   ·   Edit again or a tap off it: closed";
+pub const REVERSE_HINT: &str = "Reverse: - / + On or Off   ·   one region edit, UNDO goes back   ·   Edit again or a tap off it: closed";
+/// The Edit card's hint line for its row `row`.
+pub fn edit_card_hint(row: usize) -> &'static str {
+    if row == 0 {
+        SLIP_HINT
+    } else {
+        REVERSE_HINT
+    }
+}
+/// Why Reverse can't turn a region whose take plays from its file (phase
+/// 6.1.2: a region plays backwards from memory).
+pub const REVERSE_ON_FILE: &str = "Plays from its file, so it can't reverse";
+
 /// The picked song region, its lane and its block, while it is there.
 fn picked_region(st: &TimeState) -> Option<(RegionId, &AudioLane, &AudioBlock)> {
     let r = st.region?;
@@ -292,19 +308,8 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
     let lane = st.audio.iter().find(|l| l.track == r.track)?;
     let b = lane.blocks.get(r.index)?;
     let meter = st.transport.meter;
-    let bar = meter.bar_ticks().max(1);
-    let first = b.start.div_euclid(bar) + 1;
-    let last = (b.end - 1).max(b.start).div_euclid(bar) + 1;
-    let mut title = lane.name.to_uppercase();
-    if b.number > 0 {
-        title += &format!(" · TAKE {}", b.number);
-    }
-    title += &if first == last {
-        format!(" · BAR {first}")
-    } else {
-        format!(" · BARS {first}–{last}")
-    };
-    let values = [
+    let title = region_title(lane, b, meter);
+    let values = vec![
         (region_tempo_word(b.follow).to_string(), NoteTone::Plain),
         if b.follow == FollowTempo::Stretch {
             (until_word(b.keep_pitch).to_string(), NoteTone::Plain)
@@ -319,6 +324,7 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
     ];
     let (line, tone, progress) = region_line(b);
     Some(RegionCard {
+        kind: CardKind::Tempo,
         region: (r.track, r.index),
         title,
         values,
@@ -328,6 +334,112 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
         progress,
         from_ok: region_from_length(&lane.name, b, meter).is_ok(),
     })
+}
+
+/// A song region's card's title: "VOCAL · TAKE 2 · BARS 5–8".
+fn region_title(lane: &AudioLane, b: &AudioBlock, meter: Meter) -> String {
+    let bar = meter.bar_ticks().max(1);
+    let first = b.start.div_euclid(bar) + 1;
+    let last = (b.end - 1).max(b.start).div_euclid(bar) + 1;
+    let mut title = lane.name.to_uppercase();
+    if b.number > 0 {
+        title += &format!(" · TAKE {}", b.number);
+    }
+    title += &if first == last {
+        format!(" · BAR {first}")
+    } else {
+        format!(" · BARS {first}–{last}")
+    };
+    title
+}
+
+/// A song region's Edit card (phase 6.1, board 6a) for region `r`, with
+/// row `row` picked: its name, take and bars, its Slip ("0", "+1 beat",
+/// "–3/16", "+12 ms") and Reverse (Off or On), and a line: in amber why
+/// Reverse can't turn it while its take plays from its file, or that it
+/// is silent where it is slipped past its recording. None when the
+/// region is gone.
+pub fn edit_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard> {
+    let lane = st.audio.iter().find(|l| l.track == r.track)?;
+    let b = lane.blocks.get(r.index)?;
+    let stuck = b.on_file && !b.reverse;
+    let slip = if b.slip.is_empty() { "0" } else { &b.slip };
+    let values = vec![
+        (slip.to_string(), NoteTone::Plain),
+        (
+            if b.reverse { "On" } else { "Off" }.to_string(),
+            if stuck {
+                NoteTone::Dim
+            } else {
+                NoteTone::Plain
+            },
+        ),
+    ];
+    let src = b.src as f64;
+    let past = b.rec.1 > b.rec.0 && (src < b.rec.0 || src + b.frames > b.rec.1);
+    let (line, tone) = if stuck {
+        (REVERSE_ON_FILE.to_string(), NoteTone::Warn)
+    } else if past {
+        (
+            "Silent where hatched: past its recording".to_string(),
+            NoteTone::Dim,
+        )
+    } else {
+        (String::new(), NoteTone::Dim)
+    };
+    Some(RegionCard {
+        kind: CardKind::Edit,
+        region: (r.track, r.index),
+        title: region_title(lane, b, st.transport.meter),
+        values,
+        row: row.min(EDIT_ROWS.len() - 1),
+        line,
+        tone,
+        progress: None,
+        from_ok: false,
+    })
+}
+
+/// A step of the open Edit card's row `row` (phase 6.1): Slip `delta`
+/// 16ths later (fewer than 0, earlier), or with SHIFT `delta` ms; Reverse
+/// On (above 0) or Off. Err says why nothing changes ("" for nothing to
+/// say).
+pub fn edit_step(
+    st: &TimeState,
+    row: usize,
+    delta: i32,
+    shift: bool,
+) -> Result<TimeAction, String> {
+    let (region, lane, b) = picked_region(st).ok_or("Pick a region first")?;
+    let d = delta.signum();
+    if d == 0 {
+        return Err(String::new());
+    }
+    match row {
+        0 => Ok(TimeAction::Audio(AudioAction::Slip {
+            region,
+            steps: d,
+            fine: shift,
+        })),
+        _ => {
+            let on = d > 0;
+            if on == b.reverse {
+                return Err(format!(
+                    "{}'s region's Reverse is {} already: {}",
+                    lane.name,
+                    if on { "On" } else { "Off" },
+                    if on { "its last" } else { "its first" }
+                ));
+            }
+            if b.on_file && on {
+                return Err(format!(
+                    "{}'s region plays from its file, so it can't reverse",
+                    lane.name
+                ));
+            }
+            Ok(TimeAction::Audio(AudioAction::Reverse(region)))
+        }
+    }
 }
 
 /// The line on a song region's Tempo card (phase 5c.3): what its Tempo
@@ -2796,6 +2908,17 @@ pub enum AudioAction {
     /// 6.1, `mpfree_audiotracks::Command::Reverse`): the Edit card's
     /// Reverse row, Off or On. One region edit.
     Reverse(RegionId),
+    /// A drag along the region while its Edit card's Slip row is picked
+    /// (phase 6.1, board 6a): its audio slipped `steps` whole 16ths (a
+    /// [`AudioAction::Slip`]), or with `fine` (SHIFT held: the app sets
+    /// it) the region moved to start at `to`, off the grid, as SHIFT +
+    /// drag moves it with the card closed.
+    SlipDrag {
+        region: RegionId,
+        steps: i32,
+        to: Tick,
+        fine: bool,
+    },
     /// UNDO on Arrange while the region edits changed last (the app sends
     /// it, layout spec 4c): take back the last.
     Undo,
@@ -3507,6 +3630,30 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
                 (st.section != Some(k)).then_some(k),
             ))
         }
+        // A drag along the region with its Edit card's Slip row picked
+        // (phase 6.1): its audio slipped by whole 16ths, or with SHIFT
+        // (the app's) the region moved off the grid.
+        (
+            SONG,
+            EventKind::Place {
+                index,
+                row: SLIP_ROW,
+                at,
+            },
+        ) => {
+            let region = RegionId {
+                track: index / REGION_SLOTS,
+                index: index % REGION_SLOTS,
+            };
+            let lane = st.audio.iter().find(|l| l.track == region.track)?;
+            let b = lane.blocks.get(region.index)?;
+            Some(TimeAction::Audio(AudioAction::SlipDrag {
+                region,
+                steps: i32::try_from(crate::song::slip_steps(*at)).ok()?,
+                to: (b.start + at).max(0),
+                fine: false,
+            }))
+        }
         // One of several picked blocks dragged: they all go with it
         // (6.5).
         (SONG, EventKind::Place { index, row, at })
@@ -3616,6 +3763,10 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
         // A song region's Tempo card's arrows (phase 5c.3).
         (SONG, EventKind::Step { index, delta }) if card_row(*index).is_some() => {
             region_step(st, card_row(*index)?, *delta, false).ok()
+        }
+        // Its Edit card's arrows (phase 6.1).
+        (SONG, EventKind::Step { index, delta }) if edit_row(*index).is_some() => {
+            edit_step(st, edit_row(*index)?, *delta, false).ok()
         }
         (SONG, EventKind::Step { index, delta }) => {
             let track = st.audio_panel?;
@@ -3891,6 +4042,13 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
         // or From its length with nothing to make.
         (SONG, EventKind::Step { index, delta }) if card_row(*index).is_some() => {
             region_step(st, card_row(*index)?, *delta, false)
+                .err()
+                .filter(|w| !w.is_empty())
+        }
+        // Its Edit card (phase 6.1): Reverse at its end, or on a take that
+        // plays from its file.
+        (SONG, EventKind::Step { index, delta }) if edit_row(*index).is_some() => {
+            edit_step(st, edit_row(*index)?, *delta, false)
                 .err()
                 .filter(|w| !w.is_empty())
         }
@@ -8194,8 +8352,12 @@ pub struct TimePage {
     /// The song region whose Tempo card is open (phase 5c.3, board 4):
     /// it closes when another is picked, none is, or the Song view goes.
     pub region_card: Option<RegionId>,
-    /// The Tempo card's row the wheel and - / + turn ([`REGION_ROWS`]).
+    /// The Tempo card's row the wheel and - / + turn ([`REGION_ROWS`]),
+    /// or the Edit card's ([`EDIT_ROWS`]).
     pub region_row: usize,
+    /// The region's open card is its Edit card (phase 6.1, board 1b), not
+    /// its Tempo card.
+    pub region_edit: bool,
 }
 
 impl TimePage {
@@ -8265,15 +8427,26 @@ impl TimePage {
         }
     }
 
-    /// Whether the picked song region's Tempo card is open (phase 5c.3):
-    /// the wheel and - / + are its, and the hint line.
+    /// Whether the picked song region's Tempo card (phase 5c.3) or Edit
+    /// card (phase 6.1) is open: the wheel and - / + are its, and the hint
+    /// line.
     pub fn region_card_open(&self, st: &TimeState) -> bool {
         st.song_view && self.region_card.is_some() && self.region_card == st.region
     }
 
-    /// The wheel on the open Tempo card: the row before or after.
+    /// Whether the open card is the region's Edit card (phase 6.1).
+    pub fn edit_card_open(&self, st: &TimeState) -> bool {
+        self.region_edit && self.region_card_open(st)
+    }
+
+    /// The wheel on the open Tempo or Edit card: the row before or after.
     pub fn pick_region_row(&mut self, d: i32) {
-        let last = REGION_ROWS.len() as i32 - 1;
+        let rows = if self.region_edit {
+            EDIT_ROWS.len()
+        } else {
+            REGION_ROWS.len()
+        };
+        let last = rows as i32 - 1;
         self.region_row = (self.region_row as i32 + d.signum()).clamp(0, last) as usize;
     }
 
@@ -8349,11 +8522,15 @@ impl TimePage {
             // The picked region's Tempo button (phase 5c.3, board 4): its
             // card opens over the lanes, its Tempo row picked, the track
             // panel closing; again, it closes.
-            (SONG, EventKind::Tab(TEMPO_CARD)) => {
-                if self.region_card_open(st) {
+            // Its Edit button (phase 6.1, board 1b) the same way, for its
+            // Edit card: its Slip row picked.
+            (SONG, EventKind::Tab(k)) if *k == TEMPO_CARD || *k == EDIT_CARD => {
+                let edit = *k == EDIT_CARD;
+                if self.region_card_open(st) && self.region_edit == edit {
                     self.region_card = None;
                 } else if st.region.is_some() {
                     self.region_card = st.region;
+                    self.region_edit = edit;
                     self.region_row = 0;
                     if st.audio_panel.is_some() {
                         self.asks.push(TimeAction::Audio(AudioAction::ClosePanel));
@@ -8367,6 +8544,10 @@ impl TimePage {
             }
             (SONG, EventKind::Tab(k)) if card_row(*k).is_some() => {
                 self.region_row = card_row(*k).unwrap_or(0);
+                return true;
+            }
+            (SONG, EventKind::Tab(k)) if edit_row(*k).is_some() => {
+                self.region_row = edit_row(*k).unwrap_or(0);
                 return true;
             }
             (SONG, EventKind::Tab(k)) if *k == BARS_BACK || *k == BARS_ON => {
@@ -9417,9 +9598,13 @@ impl TimePage {
         if !self.region_card_open(st) {
             self.region_card = None;
         }
-        lanes.tempo_card = self
-            .region_card
-            .and_then(|r| region_card(st, r, self.region_row));
+        lanes.tempo_card = self.region_card.and_then(|r| {
+            if self.region_edit {
+                edit_card(st, r, self.region_row)
+            } else {
+                region_card(st, r, self.region_row)
+            }
+        });
         // The Chords lane's picker, open on a chip.
         if let (Some(k), Some(p)) = (self.song_chord, self.chord_pick) {
             let bar_t = st.transport.meter.bar_ticks().max(1);
@@ -13045,7 +13230,7 @@ mod tests {
         let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioBlock)| f(&mut st.audio[0].blocks[0]);
         let card = region_card(&st, r, 0).unwrap();
         assert_eq!(card.title, "VOCAL · TAKE 2 · BARS 5–8");
-        let words = |c: &RegionCard| c.values.clone().map(|v| v.0);
+        let words = |c: &RegionCard| c.values.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
         assert_eq!(words(&card), ["Stretch", "on time", "120.0 BPM"]);
         assert_eq!(
             (card.line.as_str(), card.tone),
@@ -13170,6 +13355,177 @@ mod tests {
         page.update(&mut ui, &st);
         assert_eq!(shown(&ui), None);
         assert_eq!(page.region_card, None);
+    }
+
+    /// Phase 6.1, boards 1b and 6a: the region's Edit button opens its
+    /// Edit card (Slip, Reverse) where the Tempo card would; its arrows
+    /// slip a 16th (SHIFT 1 ms) and turn Reverse On or Off, each a region
+    /// edit; a take on its file can't reverse, and the card says so in
+    /// amber; a drag with the Slip row picked slips by whole 16ths.
+    #[test]
+    fn a_regions_edit_card_slips_and_reverses_it() {
+        use crate::song::{AudioBlock, AudioLane, EDIT_ROW};
+        let mut st = state();
+        st.song_view = true;
+        let block = AudioBlock {
+            start: 4 * BAR,
+            end: 8 * BAR,
+            take: 1,
+            gain: 1.0,
+            number: 2,
+            src: 0,
+            frames: 441_000.0,
+            rec: (0.0, 600_000.0),
+            slip: "+1 beat".into(),
+            at_bpm: 92.0,
+            ..AudioBlock::default()
+        };
+        st.audio = vec![AudioLane {
+            track: 2,
+            row: usize::MAX,
+            name: "Vocal".into(),
+            color: audio_color(2),
+            armed: false,
+            input: Input::Left,
+            mix: None,
+            level: 0.0,
+            volume: 1.0,
+            pan: 0.0,
+            monitor: Monitor::Auto,
+            mute: false,
+            solo: false,
+            blocks: vec![block],
+            takes: Vec::new(),
+            recording: None,
+            clips: Vec::new(),
+        }];
+        let r = RegionId { track: 2, index: 0 };
+        st.region = Some(r);
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioBlock)| f(&mut st.audio[0].blocks[0]);
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(card.kind, CardKind::Edit);
+        assert_eq!(card.title, "VOCAL · TAKE 2 · BARS 5–8");
+        let words = |c: &RegionCard| c.values.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
+        assert_eq!(words(&card), ["+1 beat", "Off"]);
+        assert_eq!(card.line, "");
+        // Each arrow, one region edit: Slip a 16th, SHIFT a ms.
+        let audio = |a: AudioAction| Ok(TimeAction::Audio(a));
+        let slip = |steps, fine| {
+            audio(AudioAction::Slip {
+                region: r,
+                steps,
+                fine,
+            })
+        };
+        assert_eq!(edit_step(&st, 0, 1, false), slip(1, false));
+        assert_eq!(edit_step(&st, 0, -1, true), slip(-1, true));
+        assert_eq!(
+            action(
+                &ev(
+                    SONG,
+                    EventKind::Step {
+                        index: EDIT_ROW,
+                        delta: -1
+                    }
+                ),
+                &st
+            ),
+            slip(-1, false).ok()
+        );
+        // Reverse: › On, ‹ at Off its first.
+        assert_eq!(edit_step(&st, 1, 1, false), audio(AudioAction::Reverse(r)));
+        assert_eq!(
+            why_not(
+                &ev(
+                    SONG,
+                    EventKind::Step {
+                        index: EDIT_ROW + 1,
+                        delta: -1
+                    }
+                ),
+                &st
+            )
+            .unwrap(),
+            "Vocal's region's Reverse is Off already: its first"
+        );
+        set(&mut st, &|b| b.reverse = true);
+        assert_eq!(words(&edit_card(&st, r, 1).unwrap()), ["+1 beat", "On"]);
+        assert_eq!(edit_step(&st, 1, -1, false), audio(AudioAction::Reverse(r)));
+        // A take playing from its file: faint Off, the line in amber, and
+        // › says why.
+        set(&mut st, &|b| {
+            b.reverse = false;
+            b.on_file = true;
+        });
+        let card = edit_card(&st, r, 1).unwrap();
+        assert_eq!(card.values[1], ("Off".to_string(), NoteTone::Dim));
+        assert_eq!(
+            (card.line.as_str(), card.tone),
+            (REVERSE_ON_FILE, NoteTone::Warn)
+        );
+        assert_eq!(
+            edit_step(&st, 1, 1, false).unwrap_err(),
+            "Vocal's region plays from its file, so it can't reverse"
+        );
+        // Slipped past its recording's start: silent where hatched.
+        set(&mut st, &|b| {
+            b.on_file = false;
+            b.src = -11_025;
+        });
+        assert_eq!(
+            edit_card(&st, r, 0).unwrap().line,
+            "Silent where hatched: past its recording"
+        );
+        // A drag with the Slip row picked: whole 16ths, and where SHIFT
+        // would move it to.
+        assert_eq!(
+            action(
+                &ev(
+                    SONG,
+                    EventKind::Place {
+                        index: 2 * REGION_SLOTS,
+                        row: SLIP_ROW,
+                        at: PPQ as Tick + 70,
+                    }
+                ),
+                &st
+            ),
+            Some(TimeAction::Audio(AudioAction::SlipDrag {
+                region: r,
+                steps: 4,
+                to: 4 * BAR + PPQ as Tick + 70,
+                fine: false,
+            }))
+        );
+        // Edit opens it, its Slip row picked, and the wheel stops at its
+        // two rows; Tempo swaps it for the Tempo card; Edit again closes
+        // it.
+        let mut page = TimePage::default();
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        ui.add(SONG, SongLanes::new());
+        let tab = |k| ev(SONG, EventKind::Tab(k));
+        assert!(page.page_tracks(&tab(EDIT_CARD), &st));
+        assert!(page.edit_card_open(&st));
+        page.update(&mut ui, &st);
+        let shown = |ui: &Ui| ui.get::<SongLanes>(SONG).unwrap().tempo_card.clone();
+        assert_eq!(
+            shown(&ui).map(|c| (c.kind, c.row)),
+            Some((CardKind::Edit, 0))
+        );
+        page.pick_region_row(1);
+        page.pick_region_row(1);
+        assert_eq!(page.region_row, 1);
+        assert_eq!(edit_card_hint(page.region_row), REVERSE_HINT);
+        assert!(page.page_tracks(&tab(EDIT_ROW), &st));
+        assert_eq!(edit_card_hint(page.region_row), SLIP_HINT);
+        assert!(page.page_tracks(&tab(TEMPO_CARD), &st));
+        assert!(page.region_card_open(&st) && !page.edit_card_open(&st));
+        page.update(&mut ui, &st);
+        assert_eq!(shown(&ui).map(|c| c.kind), Some(CardKind::Tempo));
+        assert!(page.page_tracks(&tab(EDIT_CARD), &st));
+        assert!(page.edit_card_open(&st));
+        assert!(page.page_tracks(&tab(EDIT_CARD), &st));
+        assert!(!page.region_card_open(&st));
     }
 
     #[test]

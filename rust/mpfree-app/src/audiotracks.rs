@@ -2482,6 +2482,9 @@ impl TrackHost {
                     // card's line).
                     for (b, r) in blocks.iter_mut().zip(tr.regions(t)) {
                         b.copy = self.host.song_copy_state(r, map);
+                        // Its take playing from its file (6.1.2): its Edit
+                        // card says Reverse can't turn it.
+                        b.on_file = !tr.in_memory(r.take);
                     }
                     blocks
                 },
@@ -3221,6 +3224,30 @@ impl TrackHost {
                     self.who(r.track),
                     reg.slip_words(&map, self.rate)
                 )
+            }
+            // A drag along the region with its Edit card's Slip row picked
+            // (phase 6.1, board 6a): a slip by whole 16ths, or with SHIFT
+            // the region moved, off the grid, as SHIFT + drag moves it.
+            AudioAction::SlipDrag {
+                region,
+                steps,
+                to,
+                fine,
+            } => {
+                let a = if fine {
+                    AudioAction::Move {
+                        region,
+                        to,
+                        fine: true,
+                    }
+                } else {
+                    AudioAction::Slip {
+                        region,
+                        steps,
+                        fine: false,
+                    }
+                };
+                return self.action(a, t, line_open);
             }
             // Reverse (phase 6.1): a step of the region edits', at once,
             // as it reads its take backwards from memory.
@@ -5525,6 +5552,33 @@ mod tests {
             r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
             r.periods(2);
         }
+        assert_eq!(r.h.host.tracks.regions(0)[0], first);
+        // The Edit card's drag (6.1 screens): a slip by its 16ths, and
+        // with SHIFT the region moved as a drag moves it.
+        let drag = |r: &mut Rig, fine| {
+            let a = AudioAction::SlipDrag {
+                region: reg,
+                steps: 4,
+                to: first.start + 960 + 7,
+                fine,
+            };
+            let line = r.h.action(a, &r.info(), true);
+            r.periods(2);
+            line
+        };
+        assert_eq!(
+            drag(&mut r, false).unwrap(),
+            "Vocal: Slip +1 beat (Undo takes it back)"
+        );
+        let now = r.h.host.tracks.regions(0)[0];
+        assert_eq!((now.start, now.src), (first.start, first.src - 22_050));
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert!(drag(&mut r, true).unwrap().contains("region moved to"));
+        let now = r.h.host.tracks.regions(0)[0];
+        assert_eq!((now.start, now.src), (first.start + 967, first.src));
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
         assert_eq!(r.h.host.tracks.regions(0)[0], first);
 
         // A clip of the take made at 120 BPM (its take's) and at 90, both

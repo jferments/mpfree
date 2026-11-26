@@ -99,36 +99,108 @@ pub const SONG_BUTTONS: [&str; 6] = [
 /// The buttons along the bottom while an audio region is picked (layout
 /// spec 4c), left to right. To a cell puts the region in its track's
 /// first empty cell; Tempo (phase 5c.3, board 4) opens the region's Tempo
-/// card ([`RegionCard`]); UNDO and SHIFT + UNDO undo and redo the region
-/// edits while they are what changed last. Each reports
-/// `Tab(`[`audio_tab`]`(k))`.
-pub const AUDIO_BUTTONS: [&str; 7] = [
+/// card and Edit (phase 6.1, board 1b) its Edit card ([`RegionCard`]);
+/// UNDO and SHIFT + UNDO undo and redo the region edits while they are
+/// what changed last. Each reports `Tab(`[`audio_tab`]`(k))`.
+pub const AUDIO_BUTTONS: [&str; 8] = [
     "Split",
     "Erase",
     "Fades",
     "Gain",
     "Tempo",
+    "Edit",
     "Takes",
     "To a cell",
 ];
 /// The audio region's buttons as the actions number them: Split, Erase,
 /// Fades, Gain, Takes and To a cell are `Tab(0)` to `Tab(5)`, as before
-/// Tempo came between Gain and Takes, and Tempo is [`TEMPO_CARD`].
+/// Tempo and Edit came between Gain and Takes; Tempo is [`TEMPO_CARD`]
+/// and Edit [`EDIT_CARD`].
 pub const AUDIO_TABS: usize = 6;
 /// What Tab reports for [`AUDIO_BUTTONS`]`[k]`.
 pub fn audio_tab(k: usize) -> usize {
     match k {
         0..=3 => k,
         4 => TEMPO_CARD,
-        _ => k - 1,
+        5 => EDIT_CARD,
+        _ => k - 2,
     }
 }
 /// What Tab reports for the region's Tempo button (phase 5c.3, board 4):
 /// its Tempo card opens, or closes if it is open.
 pub const TEMPO_CARD: usize = 0x314;
+/// What Tab reports for the region's Edit button (phase 6.1, board 1b):
+/// its Edit card opens where the Tempo card would, or closes if it is
+/// open.
+pub const EDIT_CARD: usize = 0x315;
 /// The region's Tempo card's rows, top to bottom (board 4): each a
 /// setting with ‹ and ›.
 pub const REGION_ROWS: [&str; 3] = ["Tempo", "Until ready", "Made at"];
+/// The region's Edit card's rows, top to bottom (phase 6.1, board 6a):
+/// Slip (the audio moved inside the region) and Reverse (Off or On).
+pub const EDIT_ROWS: [&str; 2] = ["Slip", "Reverse"];
+/// The Edit card's touches, as the Tempo card's: a tap on row `k` picks
+/// it, `Tab(EDIT_ROW + k)`; its ‹ and › `Step { index: EDIT_ROW + k,
+/// delta: -1 or 1 }`; a touch off the card [`REGION_CLOSE`].
+pub const EDIT_ROW: usize = 0x340;
+/// The Edit card's row a `Tab` or `Step` index names, if it names one.
+pub fn edit_row(index: usize) -> Option<usize> {
+    index.checked_sub(EDIT_ROW).filter(|&k| k < EDIT_ROWS.len())
+}
+/// Which card a [`RegionCard`] is: the region's Tempo card (phase 5c.3,
+/// board 4) or its Edit card (phase 6.1, board 6a).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CardKind {
+    #[default]
+    Tempo,
+    Edit,
+}
+impl CardKind {
+    /// Its rows' names, top to bottom.
+    pub fn rows(self) -> &'static [&'static str] {
+        match self {
+            CardKind::Tempo => &REGION_ROWS,
+            CardKind::Edit => &EDIT_ROWS,
+        }
+    }
+    /// The index its row 0 reports: row `k` is this plus `k`.
+    pub fn base(self) -> usize {
+        match self {
+            CardKind::Tempo => REGION_ROW,
+            CardKind::Edit => EDIT_ROW,
+        }
+    }
+}
+/// A drag along the picked region while its Edit card's Slip row is
+/// picked (phase 6.1, board 6a), as the row of [`EventKind::Place`]: the
+/// region `index` (`track * REGION_SLOTS + its index`), dragged `at` song
+/// ticks (later above 0). The page makes it a slip by whole 16ths, or
+/// with SHIFT held the region moved, off the grid, as a drag moves it.
+pub const SLIP_ROW: usize = 0x504;
+/// The whole 16ths in a slip drag of `dt` song ticks (phase 6.1), to the
+/// nearest.
+pub fn slip_steps(dt: Tick) -> i64 {
+    let sixteenth = Tick::from(mpfree_transport::time::PPQ) / 4;
+    (dt as f64 / sixteenth as f64).round() as i64
+}
+/// A slip of `steps` 16ths as the chip under a dragged region reads it
+/// (phase 6.1, board 6a), with its time at `bpm`: "Slip +1 beat · 652 ms
+/// later", "Slip –3/16 · 489 ms earlier", "Slip 0".
+pub fn slip_chip(steps: i64, bpm: f64) -> String {
+    if steps == 0 {
+        return "Slip 0".to_string();
+    }
+    let sign = if steps < 0 { "\u{2013}" } else { "+" };
+    let n = steps.unsigned_abs();
+    let words = match (n % 4, n / 4) {
+        (0, 1) => format!("{sign}1 beat"),
+        (0, b) => format!("{sign}{b} beats"),
+        _ => format!("{sign}{n}/16"),
+    };
+    let ms = (n as f64 * 15_000.0 / bpm.max(1.0)).round();
+    let way = if steps < 0 { "earlier" } else { "later" };
+    format!("Slip {words} · {ms} ms {way}")
+}
 /// The Tempo card's touches: a tap on row `k` picks it for the wheel,
 /// `Tab(REGION_ROW + k)`; its ‹ and › `Step { index: REGION_ROW + k,
 /// delta: -1 or 1 }`; From its length `Tab(REGION_FROM)`; a touch off
@@ -143,10 +215,14 @@ pub fn card_row(index: usize) -> Option<usize> {
         .filter(|&k| k < REGION_ROWS.len())
 }
 /// The Tempo card's size, its rows' height and its value boxes' width
-/// (board 4). A row is 48 px, Secondary's least (layout spec 1a), and
-/// answers over its whole height.
+/// (board 4), and the Edit card's size (board 6a: Consolidate and Commit
+/// stretch, phase 6.1.3 and 6.1.4, will add their buttons under its
+/// rows). A row is 48 px, Secondary's least (layout spec 1a), and answers
+/// over its whole height.
 const CARD_W: i32 = 290;
 const CARD_H: i32 = 268;
+const EDIT_W: i32 = 300;
+const EDIT_H: i32 = 172;
 const CARD_ROW: i32 = 48;
 const CARD_VALUE_W: i32 = 128;
 /// A value's ‹ and ›: each answers over 48 px of the value box's end and
@@ -168,17 +244,21 @@ pub struct CardPress {
 /// A song region's Tempo card (phase 5c.3, board 4), open over the lanes
 /// from the region's Tempo button: its name and bars, its Tempo, Until
 /// ready and Made at, the line saying what it does at the song's tempo
-/// there, and From its length. The page builds it
-/// (`crate::view::region_card`).
+/// there, and From its length. Or its Edit card (phase 6.1, board 6a),
+/// from its Edit button, in the same place: its name and bars, Slip and
+/// Reverse, and a line. The page builds them (`crate::view::region_card`,
+/// `crate::view::edit_card`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegionCard {
+    /// Which card it is: its rows, and what they report.
+    pub kind: CardKind,
     /// The region: its audio track and its index on it.
     pub region: (usize, usize),
     /// "VOCAL · TAKE 2 · BARS 5–8".
     pub title: String,
-    /// Each of [`REGION_ROWS`]' value, and its ink: Plain, Dim (Until
-    /// ready's "—" off Stretch) or Warn (Made at "not known").
-    pub values: [(String, NoteTone); 3],
+    /// Each of its rows' value ([`CardKind::rows`]), and its ink: Plain,
+    /// Dim (Until ready's "—" off Stretch) or Warn (Made at "not known").
+    pub values: Vec<(String, NoteTone)>,
     /// The row the wheel and - / + turn.
     pub row: usize,
     /// What its Tempo does with it at the song's tempo there, its ink,
@@ -187,7 +267,7 @@ pub struct RegionCard {
     pub tone: NoteTone,
     pub progress: Option<f32>,
     /// From its length would set a tempo: else it is faint, and a tap
-    /// says why.
+    /// says why. (The Tempo card's: the Edit card has no From its length.)
     pub from_ok: bool,
 }
 
@@ -196,10 +276,12 @@ pub struct RegionCard {
 pub struct CardParts {
     pub card: Rect,
     pub title: Rect,
-    /// Each row, and its value box (‹ at its left end, › at its right).
+    /// Each row, and its value box (‹ at its left end, › at its right):
+    /// the Edit card's two, then rects with no size.
     pub rows: [Rect; 3],
     pub values: [Rect; 3],
     pub line: Rect,
+    /// From its length: no size on the Edit card.
     pub from: Rect,
 }
 /// The last two buttons while a tempo point is picked (tempo ramps).
@@ -589,6 +671,17 @@ pub struct AudioBlock {
     /// Where its tempo copy stands (the app's: [`audio_blocks`] leaves it
     /// [`CopyState::None`]).
     pub copy: CopyState,
+    /// How far its audio is slipped inside it (phase 6.1), as its Edit
+    /// card's Slip row reads it: "0", "+1 beat", "–3/16", "+12 ms".
+    pub slip: String,
+    /// Its recording's frames in `src`'s terms, from and to (`-frames..0`
+    /// when reversed): where the region reads outside them it plays
+    /// silence and is hatched. (0, 0) while its take records or isn't
+    /// known: nothing is hatched.
+    pub rec: (f64, f64),
+    /// Its take plays from its file (the app's: [`audio_blocks`] leaves
+    /// it false), so Reverse can't turn it: its Edit card says why.
+    pub on_file: bool,
 }
 
 /// One of an audio track's takes, as its take lane shows it: see
@@ -1313,6 +1406,15 @@ pub fn audio_blocks(
                 secs: frames / f64::from(rate.max(1)),
                 at_bpm: map.bpm_at(r.start),
                 copy: CopyState::None,
+                slip: r.slip_words(map, rate),
+                rec: takes
+                    .iter()
+                    .find(|t| t.id == r.take && !t.recording)
+                    .map_or((0.0, 0.0), |t| {
+                        let (lo, hi) = r.rec_range(t.frames);
+                        (lo as f64, hi as f64)
+                    }),
+                on_file: false,
             }
         })
         .collect()
@@ -1748,23 +1850,23 @@ impl SongLanes {
         }
     }
 
-    /// The buttons along the bottom (the audio region's seven while one
-    /// is picked, [`AUDIO_BUTTONS`]; else six, the seventh no width).
+    /// The buttons along the bottom (the audio region's eight while one
+    /// is picked, [`AUDIO_BUTTONS`]; else six, the last two no width).
     /// Button 0 is the audio region's Split alone: the view chip took the
     /// place of the Clips button that was there (5.7), so otherwise it
     /// has no width and the others start at the left.
-    pub fn button_rects(&self, r: Rect) -> [Rect; 7] {
+    pub fn button_rects(&self, r: Rect) -> [Rect; 8] {
         let g = self.geo(r);
         let widths = if self.region.is_some() {
-            [84; 7]
+            [84; 8]
         } else if self.section_buttons() {
-            [SPLIT_W, 124, 90, 110, 150, 150, 0]
+            [SPLIT_W, 124, 90, 110, 150, 150, 0, 0]
         } else {
-            [SPLIT_W, 104, 128, 128, 112, 80, 0]
+            [SPLIT_W, 104, 128, 128, 112, 80, 0, 0]
         };
         // Duplicate's place, after Song → scenes, while it shows.
         let dup = self.duplicate_shows();
-        let mut out = [Rect::new(0, 0, 0, 0); 7];
+        let mut out = [Rect::new(0, 0, 0, 0); 8];
         let mut x = g.tools.x;
         for (k, w) in widths.iter().enumerate() {
             out[k] = Rect::new(x, g.tools.y, *w, g.tools.h);
@@ -1879,15 +1981,23 @@ impl SongLanes {
     /// 5c.3, board 4): over the lanes from the region's left edge, under
     /// its lane if it fits, else over it; else beside the region, after it
     /// or before it, so the region and its tag stay in view; else on the
-    /// side of its lane with more room.
+    /// side of its lane with more room. Its Edit card (phase 6.1, board
+    /// 6a) goes by the same rules, with its two rows and no From its
+    /// length.
     pub fn card_parts(&self, r: Rect) -> Option<CardParts> {
         let c = self.tempo_card.as_ref()?;
         let (track, index) = c.region;
         let a = self.audio.iter().position(|l| l.track == track)?;
         let g = self.geo(r);
         let (left, right) = (g.lanes.x + NAME_W, g.lanes.right());
-        let w = CARD_W.min(g.lanes.w - NAME_W);
-        let h = (g.lanes.h - 4).min(CARD_H);
+        let edit = c.kind == CardKind::Edit;
+        let (cw, ch) = if edit {
+            (EDIT_W, EDIT_H)
+        } else {
+            (CARD_W, CARD_H)
+        };
+        let w = cw.min(g.lanes.w - NAME_W);
+        let h = (g.lanes.h - 4).min(ch);
         let region = self.region_rect(r, a, index);
         let x = region.map_or(left, |b| b.x).clamp(left, right - w);
         let (top, bottom) = (g.lanes.y + 2, g.lanes.bottom() - 2);
@@ -1907,10 +2017,19 @@ impl SongLanes {
         };
         let card = Rect::new(x, y, w, h);
         let (ix, iw) = (card.x + 10, card.w - 20);
+        let n = c.kind.rows().len();
+        let none = Rect::new(0, 0, 0, 0);
         let rows: [Rect; 3] = std::array::from_fn(|k| {
-            Rect::new(ix, card.y + 34 + k as i32 * (CARD_ROW + 1), iw, CARD_ROW)
+            if k < n {
+                Rect::new(ix, card.y + 34 + k as i32 * (CARD_ROW + 1), iw, CARD_ROW)
+            } else {
+                none
+            }
         });
         let values = rows.map(|row| {
+            if row.w == 0 {
+                return none;
+            }
             Rect::new(
                 row.right() - CARD_VALUE_W - 5,
                 row.y + 6,
@@ -1918,13 +2037,19 @@ impl SongLanes {
                 CARD_ROW - 12,
             )
         });
-        let from = Rect::new(ix, card.bottom() - 58, iw, CARD_ROW);
+        let (from, line) = if edit {
+            let line = Rect::new(ix + 15, card.bottom() - 34, iw - 15, 20);
+            (none, line)
+        } else {
+            let from = Rect::new(ix, card.bottom() - 58, iw, CARD_ROW);
+            (from, Rect::new(ix + 15, from.y - 26, iw - 15, 20))
+        };
         Some(CardParts {
             card,
             title: Rect::new(card.x + 14, card.y + 8, card.w - 28, 22),
             rows,
             values,
-            line: Rect::new(ix + 15, from.y - 26, iw - 15, 20),
+            line,
             from,
         })
     }
@@ -1957,7 +2082,11 @@ impl SongLanes {
             NoteTone::Bad => t.readable(t.bad, on),
             NoteTone::Accent => t.readable(t.accent, on),
         };
+        let names = c.kind.rows();
         for (k, (row, v)) in p.rows.iter().zip(p.values).enumerate() {
+            if k >= names.len() || k >= c.values.len() {
+                break;
+            }
             let picked = k == c.row;
             if picked {
                 cx.canvas
@@ -1971,7 +2100,7 @@ impl SongLanes {
                 Rect::new(row.x + 12, row.y, v.x - row.x - 16, row.h),
                 Align::Left,
                 t.text,
-                REGION_ROWS[k],
+                names[k],
             );
             cx.canvas.fill_round_rect(v, t.round(8), t.raised);
             for (arrow, at) in [("‹", v.x + 4), ("›", v.right() - 20)] {
@@ -1997,7 +2126,7 @@ impl SongLanes {
                 Rect::new(v.x + 20, v.y, v.w - 40, v.h),
                 Align::Center,
                 if faint {
-                    t.text_faint
+                    t.faded(t.text, t.raised)
                 } else {
                     ink(tone, t.raised)
                 },
@@ -2020,27 +2149,35 @@ impl SongLanes {
             cx.canvas
                 .fill_rect(Rect::new(bar.x, bar.y, w, bar.h), t.accent);
         }
-        cx.canvas.fill_round_rect(p.from, t.round(8), t.raised);
-        cx.canvas
-            .stroke_round_rect(p.from, t.round(8), 1, t.outline);
-        cx.text(
-            FontId::Bold,
-            t.size_small - 1.0,
-            p.from,
-            Align::Center,
-            if c.from_ok { t.text } else { t.text_faint },
-            "From its length",
-        );
+        if c.kind == CardKind::Tempo {
+            cx.canvas.fill_round_rect(p.from, t.round(8), t.raised);
+            cx.canvas
+                .stroke_round_rect(p.from, t.round(8), 1, t.outline);
+            cx.text(
+                FontId::Bold,
+                t.size_small - 1.0,
+                p.from,
+                Align::Center,
+                if c.from_ok {
+                    t.text
+                } else {
+                    t.faded(t.text, t.raised)
+                },
+                "From its length",
+            );
+        }
         cx.canvas.set_clip(old);
     }
 
-    /// Where each of the Tempo card's controls answers, and what it asks
-    /// for: each row's name (it picks the row), its ‹ and › (a step),
-    /// then From its length. The targets and the touches both read it.
-    fn card_hits(p: &CardParts) -> Vec<(Rect, EventKind)> {
+    /// Where each of the Tempo or Edit card's controls answers, and what
+    /// it asks for: each row's name (it picks the row), its ‹ and › (a
+    /// step), then the Tempo card's From its length. The targets and the
+    /// touches both read it.
+    fn card_hits(p: &CardParts, kind: CardKind) -> Vec<(Rect, EventKind)> {
         let mut out = Vec::new();
-        for (k, (row, v)) in p.rows.iter().zip(p.values).enumerate() {
-            let index = REGION_ROW + k;
+        let n = kind.rows().len();
+        for (k, (row, v)) in p.rows.iter().zip(p.values).enumerate().take(n) {
+            let index = kind.base() + k;
             let name_w = v.x - CARD_GAP - row.x;
             out.push((
                 Rect::new(row.x, row.y, name_w, row.h),
@@ -2055,7 +2192,9 @@ impl SongLanes {
                 EventKind::Step { index, delta: 1 },
             ));
         }
-        out.push((p.from, EventKind::Tab(REGION_FROM)));
+        if kind == CardKind::Tempo {
+            out.push((p.from, EventKind::Tab(REGION_FROM)));
+        }
         out
     }
 
@@ -2083,12 +2222,13 @@ impl SongLanes {
             .unwrap_or(r)
     }
 
-    /// A finger landing at (x, y) while the Tempo card is open: what its
+    /// A finger landing at (x, y) while the Tempo or Edit card is open: what its
     /// lift there would ask for (a row picked, a step, From its length,
     /// or off the card its close; nothing between the card's parts), the
     /// area it must lift in, and whether it is off the card.
     fn card_hit(&self, r: Rect, x: i32, y: i32) -> Option<CardPress> {
         let p = self.card_parts(r)?;
+        let kind = self.tempo_card.as_ref()?.kind;
         let at = |rect: Rect, ask: Option<EventKind>, off: bool| CardPress {
             press: Press::new(0, rect, x, y),
             ask,
@@ -2098,7 +2238,7 @@ impl SongLanes {
             return Some(at(r, Some(EventKind::Tab(REGION_CLOSE)), true));
         }
         Some(
-            Self::card_hits(&p)
+            Self::card_hits(&p, kind)
                 .into_iter()
                 .find(|(b, _)| b.contains(x, y))
                 .map_or(at(p.card, None, false), |(b, ask)| at(b, Some(ask), false)),
@@ -2148,6 +2288,82 @@ impl SongLanes {
             cp.press.lifted_inside(x, y)
         };
         Some(if inside { cp.ask } else { None })
+    }
+
+    /// The 16ths region `i` on audio lane `a` is being slipped by, while a
+    /// slip drag of it is under way (phase 6.1): None when it isn't.
+    fn slip_drag(&self, g: &Geo, a: usize, i: usize) -> Option<i64> {
+        let (ma, mi, x0, x1) = self.moving?;
+        (ma == a && mi == i && (x1 - x0).abs() >= DRAG_SLOP && self.slipping(a, i))
+            .then(|| self.slip_steps(g.lanes, x0, x1))
+    }
+
+    /// The chip under a region being slipped (phase 6.1, board 6a): how
+    /// far, and its time at the song's tempo there. Under the region, or
+    /// over it where the card is under it.
+    fn paint_slip_chip(&self, cx: &mut PaintCx, r: Rect, p: &CardParts) {
+        let Some((a, i, ..)) = self.moving else {
+            return;
+        };
+        let g = self.geo(r);
+        let (Some(steps), Some(br)) = (self.slip_drag(&g, a, i), self.region_rect(r, a, i)) else {
+            return;
+        };
+        let Some(b) = self.audio.get(a).and_then(|l| l.blocks.get(i)) else {
+            return;
+        };
+        let t = cx.theme.clone();
+        let words = slip_chip(steps, b.at_bpm);
+        let size = t.size_small - 3.0;
+        let w = cx.measure(FontId::Bold, size, &words) + 16;
+        let h = 22;
+        let x =
+            br.x.clamp(g.lanes.x + NAME_W, (g.lanes.right() - w).max(g.lanes.x));
+        let under = Rect::new(x, br.bottom() + 3, w, h);
+        let chip = if under.intersect(p.card).w > 0 || under.bottom() > g.lanes.bottom() {
+            Rect::new(x, br.y - 3 - h, w, h)
+        } else {
+            under
+        };
+        cx.canvas.fill_round_rect(chip, t.round(6), t.accent);
+        cx.text(
+            FontId::Bold,
+            size,
+            chip,
+            Align::Center,
+            t.ink_on(t.accent),
+            &words,
+        );
+    }
+
+    /// The picked region's rect while its Edit card is open (phase 6.1):
+    /// a finger there drags it (or slips it) instead of closing the card.
+    fn edit_region_rect(&self, r: Rect) -> Option<Rect> {
+        let c = self
+            .tempo_card
+            .as_ref()
+            .filter(|c| c.kind == CardKind::Edit)?;
+        let a = self.audio.iter().position(|l| l.track == c.region.0)?;
+        self.region_rect(r, a, c.region.1)
+    }
+
+    /// Whether a drag of region `i` on audio lane `a` slips its audio
+    /// (phase 6.1, board 6a): its Edit card is open on it with the Slip
+    /// row picked.
+    pub(crate) fn slipping(&self, a: usize, i: usize) -> bool {
+        let Some(lane) = self.audio.get(a) else {
+            return false;
+        };
+        self.tempo_card
+            .as_ref()
+            .is_some_and(|c| c.kind == CardKind::Edit && c.row == 0 && c.region == (lane.track, i))
+    }
+
+    /// The 16ths a slip drag from `x0` to `x1` steps (phase 6.1): song
+    /// ticks along the lanes, to the nearest 16th.
+    fn slip_steps(&self, lanes: Rect, x0: i32, x1: i32) -> i64 {
+        let dt = self.tick_at(lanes, x1) - self.tick_at(lanes, x0);
+        slip_steps(dt)
     }
 
     /// The track panel: its name, Close, then a row a control.
@@ -3682,6 +3898,22 @@ impl SongLanes {
             ink,
             false,
         );
+        // Slipped past its recording's start or end (phase 6.1): silence
+        // there, hatched.
+        if b.rec.1 > b.rec.0 && per_px > 0.0 {
+            let at = |frame: f64| x0 as f64 + (frame - b.src as f64) / per_px;
+            let head = (at(b.rec.0).round() as i32).clamp(br.x, br.right());
+            let tail = (at(b.rec.1).round() as i32).clamp(br.x, br.right());
+            for part in [
+                Rect::new(br.x, wave.y, head - br.x, wave.h),
+                Rect::new(tail, wave.y, br.right() - tail, wave.h),
+            ] {
+                if part.w > 0 {
+                    cx.canvas.fill_rect(part, t.surface.mix(lane.color, 0.15));
+                    hatch(cx, part, lane.color.mix(t.text, 0.35));
+                }
+            }
+        }
         // Fades: the part above each slope is dimmed. A cut shows its share
         // of the fades of the region it was cut from.
         let shade = t.surface.mix(lane.color, 0.15);
@@ -4135,12 +4367,24 @@ impl Widget for SongLanes {
                 let picked = self.region == Some((lane.track, i));
                 let old = cx.canvas.clip();
                 cx.canvas.set_clip(old.intersect(br));
-                self.paint_region(cx, &g, lane, b, br, picked);
+                match self.slip_drag(&g, a, i) {
+                    // Its audio being slipped (phase 6.1): drawn where the
+                    // drag puts it, inside the region.
+                    Some(steps) => {
+                        let mut moved = b.clone();
+                        let ticks = (b.end - b.start).max(1) as f64;
+                        let per_tick = b.frames / ticks;
+                        let dt = steps * (Tick::from(mpfree_transport::time::PPQ) / 4);
+                        moved.src -= (dt as f64 * per_tick).round() as i64;
+                        self.paint_region(cx, &g, lane, &moved, br, picked);
+                    }
+                    None => self.paint_region(cx, &g, lane, b, br, picked),
+                }
                 cx.canvas.set_clip(old);
             }
             // A region being dragged: an outline where it would land.
             if let Some((ma, mi, x0, x1)) = self.moving {
-                if ma == a && (x1 - x0).abs() >= DRAG_SLOP {
+                if ma == a && (x1 - x0).abs() >= DRAG_SLOP && !self.slipping(a, mi) {
                     if let Some(br) = self.region_rect(r, a, mi) {
                         let ghost = Rect::new(br.x + x1 - x0, br.y, br.w, br.h);
                         cx.canvas.stroke_round_rect(ghost, t.round(6), 2, t.accent);
@@ -4192,8 +4436,12 @@ impl Widget for SongLanes {
                 continue;
             }
             let lit = (k == 1 && self.on && !audio) || (k == 4 && tempo.is_some_and(|p| p.2));
-            // Tempo, its card open: outlined in the accent (board 4).
-            let open = audio && k == 4 && self.tempo_card.is_some();
+            // Tempo or Edit, its card open: outlined in the accent (boards
+            // 4 and 1b).
+            let open = audio
+                && self.tempo_card.as_ref().is_some_and(|c| {
+                    (k == 4 && c.kind == CardKind::Tempo) || (k == 5 && c.kind == CardKind::Edit)
+                });
             let live = audio
                 || tempo.is_some()
                 || section
@@ -4256,6 +4504,7 @@ impl Widget for SongLanes {
         }
         if let (Some(p), Some(c)) = (self.card_parts(r), &self.tempo_card) {
             self.paint_card(cx, &p, c);
+            self.paint_slip_chip(cx, r, &p);
         }
         if let Some(rows) = self.chooser_rects(r) {
             paint_chooser(cx, &rows);
@@ -4322,7 +4571,8 @@ impl Widget for SongLanes {
             // Settings on a card in Make, each one region edit UNDO takes
             // back: Secondary (spec 1a), acting on the lift inside.
             let mut out = Vec::new();
-            for (b, ask) in Self::card_hits(&p) {
+            let (names, base) = (c.kind.rows(), c.kind.base());
+            for (b, ask) in Self::card_hits(&p, c.kind) {
                 let t = match ask {
                     EventKind::Tab(REGION_FROM) => {
                         Target::tap("card-from", REGION_FROM, "From its length", b)
@@ -4331,11 +4581,11 @@ impl Widget for SongLanes {
                     EventKind::Tab(i) => {
                         // The row picked already: a tap picks nothing new
                         // (as an option list's picked row).
-                        let k = i - REGION_ROW;
-                        Target::tap("card-row", i, REGION_ROWS[k], b).disabled_if(k == c.row)
+                        let k = i - base;
+                        Target::tap("card-row", i, names[k], b).disabled_if(k == c.row)
                     }
                     EventKind::Step { index, delta } => {
-                        let name = REGION_ROWS[index - REGION_ROW];
+                        let name = names[index - base];
                         if delta < 0 {
                             Target::tap("card-less", index, format!("{name} ‹"), b)
                         } else {
@@ -4345,6 +4595,18 @@ impl Widget for SongLanes {
                     _ => continue,
                 };
                 out.push(t.class(Class::Secondary));
+            }
+            // The Edit card (phase 6.1): the region under it drags (a slip
+            // with the Slip row picked) and keeps it open.
+            if c.kind == CardKind::Edit {
+                if let Some(b) = self.edit_region_rect(r) {
+                    let label = if c.row == 0 { "Slip it" } else { "Move it" };
+                    // Precision (spec 1a): the region is as tall as its
+                    // lane, and the Slip row's - / + and arrows do the same.
+                    out.push(
+                        Target::drag("card-region", SLIP_ROW, label, b).class(Class::Precision),
+                    );
+                }
             }
             out.push(Target::tap(
                 "card-close",
@@ -4605,9 +4867,20 @@ impl Widget for SongLanes {
             return Some(EventKind::Tab(kind.map_or(ADD_CLOSE, |k| ADD_KINDS[k].1)));
         }
         // The region's Tempo card open (phase 5c.3): a touch is its, and
-        // one off it closes it, each on the lift.
-        if let Some(asks) = self.card_touch(f, phase, x, y, r) {
-            return asks;
+        // one off it closes it, each on the lift. Its Edit card (phase 6.1)
+        // lets a finger landing on the region itself through: a drag there
+        // slips its audio (the Slip row picked) or moves it, and keeps the
+        // card open.
+        let through = phase == Touch::Down
+            && self.card_parts(r).is_some_and(|p| {
+                self.moving.is_some()
+                    || (!p.card.contains(x, y)
+                        && self.edit_region_rect(r).is_some_and(|b| b.contains(x, y)))
+            });
+        if !through {
+            if let Some(asks) = self.card_touch(f, phase, x, y, r) {
+                return asks;
+            }
         }
         // The chord picker open from the Chords lane: a touch is its, and
         // one off it closes it.
@@ -4714,7 +4987,17 @@ impl Widget for SongLanes {
                 }
                 let lane = self.audio.get(a)?;
                 let b = lane.blocks.get(i)?;
-                let to = (b.start + self.tick_at(g.lanes, x) - self.tick_at(g.lanes, x0)).max(0);
+                let dt = self.tick_at(g.lanes, x) - self.tick_at(g.lanes, x0);
+                // The Edit card's Slip row picked (phase 6.1): the drag
+                // slips its audio, the region staying put.
+                if self.slipping(a, i) {
+                    return Some(EventKind::Place {
+                        index: lane.track * REGION_SLOTS + i,
+                        row: SLIP_ROW,
+                        at: dt,
+                    });
+                }
+                let to = (b.start + dt).max(0);
                 return Some(EventKind::Marker {
                     index: lane.track * REGION_SLOTS + i,
                     frame: to as u64,
@@ -4883,6 +5166,16 @@ impl Widget for SongLanes {
             }) {
                 // Picked as the finger goes down; a drag then moves it.
                 self.moving = Some((a, i, x, x));
+                // Its Edit card open on it (phase 6.1): it is picked
+                // already, so landing moves nothing; only the drag acts
+                // (spec 1a).
+                let edit = self
+                    .tempo_card
+                    .as_ref()
+                    .is_some_and(|c| c.kind == CardKind::Edit && c.region == (lane.track, i));
+                if edit {
+                    return None;
+                }
                 return Some(EventKind::Cell {
                     row: lane.track,
                     col: i,
@@ -4969,11 +5262,14 @@ mod tests {
             SHOW_VIEW,
             DUPLICATE,
             TEMPO_CARD,
+            EDIT_CARD,
             REGION_ROW,
             REGION_ROW + 1,
             REGION_ROW + 2,
             REGION_FROM,
             REGION_CLOSE,
+            EDIT_ROW,
+            EDIT_ROW + 1,
             BARS_BACK,
             BARS_ON,
             TEMPO_ROW,
@@ -5928,9 +6224,9 @@ mod tests {
         );
         let r = Rect::new(12, 140, 814, 534);
         s.region = Some((0, 0));
-        // Seven, Tempo between Gain and Takes (phase 5c.3); the others
-        // keep the tabs they had.
-        let tabs = [0, 1, 2, 3, TEMPO_CARD, 4, 5];
+        // Eight, Tempo (phase 5c.3) and Edit (phase 6.1, board 1b)
+        // between Gain and Takes; the others keep the tabs they had.
+        let tabs = [0, 1, 2, 3, TEMPO_CARD, EDIT_CARD, 4, 5];
         for (k, br) in s.button_rects(r).iter().enumerate() {
             assert!(br.w == 84 && br.right() <= r.right() - 14, "{k}: {br:?}");
             assert_eq!(
@@ -5972,9 +6268,10 @@ mod tests {
         let r = Rect::new(12, 140, 854, 534);
         s.region = Some((0, 1));
         let card = RegionCard {
+            kind: CardKind::Tempo,
             region: (0, 1),
             title: "VOCAL · TAKE 2 · BARS 5–8".into(),
-            values: [
+            values: vec![
                 ("Stretch".into(), NoteTone::Plain),
                 ("on time".into(), NoteTone::Plain),
                 ("120.0 BPM".into(), NoteTone::Plain),
@@ -6143,6 +6440,136 @@ mod tests {
         ui.show("p").unwrap();
         let mut c = mpfree_ui::SoftCanvas::new(1280, 800);
         assert!(!ui.paint(&mut c).is_empty());
+    }
+
+    /// Boards 1b and 6a (phase 6.1): the region's Edit card where the
+    /// Tempo card would go, its two rows, their arrows and taps; a finger
+    /// on the region under it keeps it open, and with the Slip row picked
+    /// a drag slips the audio (the region staying put), with another row
+    /// it moves the region; a touch anywhere else closes it.
+    #[test]
+    fn a_regions_edit_card_lets_a_drag_on_the_region_slip_it() {
+        let mut s = lanes();
+        let mut b = block(4 * 3840, 8 * 3840, 1);
+        b.frames = 4.0 * 88_200.0;
+        b.rec = (0.0, 4.0 * 88_200.0);
+        b.at_bpm = 92.0;
+        put_audio(
+            &mut s,
+            vec![audio_lane(0, "Vocal", vec![block(0, 3840, 0), b])],
+        );
+        let r = Rect::new(12, 140, 854, 534);
+        s.region = Some((0, 1));
+        let card = RegionCard {
+            kind: CardKind::Edit,
+            region: (0, 1),
+            title: "VOCAL · TAKE 2 · BARS 5–8".into(),
+            values: vec![
+                ("0".into(), NoteTone::Plain),
+                ("Off".into(), NoteTone::Plain),
+            ],
+            row: 0,
+            line: String::new(),
+            tone: NoteTone::Dim,
+            progress: None,
+            from_ok: false,
+        };
+        s.tempo_card = Some(card);
+        let p = s.card_parts(r).unwrap();
+        let g = s.geo(r);
+        let region = s.region_rect(r, 0, 1).unwrap();
+        // 300 by 172, by the Tempo card's rules: beside the region.
+        assert_eq!((p.card.w, p.card.h), (300, 172));
+        let both = p.card.intersect(region);
+        assert!(both.w <= 0 || both.h <= 0, "{:?} over {region:?}", p.card);
+        assert!(p.card.y >= g.lanes.y && p.card.bottom() <= g.lanes.bottom());
+        assert!(p.rows[1].bottom() < p.line.y && p.line.bottom() <= p.card.bottom());
+        assert_eq!((p.rows[2].w, p.from.w), (0, 0));
+        let edit = s.button_rects(r)[5];
+        // Its controls act on the lift, still on them (spec 1a), as the
+        // Tempo card's: nothing as the finger lands.
+        let mut tap = |x: i32, y: i32| {
+            assert_eq!(s.touch(1, Touch::Down, x, y, r), None, "on landing");
+            s.touch(1, Touch::Up, x, y, r)
+        };
+        let v = p.values[1];
+        assert_eq!(
+            tap(v.right() - 4, v.y + 4),
+            Some(EventKind::Step {
+                index: EDIT_ROW + 1,
+                delta: 1
+            })
+        );
+        assert_eq!(
+            tap(p.rows[0].x + 20, p.rows[0].y + 10),
+            Some(EventKind::Tab(EDIT_ROW))
+        );
+        // Off it, the bottom row's Edit too: it closes.
+        assert_eq!(
+            tap(edit.x + 3, edit.y + 3),
+            Some(EventKind::Tab(REGION_CLOSE))
+        );
+        assert_eq!(edit_row(EDIT_ROW + 1), Some(1));
+        assert_eq!(edit_row(EDIT_ROW + 2), None);
+        // A drag along the region, the Slip row picked: a beat later is
+        // a slip of a beat; the region isn't moved.
+        let beat_px = s.x_of(g.lanes, 4 * 3840 + 960) - s.x_of(g.lanes, 4 * 3840);
+        let (x, y) = (region.x + 20, region.y + region.h / 2);
+        // Picked already: landing on it asks for nothing (spec 1a).
+        assert_eq!(s.touch(1, Touch::Down, x, y, r), None);
+        assert_eq!(s.touch(1, Touch::Move, x + beat_px, y, r), None);
+        assert_eq!(s.slip_drag(&g, 0, 1), Some(4));
+        // Painted mid-drag (the audio where the drag puts it, and the
+        // chip saying how far and how long).
+        let paint = |s: &SongLanes| {
+            let mut ui = mpfree_ui::Ui::new(
+                mpfree_ui::Theme::dark(),
+                mpfree_ui::Fonts::embedded(),
+                1280,
+                800,
+            );
+            ui.add("song", s.clone());
+            ui.add_page("p", "song").unwrap();
+            ui.show("p").unwrap();
+            let mut c = mpfree_ui::SoftCanvas::new(1280, 800);
+            assert!(!ui.paint(&mut c).is_empty());
+        };
+        paint(&s);
+        let Some(EventKind::Place { index, row, at }) = s.touch(1, Touch::Up, x + beat_px, y, r)
+        else {
+            panic!("a slip drag");
+        };
+        assert_eq!((index, row, slip_steps(at)), (1, SLIP_ROW, 4));
+        assert_eq!(slip_chip(4, 92.0), "Slip +1 beat · 652 ms later");
+        assert_eq!(slip_chip(-3, 92.0), "Slip \u{2013}3/16 · 489 ms earlier");
+        assert_eq!(slip_chip(8, 120.0), "Slip +2 beats · 1000 ms later");
+        assert_eq!(slip_chip(0, 120.0), "Slip 0");
+        // The Reverse row picked: the same drag moves the region.
+        s.tempo_card.as_mut().unwrap().row = 1;
+        s.touch(1, Touch::Down, x, y, r);
+        s.touch(1, Touch::Move, x + beat_px, y, r);
+        assert!(matches!(
+            s.touch(1, Touch::Up, x + beat_px, y, r),
+            Some(EventKind::Marker { index: 1, .. })
+        ));
+        // Its targets: two rows with arrows, the region to drag, Close.
+        let ids: Vec<&str> = s.targets(r).iter().map(|t| t.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "card-row",
+                "card-less",
+                "card-more",
+                "card-row",
+                "card-less",
+                "card-more",
+                "card-region",
+                "card-close"
+            ]
+        );
+        // Slipped a beat before its recording's start: painted hatched.
+        s.audio[0].blocks[1].src = -22_050;
+        paint(&s);
     }
 
     #[test]

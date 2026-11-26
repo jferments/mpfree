@@ -1267,6 +1267,23 @@ pub fn song_region_tempo_state() -> Result<TimeState, String> {
     Ok(state)
 }
 
+/// A song region's Edit card (phase 6.1, boards 1b and 6a), from
+/// [`song_audio_state`]: the vocal's picked region slipped a beat later,
+/// so its first beat is before its recording's start, silent and hatched.
+/// The app opens the card on it, its Slip row picked.
+pub fn song_region_edit_state() -> Result<TimeState, String> {
+    let mut state = song_audio_state()?;
+    let r = state.region.ok_or("region edit sample: no region picked")?;
+    let b = state.audio[0]
+        .blocks
+        .get_mut(r.index)
+        .ok_or("region edit sample: the region is gone")?;
+    let per_tick = b.frames / (b.end - b.start).max(1) as f64;
+    b.src = b.src.min(0) - (f64::from(mpfree_transport::time::PPQ) * per_tick).round() as i64;
+    b.slip = "+1 beat".into();
+    Ok(state)
+}
+
 /// The Song view with blocks of audio clips (phase 2, step 2d, layout
 /// spec 4c, board E), from [`song_audio_state`]: on Guitar's lane after
 /// its recording, Riff (its first two bars as a clip, played twice from

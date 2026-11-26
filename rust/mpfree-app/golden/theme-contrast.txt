@@ -545,6 +545,8 @@ spaceship arrange-song-chords 12 # new screen (composing step 6, board C): arran
 spaceship arrange-song-over 12 # the Song view's runs, as arrange-song; none of the preview's own
 spaceship arrange-song-panel 12 # before the theme refactor (phase 0 baseline)
 spaceship arrange-song-panel-mix 12 # new screen (instrument redesign, step 9): the faint labels arrange-song-panel has
+spaceship arrange-song-region-edit 10 # new screen (audio tracks 6.1 screens): the same 10 Song view runs as arrange-song-audio (the ruler, the morph bar's and Takes' faint labels); none of the Edit card's
+spaceship arrange-song-region-tempo 10 # new screen (audio tracks phase 5c.3): the same 10 Song view runs as arrange-song-audio; none of the Tempo card's (its faint From its length is faded, 6.1 screens)
 spaceship arrange-song-passes 10 # new screen (Arrange 4b.4): arrange-song's 10 faint runs; the pass label adds none
 spaceship arrange-song-picks 11 # new screen (Arrange 6.5): arrange-song's faint runs, Make unique faint; the picks' outlines add none
 spaceship arrange-song-picks-drag 11 # new screen (Arrange 6.5): the same runs as arrange-song-picks; the dragged cards add none
