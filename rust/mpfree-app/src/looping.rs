@@ -754,4 +754,6 @@ impl LoopHost {
 }
 
 #[cfg(test)]
+mod copies_tests;
+#[cfg(test)]
 mod tests;

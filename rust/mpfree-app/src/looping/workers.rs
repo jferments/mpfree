@@ -2,12 +2,15 @@
 //! that keep a loop's pitch at another tempo ([`Printer`]).
 
 use super::*;
+use mpfree_looper::TempoFollow;
+use mpfree_stretch::budget::{Budget, Cache};
+use mpfree_stretch::sched::{self, Priority, Sched};
 
-/// What the worker is asked: a buffer for a bounce, a print, room for a
-/// save's audio, or to drop what the audio loop is done with.
+/// What the worker is asked: a buffer for a bounce, a print at a priority,
+/// room for a save's audio, or to drop what the audio loop is done with.
 pub(crate) enum ToPrinter {
     Buffer(usize),
-    Print(Bounce, usize),
+    Print(Bounce, usize, Priority),
     Drop(Option<Print>, Vec<f32>),
     Size(Saved),
     DropSaved(Saved),
@@ -16,19 +19,90 @@ pub(crate) enum ToPrinter {
 
 enum FromPrinter {
     Buffer(Vec<f32>),
-    /// The print for (loop, frames), or None if it could not be made.
-    Done(usize, usize, Option<Print>),
+    /// The print for (loop, frames), or why there is none.
+    Done(usize, usize, Result<Print, Gone>),
     /// A save with room for every layer's audio.
     Sized(Saved),
 }
 
+/// Why a print never came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gone {
+    /// The stretch couldn't make it (too short, past its 10x).
+    Failed,
+    /// The scheduler had no room for it in the budget, or no memory.
+    Refused,
+    /// The scheduler stopped it (it went away).
+    Cancelled,
+}
+
+/// The scheduler's kind for the looper's prints (its tempo copies).
+const PRINT_KIND: &str = "looper copy";
+
+/// The next printer's number among the scheduler's jobs, so two loopers
+/// (tests side by side) never replace each other's job.
+static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The job for printer `owner`'s print of loop `n`.
+fn print_key(owner: u64, n: usize) -> sched::Key {
+    sched::Key::new(PRINT_KIND, (u128::from(owner) << 64) | n as u128)
+}
+
+/// Bytes a print `frames` long holds (stereo `f32`).
+fn print_bytes(frames: usize) -> u64 {
+    (2 * frames * 4) as u64
+}
+
+/// A print being made on the process's one scheduler (5d.4), beside the
+/// audio tracks' tempo copies and the sampler's Warps, so none of them
+/// compete for the cores; what comes of it goes back to the printer.
+struct PrintWork {
+    n: usize,
+    frames: usize,
+    job: PrintJob,
+    done: Sender<FromPrinter>,
+}
+
+impl PrintWork {
+    fn tell(&self, r: Result<Print, Gone>) {
+        let _ = self.done.send(FromPrinter::Done(self.n, self.frames, r));
+    }
+}
+
+impl sched::Work for PrintWork {
+    fn step(&mut self, frames: usize) -> bool {
+        self.job.run(frames)
+    }
+
+    fn progress(&self) -> f32 {
+        self.job.progress()
+    }
+
+    fn finish(self: Box<Self>) {
+        let (n, frames, done) = (self.n, self.frames, self.done.clone());
+        let r = self.job.finish().ok_or(Gone::Failed);
+        let _ = done.send(FromPrinter::Done(n, frames, r));
+    }
+
+    fn cancelled(self: Box<Self>) {
+        self.tell(Err(Gone::Cancelled));
+    }
+
+    /// No room or memory: counted ([`Printer::no_room`]); the reason stays
+    /// here, as a string would be freed on the audio thread.
+    fn refused(self: Box<Self>, _why: String) {
+        self.tell(Err(Gone::Refused));
+    }
+}
+
 /// One print under way: for loop `n`, `frames` long, from the loop at
-/// `version`.
+/// `version`, at `priority` on the scheduler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Wanted {
     n: usize,
     pub(crate) frames: usize,
     version: u64,
+    pub(crate) priority: Priority,
 }
 
 /// Smart loop end's finder for the line input and mixes (the smart loop
@@ -144,7 +218,10 @@ impl Finder {
     }
 }
 
-/// Prints made on a worker thread, one at a time (see the module notes).
+/// Prints made one at a time (see the module notes): a worker thread makes
+/// and drops the buffers and hands each print to the process's one
+/// scheduler for stretches ([`Sched::shared`]), and the print's memory
+/// counts in the one budget for derived audio ([`Cache::Looper`]).
 pub struct Printer {
     rate: u32,
     pub(crate) tx: Option<Sender<ToPrinter>>,
@@ -155,16 +232,38 @@ pub struct Printer {
     /// The print under way, and whether its bounce is rendering.
     pub(crate) doing: Option<Wanted>,
     bouncing: bool,
-    /// Prints handed to the looper, and ones made too late to use.
+    /// The budget the prints count in (the scheduler's).
+    budget: Arc<Budget>,
+    /// Each loop's print the budget had no room for (frames, version):
+    /// not asked for again until room comes back ([`Printer::tend`]).
+    skip: [Option<(usize, u64)>; MAX_LOOPS],
+    /// The budget's room when one was skipped ([`Printer::room_left`]):
+    /// more, and it has come back.
+    room_at_skip: u64,
+    /// Loops whose prints Clear copies let go of while they were silent
+    /// ([`Printer::clear`]): not made again until they sound.
+    cleared: [bool; MAX_LOOPS],
+    /// Prints handed to the looper, ones made too late to use, ones the
+    /// stretch couldn't make, and ones the budget had no room for.
     pub made: u64,
     pub stale: u64,
     pub failed: u64,
+    pub no_room: u64,
     /// A save the worker made room for.
     pub(crate) sized: Option<Saved>,
 }
 
 impl Printer {
+    /// A printer on the process's scheduler and budget.
     pub(crate) fn new(rate: u32) -> Printer {
+        Printer::on(rate, None)
+    }
+
+    /// A printer on `sched` (and its budget), or the process's: a test
+    /// gives it one of its own, so its budget is apart.
+    pub(crate) fn on(rate: u32, sched: Option<Sched>) -> Printer {
+        let budget = sched.as_ref().map_or_else(Budget::shared, Sched::budget);
+        let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, jobs) = channel::<ToPrinter>();
         let (done, rx) = channel();
         let spawned = std::thread::Builder::new()
@@ -172,15 +271,33 @@ impl Printer {
             .spawn(move || {
                 // Off the sound's cores and priority, and after the screen.
                 mpfree_lanes::os::idle_job();
+                let mut sched = sched;
                 for m in jobs {
                     let reply = match m {
                         ToPrinter::Buffer(n) => FromPrinter::Buffer(Vec::with_capacity(n)),
-                        ToPrinter::Print(b, frames) => {
-                            let p = PrintJob::new(&b, rate, frames).ok().and_then(|mut j| {
-                                while !j.run(1 << 15) {}
-                                j.finish()
-                            });
-                            FromPrinter::Done(b.from_loop, frames, p)
+                        ToPrinter::Print(b, frames, priority) => {
+                            let n = b.from_loop;
+                            // It holds the stretch's copy of the bounce
+                            // and what it makes while it runs.
+                            let need = print_bytes(b.frames) + 2 * print_bytes(frames);
+                            match PrintJob::new(&b, rate, frames) {
+                                Ok(job) => {
+                                    drop(b);
+                                    let work = PrintWork {
+                                        n,
+                                        frames,
+                                        job,
+                                        done: done.clone(),
+                                    };
+                                    let s = sched.get_or_insert_with(Sched::shared);
+                                    s.submit(
+                                        sched::Job::new(print_key(owner, n), priority, work)
+                                            .needs(need),
+                                    );
+                                    continue;
+                                }
+                                Err(_) => FromPrinter::Done(n, frames, Err(Gone::Failed)),
+                            }
                         }
                         ToPrinter::Drop(p, b) => {
                             drop((p, b));
@@ -221,9 +338,14 @@ impl Printer {
             asked: false,
             doing: None,
             bouncing: false,
+            budget,
+            skip: [None; MAX_LOOPS],
+            room_at_skip: 0,
+            cleared: [false; MAX_LOOPS],
             made: 0,
             stale: 0,
             failed: 0,
+            no_room: 0,
             sized: None,
         }
     }
@@ -237,11 +359,15 @@ impl Printer {
     /// One period's look after the looper ran at `bpm` (the song's
     /// tempo; a free loop goes by the free clock's, [`tempo_of`]): hand
     /// over what the worker made, take a finished bounce to it, drop old
-    /// prints, and start the next print a loop needs (or take away one it
-    /// no longer does). Cheap when nothing changes. It allocates nothing
-    /// itself; a message to the worker can (a block of the channel, now
-    /// and then), and only goes when a print starts, arrives or is
-    /// dropped.
+    /// prints, tell the budget what the prints hold, and start the next
+    /// print a loop needs (or take away one it no longer does). A print
+    /// for a loop heard goes to the scheduler as [`Priority::Protect`], one
+    /// for a loop off or muted as [`Priority::Speculative`], and starts
+    /// only if it fits the budget for that priority beside the other
+    /// caches, letting go of the prints of silent loops first if it must.
+    /// Cheap when nothing changes. It allocates nothing itself; a message
+    /// to the worker can (a block of the channel, now and then), and only
+    /// goes when a print starts, arrives or is dropped.
     pub(crate) fn tend(&mut self, looper: &mut Looper, bpm: f64) {
         if self.tx.is_none() || bpm.is_nan() || bpm <= 0.0 {
             return;
@@ -263,10 +389,21 @@ impl Printer {
                     self.buf = Some(b);
                 }
                 FromPrinter::Done(n, frames, p) => {
-                    self.doing = None;
-                    let Some(p) = p else {
-                        self.failed += 1;
-                        continue;
+                    let d = self.doing.take();
+                    let p = match p {
+                        Ok(p) => p,
+                        Err(Gone::Failed) => {
+                            self.failed += 1;
+                            continue;
+                        }
+                        Err(Gone::Refused) => {
+                            self.no_room += 1;
+                            if let Some(d) = d.filter(|d| d.n == n) {
+                                self.skip_print(n, frames, d.version);
+                            }
+                            continue;
+                        }
+                        Err(Gone::Cancelled) => continue,
                     };
                     let now = looper.loop_status(n);
                     let wanted = now.is_some_and(|s| {
@@ -292,7 +429,7 @@ impl Printer {
                     self.bouncing = false;
                     let d = self.doing.expect("a print is under way");
                     if b.complete && b.version == d.version {
-                        self.send(ToPrinter::Print(b, d.frames));
+                        self.send(ToPrinter::Print(b, d.frames, d.priority));
                     } else {
                         self.doing = None;
                         self.send(ToPrinter::Drop(None, b.audio));
@@ -305,6 +442,12 @@ impl Printer {
                 None => {}
             }
         }
+        self.report(looper);
+        // Room came back (a cache let copies go, a print of ours went, or
+        // the budget grew): what couldn't be made may be now.
+        if self.skip.iter().any(Option::is_some) && self.room_left() > self.room_at_skip {
+            self.skip = [None; MAX_LOOPS];
+        }
         if self.doing.is_some() {
             return;
         }
@@ -312,14 +455,43 @@ impl Printer {
             let Some(s) = looper.loop_status(n) else {
                 break;
             };
-            let have = looper.print_info(n);
+            let heard = s.on && !s.muted;
+            if heard {
+                self.cleared[n] = false;
+            }
+            // What it will play: a print can wait a pass for its loop point.
+            let have = looper.print_coming(n);
             match tempo_of(&s, bpm, free).and_then(|b| want(&s, b, self.rate)) {
                 None if have.is_some() && s.phase == Phase::Playing => {
                     let _ = looper.print(n, None);
                 }
                 None => {}
+                // Let go of by Clear copies while silent: made again once
+                // it is heard.
+                Some(_) if self.cleared[n] => {
+                    if have.is_some() {
+                        let _ = looper.print(n, None);
+                    }
+                }
                 Some(frames) if have == Some((frames, s.ticks, s.version)) => {}
+                Some(frames) if self.skip[n] == Some((frames, s.version)) => {}
                 Some(frames) => {
+                    let priority = if heard {
+                        Priority::Protect
+                    } else {
+                        Priority::Speculative
+                    };
+                    let own = looper.print_bytes() as u64 + print_bytes(frames);
+                    if !self.budget.fits(Cache::Looper, own, priority) {
+                        // The prints of silent loops go first; theirs
+                        // counts until they have.
+                        if self.let_go(looper, n) > 0 {
+                            return;
+                        }
+                        self.no_room += 1;
+                        self.skip_print(n, frames, s.version);
+                        continue;
+                    }
                     let need = 2 * s.frames;
                     match self.buf.take() {
                         Some(b) if b.capacity() >= need => match looper.bounce_print(n, b) {
@@ -328,8 +500,10 @@ impl Printer {
                                     n,
                                     frames,
                                     version: s.version,
+                                    priority,
                                 });
                                 self.bouncing = true;
+                                self.report(looper);
                             }
                             Err(b) => self.buf = Some(b),
                         },
@@ -345,11 +519,103 @@ impl Printer {
         }
     }
 
+    /// Tells the budget what the prints hold, and the one under way.
+    fn report(&self, looper: &Looper) {
+        self.budget
+            .set_held(Cache::Looper, looper.print_bytes() as u64);
+        self.budget.set_making(
+            Cache::Looper,
+            self.doing.map_or(0, |d| print_bytes(d.frames)),
+        );
+    }
+
+    /// The budget's room beside what derived audio holds and what the
+    /// other caches have under way (not counting our own print under
+    /// way, which comes and goes with each try).
+    fn room_left(&self) -> u64 {
+        let ours = self.budget.share(Cache::Looper).1;
+        let used = self.budget.used().saturating_sub(ours);
+        self.budget.total().saturating_sub(used)
+    }
+
+    /// Loop `n`'s print `frames` long at `version` had no room: not
+    /// asked for again until room comes back.
+    fn skip_print(&mut self, n: usize, frames: usize, version: u64) {
+        self.skip[n] = Some((frames, version));
+        self.room_at_skip = self.room_left();
+    }
+
+    /// Lets go of the prints of loops off or muted (but loop `keep`'s):
+    /// made again when they are next heard. How many began to go.
+    fn let_go(&mut self, looper: &mut Looper, keep: usize) -> usize {
+        let mut went = 0;
+        for n in 0..MAX_LOOPS {
+            let Some(s) = looper.loop_status(n) else {
+                break;
+            };
+            if n == keep || (s.on && !s.muted) || self.cleared[n] {
+                continue;
+            }
+            if looper.print_coming(n).is_some() {
+                self.cleared[n] = true;
+                let _ = looper.print(n, None);
+                went += 1;
+            }
+        }
+        went
+    }
+
+    /// System status's Clear copies (Memory, 5c.4) for the looper: the
+    /// prints of loops off or muted go, and are made again when the loop
+    /// is next heard. How many went. No loop's audio is touched.
+    pub(crate) fn clear(&mut self, looper: &mut Looper) -> usize {
+        self.let_go(looper, MAX_LOOPS)
+    }
+
     fn ask(&mut self, samples: usize) {
         if !self.asked {
             self.asked = true;
             self.send(ToPrinter::Buffer(samples));
         }
+    }
+}
+
+impl LoopHost {
+    /// System status's Clear copies for the loops: the prints (tempo
+    /// copies) of loops off or muted go, made again when each is next
+    /// heard ([`Printer::clear`]). How many went.
+    pub fn clear_copies(&mut self) -> usize {
+        self.printer.clear(&mut self.looper)
+    }
+
+    /// Its prints made on `sched` from now on, and counted in its budget:
+    /// for a test whose budget is its own.
+    #[cfg(test)]
+    pub fn print_on(&mut self, sched: Sched) {
+        self.printer = Printer::on(self.rate, Some(sched));
+    }
+
+    /// What its prints have done: made, too late, failed, no room.
+    #[cfg(test)]
+    pub fn print_counts(&self) -> (u64, u64, u64, u64) {
+        let p = &self.printer;
+        (p.made, p.stale, p.failed, p.no_room)
+    }
+}
+
+/// The loops playing a tempo copy (a print), and of those the ones heard
+/// (not off or muted): System status's Memory card (5d.4).
+pub fn loop_copies(loops: &[Status]) -> (usize, usize) {
+    let playing = loops.iter().filter(|s| s.printed);
+    let heard = playing.clone().filter(|s| s.on && !s.muted).count();
+    (playing.count(), heard)
+}
+
+impl Drop for Printer {
+    /// Its prints go with it: the budget no longer counts them.
+    fn drop(&mut self) {
+        self.budget.set_held(Cache::Looper, 0);
+        self.budget.set_making(Cache::Looper, 0);
     }
 }
 
@@ -366,15 +632,23 @@ fn tempo_of(s: &Status, song: f64, free: Option<f64>) -> Option<f64> {
 /// The print loop `s` needs at `bpm`: its length then, if that is not its
 /// own (within a frame) and it is playing; within the stretch's 10x. At
 /// another speed ([`Status::rate`]) it always wants one: the print makes
-/// the octaves cleanly, and an overdub waits for it to fit to.
+/// the octaves cleanly, and an overdub waits for it to fit to. A loop on
+/// Repitch ([`TempoFollow::Repitch`], 5d.4) plays like tape at any tempo,
+/// its pitch going with it: it wants none at its own speed, and at
+/// another only the octaves, at its own length, whatever the tempo (a
+/// print plays at the transport's pace, like the layers).
 pub(crate) fn want(s: &Status, bpm: f64, rate: u32) -> Option<usize> {
     if s.phase != Phase::Playing || s.frames == 0 || s.ticks <= 0 {
         return None;
     }
-    let frames = frames_at(s.ticks, bpm, rate);
     // The audio's length once resampled to its speed, which the stretch
     // then takes to `frames`.
     let sped = s.frames as f64 * 2f64.powi(-i32::from(s.rate));
+    if s.tempo.follow == TempoFollow::Repitch {
+        let own = sped.round() as usize;
+        return (s.rate != 0 && own > 0).then_some(own);
+    }
+    let frames = frames_at(s.ticks, bpm, rate);
     let r = frames as f64 / sped;
     let off = s.rate != 0 || frames.abs_diff(s.frames) > 1;
     (off && (0.1..=10.0).contains(&r)).then_some(frames)

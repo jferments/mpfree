@@ -291,8 +291,17 @@ impl Loop {
         }
         let rel = rem_ticks(tick - self.origin as f64, self.len_ticks as f64);
         self.pos = (rel / self.len_ticks as f64 * len).min(len - 1e-6);
+        if !playing || self.gain == 0.0 {
+            // Silent: a print waiting for the loop point can come in now.
+            self.p_wrap = false;
+        }
         if !playing {
             return;
+        }
+        // On time: the loop came round to its loop point (forwards, a
+        // frame or so on), so the print waiting for it plays from here.
+        if self.p_wrap && self.pos < was && len - (was - self.pos) <= 4.0 {
+            self.p_wrap = false;
         }
         // Fade old: the loop came round (forwards, a frame or so on, not a
         // jump) while overdubbing.
@@ -312,6 +321,8 @@ impl Loop {
                 d -= len;
             }
             if d.abs() > 4.0 {
+                // A jump crossfades anyway: a print waiting comes in.
+                self.p_wrap = false;
                 self.jump = FADE;
                 self.jump_pos = (was + 1.0) % len;
                 if self.p_frames > 0 {

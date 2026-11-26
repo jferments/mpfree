@@ -271,7 +271,9 @@ impl Loop {
                     self.end_lend();
                 }
             }
-            let live = print.is_some_and(|p| self.print_live(p, waiting));
+            // On time (5d.4): a print waiting to take over leaves the one
+            // playing (or the layers) be until the loop point.
+            let live = print.is_some_and(|p| self.print_live(p, waiting && !self.p_wrap));
             if self.fitting && f >= self.fit_at && self.jump == 0 && self.xf == 0 {
                 self.finish_fit(store, stats, me, print);
             }
@@ -340,6 +342,7 @@ impl Loop {
             && self.xf == 0
             && self.len > 0
             && self.print_on == settled
+            && !self.p_wrap
             && !self.swapping
             && !self.ab_on
             && !self.replacing()

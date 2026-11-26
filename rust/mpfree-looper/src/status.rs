@@ -173,6 +173,8 @@ pub struct Status {
     /// during it, or the loop is set to ([`After::Overdub`]).
     pub overdub_next: bool,
     pub after: After,
+    /// How it plays at another tempo ([`Command::SetTempo`]).
+    pub tempo: LoopTempo,
     /// Fade old ([`Command::SetFadeOld`]).
     pub fade_old: f32,
     pub latency: u32,

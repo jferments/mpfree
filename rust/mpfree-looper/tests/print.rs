@@ -2,13 +2,19 @@
 //! plays at another with its pitch kept once its print is in, stops
 //! playing it when its layers change, joins up at its loop point, fits
 //! itself to the tempo when overdubbed (undone and redone with a dip), and
-//! gives the same output for any period size.
+//! gives the same output for any period size. On time (a loop's Tempo,
+//! audio tracks phase 5d.4), a print comes in at the loop's loop point,
+//! and an overdub lets it in at once; the other tests keep the pitch, so a
+//! print comes in as soon as it is handed in.
 //!
 //! 22.05 kHz at 240 BPM in 4/4 makes a bar exactly 22 050 frames (1 s); at
 //! 200 BPM it is 26 460.
 
 use mpfree_looper::print::{frames_at, print};
-use mpfree_looper::{Command as L, Edit, LayerCommand as Lc, Looper, Phase, Print, Step, FADE};
+use mpfree_looper::{
+    Command as L, Edit, LayerCommand as Lc, LoopTempo, Looper, Phase, Print, Step, TempoFollow,
+    FADE,
+};
 use mpfree_transport::{Block, Command as T, Transport};
 
 const RATE: u32 = 22_050;
@@ -129,15 +135,32 @@ fn noise(f: u64) -> [f32; 2] {
     [0.2 * h(1), 0.2 * h(2)]
 }
 
-/// A one-bar loop of the sine from bar 1, then the tempo down to 200 BPM.
+/// A one-bar loop of the sine from bar 1, set to keep its pitch (a print
+/// comes in as soon as it is handed in), then the tempo down to 200 BPM.
 /// Returns the frame where the slower tempo has surely begun.
 fn recorded(r: &mut Rig) -> u64 {
+    recorded_keeping(r, true)
+}
+
+/// [`recorded`], keeping its pitch or (`false`) on time, as a new loop is.
+fn recorded_keeping(r: &mut Rig, keep_pitch: bool) -> u64 {
     r.cmd(L::SetBars(Some(1)));
     r.cmd(L::Record);
     assert!(r.t.command(0, T::Play));
     r.run(BAR as u64 + 512, &sine);
     assert_eq!(r.l.status().phase, Phase::Playing);
     assert_eq!(r.l.status().frames, BAR);
+    assert_eq!(
+        r.l.status().tempo,
+        LoopTempo::default(),
+        "a new loop: Stretch, on time"
+    );
+    if keep_pitch {
+        r.cmd(L::SetTempo(LoopTempo {
+            follow: TempoFollow::Stretch,
+            keep_pitch: true,
+        }));
+    }
     assert!(r.t.command(r.frame, T::SetTempo(200.0)));
     r.run(r.frame + 4096, &silence);
     r.frame
@@ -486,4 +509,109 @@ fn overdub_at_another_speed_waits_for_its_print_then_fits_and_undo_takes_it_all_
     r.cmd(L::Overdub);
     r.run(r.frame + 256, &silence);
     assert_eq!(r.l.status().phase, Phase::Overdubbing);
+}
+
+/// Runs on, a period at a time, until loop 0 comes round to its loop
+/// point; the frame of the period it came round in.
+fn to_loop_point(r: &mut Rig) -> u64 {
+    let mut last = r.l.status().position;
+    loop {
+        let from = r.frame;
+        r.run(from + r.period as u64, &silence);
+        let now = r.l.status().position;
+        if now < last {
+            return from;
+        }
+        last = now;
+    }
+}
+
+#[test]
+fn on_time_a_print_comes_in_at_the_loop_point() {
+    let mut r = Rig::new(128);
+    recorded_keeping(&mut r, false);
+    let p = r.make_print(200.0);
+    // Handed in early in a pass, it waits: the loop plays as tape.
+    while r.l.status().position > 0.2 {
+        r.run(r.frame + 128, &silence);
+    }
+    r.l.print(0, Some(p)).unwrap();
+    let handed = r.frame;
+    let wrap = to_loop_point(&mut r);
+    assert!(
+        wrap - handed > SLOW_BAR as u64 / 2,
+        "a pass on: {}",
+        wrap - handed
+    );
+    let tape = r.pitch(handed + 2 * FADE as u64, wrap);
+    assert!(
+        (tape - 367.5).abs() < 4.0,
+        "tape until the loop point: {tape}"
+    );
+    // From the loop point (a period, and its fade), its own pitch.
+    let from = wrap + 128 + 2 * FADE as u64;
+    r.run(from + SLOW_BAR as u64, &silence);
+    assert!(r.l.status().printed);
+    let kept = r.pitch(from, from + SLOW_BAR as u64 - 512);
+    assert!((kept - 441.0).abs() < 3.0, "print {kept}");
+    // Taken away, it goes back to tape at the loop point too.
+    while r.l.status().position > 0.2 {
+        r.run(r.frame + 128, &silence);
+    }
+    r.l.print(0, None).unwrap();
+    r.run(r.frame + 4 * FADE as u64, &silence);
+    assert!(r.l.status().printed, "until the loop point");
+    to_loop_point(&mut r);
+    r.run(r.frame + 128 + 2 * FADE as u64, &silence);
+    assert!(!r.l.status().printed);
+}
+
+#[test]
+fn on_time_an_overdub_lets_a_waiting_print_in_and_fits_to_it() {
+    let mut r = Rig::new(128);
+    recorded_keeping(&mut r, false);
+    let p = r.make_print(200.0);
+    while r.l.status().position > 0.2 {
+        r.run(r.frame + 128, &silence);
+    }
+    r.l.print(0, Some(p)).unwrap();
+    r.run(r.frame + 256, &silence);
+    assert!(!r.l.status().printed);
+    // Overdub: the print comes in now, and the loop fits to it first.
+    r.cmd(L::Overdub);
+    r.run(r.frame + 4 * FADE as u64 + 512, &silence);
+    // Well before the loop point it is fitted (its length the print's,
+    // at 200) and overdubbing.
+    let s = r.l.status();
+    assert!(
+        s.position < 0.6,
+        "well before the loop point: {}",
+        s.position
+    );
+    assert_eq!(s.frames, SLOW_BAR, "fitted: {s:?}");
+    assert_eq!(s.phase, Phase::Overdubbing);
+    r.run(r.frame + SLOW_BAR as u64, &noise);
+    assert_eq!(r.l.status().frames, SLOW_BAR);
+}
+
+#[test]
+fn keep_pitch_and_repitch_are_the_loops_and_a_new_first_pass_forgets_them() {
+    let mut r = Rig::new(128);
+    recorded_keeping(&mut r, false);
+    let rep = LoopTempo {
+        follow: TempoFollow::Repitch,
+        keep_pitch: true,
+    };
+    let v = r.l.status().version;
+    r.cmd(L::SetTempo(rep));
+    r.run(r.frame + 128, &silence);
+    assert_eq!(r.l.status().tempo, rep);
+    assert_eq!(r.l.status().version, v, "the sound is as it was");
+    // Cleared and recorded again: a new loop keeps its pitch, on time.
+    r.cmd(L::Clear);
+    r.run(r.frame + 4 * FADE as u64, &silence);
+    r.cmd(L::Record);
+    r.run(r.frame + 3 * SLOW_BAR as u64, &sine);
+    assert_eq!(r.l.status().phase, Phase::Playing);
+    assert_eq!(r.l.status().tempo, LoopTempo::default());
 }

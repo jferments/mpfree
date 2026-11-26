@@ -40,6 +40,9 @@ pub enum Command {
     SetBars(Option<u32>),
     /// What the loop does when its first pass ends (see [`After`]).
     SetAfter(After),
+    /// How the loop plays at another tempo (see [`LoopTempo`]): the
+    /// sound stays as it is (the version and any print with it).
+    SetTempo(LoopTempo),
     /// When the loop's next first pass starts once armed (see [`Starts`]).
     SetStarts(Starts),
     /// The clock the loop keeps time with (see [`Clock`]): the song's, or
@@ -386,6 +389,30 @@ pub enum LayerCommand {
     /// layer stays (Clear removes the loop). Deleting the overdub being
     /// recorded throws it away, as Undo does.
     Delete,
+}
+
+/// How a loop plays at another tempo than its own (audio tracks phase
+/// 5d.4, the loop's Tempo: boards 5a and 5b). A loop is as long as its
+/// bars whatever the tempo, so it has no Off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoopTempo {
+    pub follow: TempoFollow,
+    /// Until its tempo copy is ready (Stretch only): on time (false,
+    /// the default) plays it as tape, on the bars, and switches to the
+    /// copy at its loop point; keep pitch (true) switches as soon as the
+    /// copy comes, and a launch waits for it (the host's part).
+    pub keep_pitch: bool,
+}
+
+/// What a loop does at another tempo than its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TempoFollow {
+    /// Its own pitch, from a tempo copy (a [`Print`]) made on a worker;
+    /// like tape until the copy is ready. Every loop starts so.
+    #[default]
+    Stretch,
+    /// Faster and higher, like tape: no copy is asked for.
+    Repitch,
 }
 
 /// What a loop does when its first pass ends: the Looper tab's "After

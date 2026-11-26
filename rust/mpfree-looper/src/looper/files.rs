@@ -6,7 +6,8 @@ use super::*;
 impl Looper {
     /// Hand loop `n` a print ([`Print`]) for the tempo it should play at,
     /// or `None` to take its print away. It takes over once the print
-    /// playing has faded out (at most [`FADE`] frames), and plays while
+    /// playing has faded out (at most [`FADE`] frames; on time, a loop
+    /// heard playing first comes round to its loop point), and plays while
     /// the loop is at the print's version and length in ticks. The print
     /// it replaces waits in [`Looper::take_print`], so that it is not
     /// freed here. Does not allocate. Gives `p` back when another print is
@@ -23,6 +24,12 @@ impl Looper {
             return Err(p);
         }
         slot.next = Some(p);
+        // On time (5d.4): a loop heard playing changes print (or goes back
+        // to its layers) at its loop point, so its pitch never moves
+        // mid-pass; a silent one at once. At another speed the print only
+        // makes the octave cleanly, so it comes in at once too.
+        let l = &mut self.loops[n];
+        l.p_wrap = !l.tempo.keep_pitch && l.rate == 0 && l.phase == Phase::Playing && l.gain > 0.0;
         Ok(())
     }
 
@@ -60,6 +67,7 @@ impl Looper {
             muted: l.muted,
             bars: l.bars,
             after: l.after,
+            tempo: l.tempo,
             starts: l.starts,
             fade_old: l.fade_old,
             speed: l.speed,
@@ -274,6 +282,7 @@ impl Looper {
         l.muted = f.muted;
         l.bars = f.bars.filter(|&b| b > 0);
         l.after = f.after;
+        l.tempo = f.tempo;
         l.starts = f.starts;
         l.fade_old = f.fade_old.clamp(0.0, 1.0);
         l.speed = f.speed.clamp(-1, 1);
@@ -392,6 +401,37 @@ impl Looper {
     pub fn print_info(&self, n: usize) -> Option<(usize, Tick, u64)> {
         let p = self.prints.get(n)?.now.as_ref()?;
         Some((p.frames, p.ticks, p.version))
+    }
+
+    /// The print loop `n` will play once what waits has taken over
+    /// (frames, ticks, version): the one waiting to take over, if any
+    /// (None if the loop waits to go back to its layers), else the one it
+    /// holds. On time (5d.4) a print can wait a whole pass for the loop
+    /// point, so a host asks by this, not [`Looper::print_info`], whether
+    /// it still needs one.
+    pub fn print_coming(&self, n: usize) -> Option<(usize, Tick, u64)> {
+        let pr = self.prints.get(n)?;
+        let p = match &pr.next {
+            Some(next) => next.as_ref()?,
+            None => pr.now.as_ref()?,
+        };
+        Some((p.frames, p.ticks, p.version))
+    }
+
+    /// The memory every loop's prints hold, in bytes: those playing, those
+    /// waiting to take over and those waiting to be dropped (the one
+    /// budget for derived audio counts them, 5d.4). Cheap enough for every
+    /// period.
+    pub fn print_bytes(&self) -> usize {
+        let size = |p: Option<&Print>| p.map_or(0, |p| p.audio.capacity() * 4);
+        self.prints
+            .iter()
+            .map(|pr| {
+                size(pr.now.as_ref())
+                    + size(pr.next.as_ref().and_then(|p| p.as_ref()))
+                    + size(pr.old.as_ref())
+            })
+            .sum()
     }
 
     /// As [`Looper::bounce`], for a print: the layers as heard without the

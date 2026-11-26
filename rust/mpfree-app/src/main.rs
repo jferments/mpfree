@@ -11953,10 +11953,12 @@ fn player_session(
                 // Each take to a file of its own from now on (phase 3a),
                 // and where a project save put them.
                 // System status's Clear copies (Memory, 5c.4): the tracks'
-                // tempo copies not playing or about to go; the screen let
-                // go of the Warps'. No recording is touched, no UNDO step.
+                // tempo copies not playing or about to go, and the loops'
+                // of loops off or muted (5d.4); the screen let go of the
+                // Warps'. No recording is touched, no UNDO step.
                 gui::FromUi::ClearCopies { warps } => {
-                    let line = audiotracks::cleared_line(tracks.clear_copies(), warps);
+                    let copies = tracks.clear_copies() + looper.clear_copies();
+                    let line = audiotracks::cleared_line(copies, warps);
                     out.note(&format!("memory: {line}"));
                     out.show(gui::ToUi::Tell(line));
                 }
@@ -21788,6 +21790,7 @@ mod tests {
                 muted: false,
                 bars: None,
                 after: mpfree_looper::After::Play,
+                tempo: mpfree_looper::LoopTempo::default(),
                 starts: mpfree_looper::Starts::Bar,
                 fade_old: 1.0,
                 speed: 0,

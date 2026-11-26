@@ -81,6 +81,11 @@ pub(crate) struct Loop {
     /// ([`Loop::hand_off`]), ever: [`Looper::stats`] adds them up.
     pub(crate) handoffs: u64,
     pub(crate) after: After,
+    /// How it plays at another tempo ([`Command::SetTempo`]).
+    pub(crate) tempo: LoopTempo,
+    /// On time (5d.4): the print taken over waits for the loop to come
+    /// round to its loop point (or a jump, or silence) before it plays.
+    pub(crate) p_wrap: bool,
     /// Fade old: the share of the older audio kept each pass while
     /// overdubbing.
     pub(crate) fade_old: f32,
@@ -381,6 +386,11 @@ impl Loop {
         od_handoff: false,
         handoffs: 0,
         after: After::Play,
+        tempo: LoopTempo {
+            follow: TempoFollow::Stretch,
+            keep_pitch: false,
+        },
+        p_wrap: false,
         fade_old: 1.0,
         ab_on: false,
         ab_other: false,

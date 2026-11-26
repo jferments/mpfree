@@ -60,6 +60,7 @@ impl Loop {
                 | Command::SetOverdubs(_)
                 | Command::SetBars(_)
                 | Command::SetAfter(_)
+                | Command::SetTempo(_)
                 | Command::SetStarts(_)
                 | Command::SetClock(_)
                 | Command::FreeStop
@@ -161,6 +162,13 @@ impl Loop {
             Command::SetOverdubs(o) => self.overdubs = o,
             Command::SetBars(b) => self.bars = b.filter(|&b| b > 0),
             Command::SetAfter(a) => self.after = a,
+            Command::SetTempo(t) => {
+                self.tempo = t;
+                // Keep pitch switches to a print as soon as it is there.
+                if t.keep_pitch {
+                    self.p_wrap = false;
+                }
+            }
             Command::SetStarts(w) => {
                 self.starts = w;
                 if w == Starts::Bar {

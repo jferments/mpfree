@@ -344,6 +344,7 @@ impl LoopHost {
             (Command::AbSeam(true), _) => "A/B on the seam".to_string(),
             (Command::AbSeam(false), _) => "A/B off".to_string(),
             (Command::AbMove(_), _) => "A/B against your move".to_string(),
+            (Command::SetTempo(t), _) => format!("tempo: {}", tempo_words(t)),
         };
         if !self.looper.command(c) {
             return format!("looper: {what}: NOT done, the command queue is full");
@@ -559,5 +560,19 @@ impl LoopHost {
             && !self.looper.step_waits(n, redo)
             && self.looper.away_for(n, redo).is_some();
         waits.then_some((n, redo))
+    }
+}
+
+/// How a loop follows the song's tempo (5d.4), as the log says it.
+pub(crate) fn tempo_words(t: mpfree_looper::LoopTempo) -> &'static str {
+    use mpfree_looper::TempoFollow;
+    match (t.follow, t.keep_pitch) {
+        (TempoFollow::Repitch, _) => "Repitch, like tape: its pitch goes with the tempo",
+        (TempoFollow::Stretch, false) => {
+            "Stretch, on time: like tape until its copy at the tempo is ready"
+        }
+        (TempoFollow::Stretch, true) => {
+            "Stretch, keep pitch: its copy at the tempo comes in the moment it is ready"
+        }
     }
 }

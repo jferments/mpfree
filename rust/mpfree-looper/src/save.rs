@@ -25,6 +25,11 @@
 //! faster than it is, [`crate::Status::rate`]); a loop as recorded leaves
 //! them out.
 //!
+//! A loop that plays at another tempo by Repitch, or keeps its pitch
+//! until its copy is ready (audio tracks phase 5d.4, [`crate::LoopTempo`]),
+//! adds `tempo=repitch` or `until=keep-pitch` to its line; one on Stretch,
+//! on time, leaves them out (and an older build plays it so).
+//!
 //! A loop on an audio track (audio tracks phase 4, step 4b) adds `id=` to
 //! its line: its lasting id as its host gave it (`mpfree_seq::LoopId`), 32
 //! hex digits, never 0. The looper keeps it only in the text.
@@ -72,7 +77,7 @@
 use mpfree_transport::time::Tick;
 use mpfree_transport::Meter;
 
-use crate::{After, Clock, FreeClock, Starts, MAX_LAYERS, MAX_LOOPS};
+use crate::{After, Clock, FreeClock, LoopTempo, Starts, TempoFollow, MAX_LAYERS, MAX_LOOPS};
 
 /// The first line of the text.
 pub const FORMAT: &str = "mpfree-looper 1";
@@ -91,6 +96,8 @@ pub struct LoopFile {
     /// The bars setting for the next first pass (None: free length).
     pub bars: Option<u32>,
     pub after: After,
+    /// How it plays at another tempo (audio tracks phase 5d.4).
+    pub tempo: LoopTempo,
     /// When its next first pass starts.
     pub starts: Starts,
     pub fade_old: f32,
@@ -241,6 +248,14 @@ pub fn to_text(saved: &Saved) -> String {
         if l.speed != 0 || l.rate != 0 {
             s.pop();
             s.push_str(&format!(" speed={} octaves={}\n", l.speed, l.rate));
+        }
+        if l.tempo.follow == TempoFollow::Repitch {
+            s.pop();
+            s.push_str(" tempo=repitch\n");
+        }
+        if l.tempo.keep_pitch {
+            s.pop();
+            s.push_str(" until=keep-pitch\n");
         }
         if l.id != 0 {
             s.pop();
@@ -516,6 +531,13 @@ pub fn from_text(text: &str) -> Result<Saved, String> {
                         Some("overdub") => After::Overdub,
                         _ => After::Play,
                     },
+                    tempo: LoopTempo {
+                        follow: match get(&kv, "tempo") {
+                            Some("repitch") => TempoFollow::Repitch,
+                            _ => TempoFollow::Stretch,
+                        },
+                        keep_pitch: get(&kv, "until") == Some("keep-pitch"),
+                    },
                     starts: match get(&kv, "starts") {
                         Some("play") => Starts::Play,
                         _ => Starts::Bar,
@@ -693,6 +715,7 @@ mod tests {
                         muted: true,
                         bars: None,
                         after: After::Overdub,
+                        tempo: crate::LoopTempo::default(),
                         starts: Starts::Play,
                         fade_old: 0.9,
                         speed: -1,
@@ -713,6 +736,7 @@ mod tests {
                         muted: false,
                         bars: Some(4),
                         after: After::Play,
+                        tempo: crate::LoopTempo::default(),
                         starts: Starts::Bar,
                         fade_old: 1.0,
                         speed: 0,
@@ -763,6 +787,28 @@ mod tests {
         ))
         .is_err());
         assert!(!to_text(&saved()).contains("kept"));
+    }
+
+    /// A loop's Tempo (5d.4): words only when not Stretch on time, read
+    /// back as they were; a text without them is Stretch on time.
+    #[test]
+    fn a_loops_tempo_is_kept_in_words_only_when_it_isnt_stretch_on_time() {
+        let mut s = saved();
+        let t = to_text(&s);
+        assert!(!t.contains("tempo=") && !t.contains("until="), "{t}");
+        assert_eq!(s.loops[0].1.tempo, LoopTempo::default());
+        s.loops[0].1.tempo = LoopTempo {
+            follow: TempoFollow::Repitch,
+            keep_pitch: false,
+        };
+        s.loops[1].1.tempo = LoopTempo {
+            follow: TempoFollow::Stretch,
+            keep_pitch: true,
+        };
+        let t = to_text(&s);
+        assert!(t.contains(" tempo=repitch"), "{t}");
+        assert_eq!(t.matches(" until=keep-pitch").count(), 1, "{t}");
+        assert_eq!(from_text(&t), Ok(s));
     }
 
     #[test]

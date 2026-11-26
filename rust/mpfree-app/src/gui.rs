@@ -11587,6 +11587,7 @@ impl Player {
             shares: Cache::ALL.map(|c| b.share(c)),
             tracks: self.time.audio_copies.clone(),
             warps: self.sample.copy_counts(),
+            loops: crate::looping::loop_copies(&self.looper.loops),
         }
     }
 
@@ -23726,6 +23727,7 @@ fn sample_made() -> crate::status_screen::Made {
             whose: vec!["Vocal".to_string()],
         },
         warps: (9, 1),
+        loops: (0, 0),
     }
 }
 
@@ -41966,6 +41968,7 @@ mod tests {
                     muted: false,
                     bars: Some(1),
                     after: mpfree_looper::After::Play,
+                    tempo: mpfree_looper::LoopTempo::default(),
                     starts: mpfree_looper::Starts::Bar,
                     fade_old: 1.0,
                     speed: 0,

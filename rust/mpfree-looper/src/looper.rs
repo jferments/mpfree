@@ -449,6 +449,7 @@ impl Looper {
             ending: l.ending,
             overdub_next: l.then_overdub || l.fit_overdub || l.print_wait,
             after: l.after,
+            tempo: l.tempo,
             fade_old: l.fade_old,
             latency: l.latency,
             level: l.level,
