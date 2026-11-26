@@ -229,6 +229,10 @@ pub const CLIPS_CARD_HINT: &str =
 /// (layout spec 4j, phase 5c): what each Tempo does.
 pub const AUDIO_CARD_HINT: &str = "Tempo: Off as recorded   ·   Repitch faster and higher, like tape   ·   Stretch the same pitch, from a copy   ·   UNDO goes back";
 
+/// The hint line under the Clips grid with a loop cell's card showing
+/// (audio tracks 5d.4c, board 5b): a loop has no Off.
+pub const LOOP_CARD_HINT: &str = "Tempo: Repitch faster and higher, like tape   ·   Stretch the same pitch, from a copy   ·   UNDO goes back";
+
 /// The hint line under the Clips grid with an audio clip's Slip or
 /// Reverse row picked (phase 6.1, board 1a).
 pub const AUDIO_EDIT_HINT: &str =
@@ -258,6 +262,7 @@ pub fn clip_card_row_hint(st: &TimeState, row: usize) -> String {
         Some(_) if matches!(row, AUDIO_SLIP | AUDIO_REVERSE) => AUDIO_EDIT_HINT.to_string(),
         Some(_) if row == AUDIO_TOOLS => AUDIO_TOOLS_HINT.to_string(),
         Some(_) => AUDIO_CARD_HINT.to_string(),
+        None if focused_loop(st).is_some() => LOOP_CARD_HINT.to_string(),
         None => CLIPS_CARD_HINT.to_string(),
     }
 }
@@ -1497,6 +1502,37 @@ pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
 ];
 /// The longest name the naming keyboard takes for a clip.
 pub const MAX_CLIP_NAME: usize = 24;
+/// A loop cell's card's rows, top to bottom (audio tracks 5d.4c, board
+/// 5b): its length (its loop's bars), Tempo and Until ready as an audio
+/// clip's (a loop has no Off: it is as long as its bars), the note
+/// clip's settings a loop cell plays by, and its loop's level as Gain.
+pub const LOOP_CLIP_ROWS: [&str; 8] = [
+    "Length",
+    "Tempo",
+    "Until ready",
+    "Mode",
+    "Launch",
+    "Follow",
+    "After",
+    "Gain",
+];
+/// A loop cell's card's Tempo row: Repitch or Stretch.
+pub const LOOP_TEMPO: usize = 1;
+/// A loop cell's card's Until ready row: on time or keep pitch; "—" on
+/// Repitch.
+pub const LOOP_UNTIL: usize = 2;
+/// A loop cell's card's Gain row: its loop's level, off to +6 dB, in 0.5
+/// dB steps (SHIFT 0.1), as the Looper tab's deck and Q-Links set it.
+pub const LOOP_GAIN: usize = 7;
+/// A loop's Tempo row's settings, in the order its arrows step them.
+pub const LOOP_TEMPOS: [mpfree_seq::FollowTempo; 2] = [
+    mpfree_seq::FollowTempo::Repitch,
+    mpfree_seq::FollowTempo::Stretch,
+];
+/// The note card's row each of a loop cell's rows 3 to 6 steps as.
+const LOOP_AS_NOTES: [usize; 4] = [8, 7, 5, 6];
+/// A loop's level at its most, +6 dB (the looper's 2.0).
+const LOOP_LEVEL_MAX_DB: f32 = 6.0;
 /// The note card's row each audio card row steps as: Mode, Launch,
 /// Follow and After are a note clip's settings.
 const AUDIO_AS_NOTES: [usize; 12] = [
@@ -1871,7 +1907,7 @@ pub enum StretchNow {
 
 /// What the looper says of a loop, for its cells on the Clips grid: the
 /// app fills it from the Looper's view ([`TimeState::loops`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoopFacts {
     /// It records a layer now.
     pub overdubbing: bool,
@@ -1884,11 +1920,35 @@ pub struct LoopFacts {
     /// layer soon after it closes): its cells show an amber dot and
     /// "writing" (layout spec 4f).
     pub writing: bool,
+    /// How it follows the tempo, for its cell's card (5d.4c).
+    pub tempo: LoopTempoFacts,
+    /// Its level (the looper's: 1.0 is 0 dB), its cell card's Gain.
+    pub level: f32,
+}
+
+/// How a loop follows the song's tempo, for its cell's card (audio
+/// tracks 5d.4c, board 5b): the app fills it from the looper's status.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoopTempoFacts {
+    /// Stretch or Repitch (a loop has no Off).
+    pub follow: mpfree_seq::FollowTempo,
+    /// Until ready: keep pitch, or on time.
+    pub keep_pitch: bool,
+    /// The tempo it was recorded at, at its speed: where it plays sample
+    /// for sample. 0 before it has a length.
+    pub made_at: f64,
+    /// Its length in frames at its speed, so a tempo within a frame of
+    /// its own counts as its own.
+    pub frames: u64,
+    /// A free loop plays at its free clock's tempo, whatever the song's.
+    pub free: Option<f64>,
+    /// On Stretch, its copy at the tempo it plays at now.
+    pub copy: CopyState,
 }
 
 /// The loops for the grid: each loop's facts, how many hold a loop, and
 /// the share of the loop memory in use, in percent. The app fills it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoopsInfo {
     pub loops: [LoopFacts; mpfree_seq::LOOPS],
     pub in_use: usize,
@@ -2882,6 +2942,15 @@ pub enum LinkFrom {
     Song,
 }
 
+/// What a loop cell's card sets on its loop (audio tracks 5d.4c).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoopSet {
+    /// Stretch or Repitch, and Until ready: keep pitch (true) or on time.
+    Tempo(mpfree_seq::FollowTempo, bool),
+    /// Its level (1.0 is 0 dB, up to 2.0).
+    Level(f32),
+}
+
 /// What a touch on the time engine's screens asks for. The app applies it.
 /// Not `Copy`: the scene editor's settings carry a name.
 #[derive(Clone, Debug, PartialEq)]
@@ -3068,6 +3137,14 @@ pub enum TimeAction {
         slot: usize,
         row: u8,
         set: AudioSet,
+    },
+    /// A loop cell's card (audio tracks 5d.4c, board 5b): its loop's
+    /// Tempo and Until ready, or its level, by the loop's lasting id. The
+    /// app answers it (the loop is the looper's): a Tempo set on a loop
+    /// that plays is a step of its history the one UNDO takes back.
+    LoopCard {
+        id: u128,
+        set: LoopSet,
     },
     /// The clip card's Phrase row (composing tools, step 3 of the
     /// phrases): the Make a phrase sheet opens on the clip's notes. The
@@ -5431,6 +5508,7 @@ fn bank_next(p: ClipProgram, delta: i32, by: i32) -> Result<Option<u16>, String>
 pub fn clip_rows(st: &TimeState) -> Vec<OptionRow> {
     match st.focus().and_then(|(t, s)| st.clip(t, s)) {
         Some(c) if c.audio.is_some() => audio_rows(c, st.transport.meter),
+        Some(_) if focused_loop(st).is_some() => loop_rows(st),
         Some(c) => {
             let mut rows = card_rows(c.length, c.settings);
             rows.push(OptionRow {
@@ -5535,6 +5613,11 @@ pub fn card_buttons(st: &TimeState) -> Vec<OptionButton> {
     }
     if let Some(b) = from_length_button(st) {
         return vec![b];
+    }
+    // A loop cell's foot is its two lines alone (5d.4c, board 5b): its
+    // settings are its loop's, with no state of the clip's to keep.
+    if focused_loop(st).is_some() {
+        return Vec::new();
     }
     let mut reload = OptionButton::new("Reload", st.saved.contains(&(track, slot)));
     reload.waiting = st.reload_waiting((track, slot));
@@ -5651,6 +5734,9 @@ pub fn card_action(
     if let Some((track, slot, c)) = focused_audio(st) {
         return audio_step(st, track, slot, c, index, delta, shift);
     }
+    if focused_loop(st).is_some() {
+        return loop_step(st, index, delta, shift);
+    }
     if shift && index == 10 {
         return bank_step(st, delta, 128);
     }
@@ -5748,7 +5834,217 @@ fn card_step(st: &TimeState, index: usize, delta: i32) -> Result<TimeAction, Str
     if let Some((track, slot, c)) = focused_audio(st) {
         return audio_step(st, track, slot, c, index, delta, false);
     }
+    if focused_loop(st).is_some() {
+        return loop_step(st, index, delta, false);
+    }
     settings_step(st, index, delta)
+}
+
+/// The focused clip, if it is a loop cell whose loop is in the looper
+/// (5d.4c): its cell, the clip and its loop's facts.
+pub fn focused_loop(st: &TimeState) -> Option<(usize, usize, &ClipInfo, LoopFacts)> {
+    let (track, slot) = st.focus()?;
+    let c = st.clip(track, slot)?;
+    let facts = *st.loops.loops.get(st.loop_slot(c)?)?;
+    Some((track, slot, c, facts))
+}
+
+/// A loop cell's card rows (audio tracks 5d.4c, board 5b): its length,
+/// Tempo and Until ready ("—", faint, on Repitch), Mode, Launch, Follow
+/// and After as a note clip's, and its loop's level.
+fn loop_rows(st: &TimeState) -> Vec<OptionRow> {
+    let Some((_, _, c, f)) = focused_loop(st) else {
+        return Vec::new();
+    };
+    let notes = card_rows(c.length, c.settings);
+    let shared = |k: usize| {
+        notes
+            .get(LOOP_AS_NOTES[k - 3])
+            .map_or_else(String::new, |r| r.value.clone())
+    };
+    let stretch = f.tempo.follow == mpfree_seq::FollowTempo::Stretch;
+    let values = [
+        bars_beats(c.length, st.transport.meter),
+        tempo_word(f.tempo.follow).to_string(),
+        if stretch {
+            until_word(f.tempo.keep_pitch)
+        } else {
+            "—"
+        }
+        .to_string(),
+        shared(3),
+        shared(4),
+        shared(5),
+        shared(6),
+        gain_words(f.level),
+    ];
+    LOOP_CLIP_ROWS
+        .iter()
+        .zip(values)
+        .enumerate()
+        .map(|(k, (name, value))| OptionRow {
+            name: name.to_string(),
+            // Its length is its loop's bars, set on the Looper tab.
+            faint: k == 0 || (k == LOOP_UNTIL && !stretch),
+            value,
+            ..OptionRow::default()
+        })
+        .collect()
+}
+
+/// What a step of a loop cell's card row `index` asks for, or why it
+/// asks for nothing (5d.4c). Its length is its loop's bars (the Looper
+/// tab's ½ and × 2); Tempo steps Repitch and Stretch, keeping Until
+/// ready; Gain steps its loop's level 0.5 dB (SHIFT 0.1), off under -60
+/// dB, up to +6 dB.
+fn loop_step(st: &TimeState, index: usize, delta: i32, shift: bool) -> Result<TimeAction, String> {
+    use mpfree_seq::FollowTempo as F;
+    let (_, _, c, f) = focused_loop(st).ok_or("No loop to set")?;
+    let id = c.loop_id.map_or(0, |i| i.0);
+    let d = delta.signum();
+    let set = |set: LoopSet| Ok(TimeAction::LoopCard { id, set });
+    match index {
+        0 => Err(format!(
+            "{}'s length is its loop's bars: the Looper tab's ½ and × 2 change them",
+            c.name
+        )),
+        LOOP_TEMPO => {
+            let at = LOOP_TEMPOS.iter().position(|&t| t == f.tempo.follow);
+            let next = match at {
+                Some(i) => (i as i32 + d).clamp(0, LOOP_TEMPOS.len() as i32 - 1) as usize,
+                None if d < 0 => 0,
+                None => LOOP_TEMPOS.len() - 1,
+            };
+            if Some(next) == at {
+                return Err(if d < 0 {
+                    format!("{}'s Tempo is Repitch: its first (a loop has no Off, it is as long as its bars)", c.name)
+                } else {
+                    format!("{}'s Tempo is Stretch: its last", c.name)
+                });
+            }
+            set(LoopSet::Tempo(LOOP_TEMPOS[next], f.tempo.keep_pitch))
+        }
+        LOOP_UNTIL => {
+            if f.tempo.follow != F::Stretch {
+                return Err(
+                    "Until ready is what Stretch does while its copy is made: set Tempo to Stretch first"
+                        .into(),
+                );
+            }
+            let to = d > 0;
+            if to == f.tempo.keep_pitch {
+                return Err(format!(
+                    "{}'s Until ready is {} already: {}",
+                    c.name,
+                    until_word(to),
+                    if to { "its last" } else { "its first" }
+                ));
+            }
+            set(LoopSet::Tempo(F::Stretch, to))
+        }
+        3..=6 => settings_step(st, LOOP_AS_NOTES[index - 3], delta),
+        LOOP_GAIN => {
+            let step = if shift { 0.1 } else { 0.5 };
+            let db = gain_db(f.level);
+            if d < 0 && f.level <= 0.0 {
+                return Err(format!("{}'s gain is off already", c.name));
+            }
+            if d > 0 && db >= LOOP_LEVEL_MAX_DB - 0.01 {
+                return Err(format!("{}'s gain is at its most, +6 dB", c.name));
+            }
+            let from = if f.level <= 0.0 {
+                AUDIO_GAIN_FLOOR_DB
+            } else {
+                db
+            };
+            let next = (((from / step).round() + d as f32) * step).min(LOOP_LEVEL_MAX_DB);
+            let level = if next <= AUDIO_GAIN_FLOOR_DB {
+                0.0
+            } else {
+                10f32.powf(next / 20.0)
+            };
+            set(LoopSet::Level(level))
+        }
+        _ => Err(String::new()),
+    }
+}
+
+/// A loop cell's card's two lines (5d.4c, board 5b): the tempo it was
+/// recorded at over what its Tempo does with it at the tempo now, or its
+/// copy being made. A loop's tempo is the song's when it was recorded, so
+/// there is nothing to pick or set.
+fn loop_note(st: &TimeState) -> Option<OptionNote> {
+    use mpfree_seq::FollowTempo as F;
+    let (_, _, _, f) = focused_loop(st)?;
+    let t = f.tempo;
+    if t.made_at <= 0.0 {
+        return None;
+    }
+    let now = t.free.unwrap_or(st.transport.bpm);
+    let lead = format!("Recorded at {} BPM", tempo_short(t.made_at));
+    let note = |lead: String, lead_tone, rest: String, rest_tone| OptionNote {
+        lead,
+        rest,
+        lead_tone,
+        rest_tone,
+        ..OptionNote::default()
+    };
+    let sped = t.frames as f64;
+    if now <= 0.0 || (sped * t.made_at / now - sped).abs() <= 1.0 {
+        let whose = if t.free.is_some() {
+            "its free clock's tempo"
+        } else {
+            "the song's tempo"
+        };
+        return Some(note(
+            format!("{lead},"),
+            NoteTone::Plain,
+            whose.into(),
+            NoteTone::Dim,
+        ));
+    }
+    let at = tempo_short(now);
+    if t.follow != F::Stretch {
+        return Some(note(
+            lead,
+            NoteTone::Plain,
+            format!("Repitch: {}", semitones_words(&[t.made_at], now, false)),
+            NoteTone::Good,
+        ));
+    }
+    let meanwhile = if t.keep_pitch {
+        "Waits for its copy".to_string()
+    } else {
+        format!(
+            "Repitch for now: {}",
+            semitones_words(&[t.made_at], now, true)
+        )
+    };
+    let (making, progress) = match t.copy {
+        CopyState::Ready | CopyState::None => {
+            return Some(note(
+                lead,
+                NoteTone::Plain,
+                format!("Stretch: the same pitch at {at}"),
+                NoteTone::Good,
+            ))
+        }
+        CopyState::Making(p) => (
+            format!("Making its copy: {} %", (p * 100.0).floor() as u32),
+            Some(p),
+        ),
+        CopyState::Waiting => ("Making its copy: 0 %".to_string(), Some(0.0)),
+        CopyState::Unmade => ("No room for its copy".to_string(), None),
+    };
+    let tone = if progress.is_some() {
+        NoteTone::Accent
+    } else {
+        NoteTone::Warn
+    };
+    Some(OptionNote {
+        progress,
+        ..note(making, tone, meanwhile, NoteTone::Warn)
+    })
 }
 
 /// The focused clip, if it is an audio clip: its cell and facts.
@@ -6185,6 +6481,9 @@ fn from_length_button(st: &TimeState) -> Option<OptionButton> {
 /// several tempos). None for a note clip.
 pub fn card_note(st: &TimeState) -> Option<OptionNote> {
     use mpfree_seq::FollowTempo as F;
+    if focused_loop(st).is_some() {
+        return loop_note(st);
+    }
     let (_, _, c) = focused_audio(st)?;
     let a = c.audio.as_ref()?;
     let now = st.transport.bpm;
@@ -14006,6 +14305,194 @@ mod tests {
         let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
         page.update(&mut ui, &st);
         assert_eq!(page.first_track, GRID_COLS);
+    }
+
+    /// Audio tracks 5d.4c (board 5b): a loop cell's Clip tab. Its length
+    /// is its loop's bars (faint: the Looper tab sets them); Tempo steps
+    /// Repitch and Stretch (no Off) and Until ready on time and keep pitch
+    /// ("—", faint, on Repitch), both its loop's setting by the loop's
+    /// lasting id; Mode, Launch, Follow and After step as a note clip's;
+    /// Gain is its loop's level, up to +6 dB. The foot says the tempo it
+    /// was recorded at and what Tempo does with it at the tempo now, or
+    /// its copy being made.
+    #[test]
+    fn a_loop_cells_card_sets_its_loops_tempo_and_gain() {
+        use mpfree_seq::FollowTempo as F;
+        let mut st = state();
+        st.tracks[2].audio = true;
+        {
+            let c = st.tracks[2].slots[0].as_mut().unwrap();
+            c.loop_id = Some(mpfree_seq::LoopId(70));
+            c.notes = 0;
+        }
+        st.loops.ids[3] = 70;
+        st.loops.in_use = 4;
+        st.transport.bpm = 120.0;
+        st.loops.loops[3].level = 1.0;
+        st.loops.loops[3].tempo = LoopTempoFacts {
+            follow: F::Stretch,
+            made_at: 120.0,
+            frames: 192_000,
+            ..LoopTempoFacts::default()
+        };
+        assert_eq!(focused_loop(&st).map(|f| (f.0, f.1)), Some((2, 0)));
+        assert!(focused_audio(&st).is_none());
+        let name = st.clip(2, 0).unwrap().name.clone();
+        let rows = clip_rows(&st);
+        let notes = card_rows(2 * BAR, st.clip(2, 0).unwrap().settings);
+        let got: Vec<(&str, &str, bool)> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.value.as_str(), r.faint))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Length", "2 bars", true),
+                ("Tempo", "Stretch", false),
+                ("Until ready", "on time", false),
+                ("Mode", notes[8].value.as_str(), false),
+                ("Launch", notes[7].value.as_str(), false),
+                ("Follow", notes[5].value.as_str(), false),
+                ("After", notes[6].value.as_str(), false),
+                ("Gain", "0.0 dB", false),
+            ]
+        );
+        assert_eq!(clip_card_row_hint(&st, LOOP_TEMPO), LOOP_CARD_HINT);
+        assert!(card_buttons(&st).is_empty(), "its foot has no buttons");
+        let step = |st: &TimeState, index, delta, shift| card_action(st, index, delta, shift);
+        let set = |set| Ok(TimeAction::LoopCard { id: 70, set });
+        // Length: its loop's bars, with why.
+        assert_eq!(
+            step(&st, 0, 1, false),
+            Err(format!(
+                "{name}'s length is its loop's bars: the Looper tab's ½ and × 2 change them"
+            ))
+        );
+        // Tempo: Repitch and Stretch, keeping Until ready; no Off.
+        assert_eq!(
+            step(&st, LOOP_TEMPO, -1, false),
+            set(LoopSet::Tempo(F::Repitch, false))
+        );
+        assert_eq!(
+            step(&st, LOOP_TEMPO, 1, false),
+            Err(format!("{name}'s Tempo is Stretch: its last"))
+        );
+        // Until ready: on time, then keep pitch.
+        assert_eq!(
+            step(&st, LOOP_UNTIL, 1, false),
+            set(LoopSet::Tempo(F::Stretch, true))
+        );
+        assert_eq!(
+            step(&st, LOOP_UNTIL, -1, false),
+            Err(format!(
+                "{name}'s Until ready is on time already: its first"
+            ))
+        );
+        // Mode, Launch, Follow and After step as a note clip's rows.
+        for (k, n) in [(3, 8), (4, 7), (5, 5), (6, 6)] {
+            assert_eq!(step(&st, k, 1, false), settings_step(&st, n, 1), "row {k}");
+        }
+        // Gain: its loop's level, 0.5 dB a step (SHIFT 0.1), to +6 dB.
+        let Ok(TimeAction::LoopCard {
+            set: LoopSet::Level(up),
+            ..
+        }) = step(&st, LOOP_GAIN, 1, false)
+        else {
+            panic!("Gain asks for the loop's level");
+        };
+        assert!((gain_db(up) - 0.5).abs() < 1e-4, "{up}");
+        let Ok(TimeAction::LoopCard {
+            set: LoopSet::Level(fine),
+            ..
+        }) = step(&st, LOOP_GAIN, -1, true)
+        else {
+            panic!("SHIFT + Gain asks for the loop's level");
+        };
+        assert!((gain_db(fine) + 0.1).abs() < 1e-4, "{fine}");
+        st.loops.loops[3].level = 2.0;
+        assert_eq!(
+            step(&st, LOOP_GAIN, 1, false),
+            Err(format!("{name}'s gain is at its most, +6 dB"))
+        );
+        st.loops.loops[3].level = 0.0;
+        assert_eq!(
+            step(&st, LOOP_GAIN, -1, false),
+            Err(format!("{name}'s gain is off already"))
+        );
+        st.loops.loops[3].level = 1.0;
+        // The foot at its own tempo: nothing to do.
+        let foot = |st: &TimeState| {
+            let n = card_note(st).expect("a loop cell's card has a foot");
+            (n.lead, n.rest, n.lead_tone, n.rest_tone, n.progress)
+        };
+        assert_eq!(
+            foot(&st),
+            (
+                "Recorded at 120 BPM,".to_string(),
+                "the song's tempo".to_string(),
+                NoteTone::Plain,
+                NoteTone::Dim,
+                None
+            )
+        );
+        // At 92, its copy in: the same pitch.
+        st.transport.bpm = 92.0;
+        st.loops.loops[3].tempo.copy = CopyState::Ready;
+        assert_eq!(
+            foot(&st),
+            (
+                "Recorded at 120 BPM".to_string(),
+                "Stretch: the same pitch at 92".to_string(),
+                NoteTone::Plain,
+                NoteTone::Good,
+                None
+            )
+        );
+        // Its copy being made: like tape meanwhile, on time; waiting for
+        // it, keep pitch; no room for it.
+        st.loops.loops[3].tempo.copy = CopyState::Making(0.4);
+        assert_eq!(
+            foot(&st),
+            (
+                "Making its copy: 40 %".to_string(),
+                "Repitch for now: 4.6 down".to_string(),
+                NoteTone::Accent,
+                NoteTone::Warn,
+                Some(0.4)
+            )
+        );
+        st.loops.loops[3].tempo.keep_pitch = true;
+        assert_eq!(foot(&st).1, "Waits for its copy");
+        st.loops.loops[3].tempo.copy = CopyState::Unmade;
+        let (lead, _, tone, _, progress) = foot(&st);
+        assert_eq!(
+            (lead.as_str(), tone, progress),
+            ("No room for its copy", NoteTone::Warn, None)
+        );
+        // On Repitch: the semitones; Until ready is faint, with why.
+        st.loops.loops[3].tempo.follow = F::Repitch;
+        assert_eq!(foot(&st).1, "Repitch: 4.6 semitones down");
+        let rows = clip_rows(&st);
+        assert_eq!(
+            (rows[LOOP_UNTIL].value.as_str(), rows[LOOP_UNTIL].faint),
+            ("—", true)
+        );
+        assert_eq!(
+            step(&st, LOOP_UNTIL, 1, false),
+            Err(
+                "Until ready is what Stretch does while its copy is made: set Tempo to Stretch first"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            step(&st, LOOP_TEMPO, -1, false),
+            Err(format!(
+                "{name}'s Tempo is Repitch: its first (a loop has no Off, it is as long as its bars)"
+            ))
+        );
+        // A free loop goes by its free clock's tempo.
+        st.loops.loops[3].tempo.free = Some(120.0);
+        assert_eq!(foot(&st).1, "its free clock's tempo");
     }
 
     /// Board 4 (phase 5c.3): a song region's Tempo card says its take,

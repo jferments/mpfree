@@ -484,6 +484,12 @@ impl Desk<'_> {
                     fx.extend(arm_loop_cell(app, time, tracks, looper, mix, out, cell));
                     return None;
                 }
+                // A loop cell's Clip tab (5d.4c): its Tempo, Until ready
+                // and Gain are its loop's.
+                if let mpfree_time_ui::TimeAction::LoopCard { id, set } = a {
+                    fx.extend(loop_card(looper, id, set));
+                    return None;
+                }
                 // SHIFT + an audio track's loop cell dropped on another
                 // audio track: a new loop, a copy of its audio (phase 4b).
                 if let mpfree_time_ui::TimeAction::DropClip {
@@ -2242,6 +2248,46 @@ pub fn perform_pad_held(action: crate::perform_pads::PadAction) -> (Vec<app::Eff
 /// loop picked for it and the looper set to record the track's input.
 /// With no loop free, the memory full or a take recording, it says why
 /// and arms nothing.
+/// A loop cell's Clip tab (audio tracks 5d.4c, board 5b): its Tempo,
+/// Until ready and Gain are its loop's own, which the Looper tab's Tempo
+/// chip and level show too. A tempo change on a loop that plays is a step
+/// of its history, which UNDO takes back; the hint line says what it does.
+fn loop_card(
+    looper: &looping::LoopHost,
+    id: u128,
+    set: mpfree_time_ui::view::LoopSet,
+) -> Vec<app::Effect> {
+    use mpfree_looper::{LoopTempo, TempoFollow};
+    use mpfree_time_ui::view::LoopSet;
+    let Some(n) = looper.slot_of(id) else {
+        return vec![app::Effect::Tell(
+            "This loop cell's loop is not in the looper: nothing changed".to_string(),
+        )];
+    };
+    match set {
+        LoopSet::Tempo(follow, keep_pitch) => {
+            let follow = match follow {
+                mpfree_seq::FollowTempo::Repitch => TempoFollow::Repitch,
+                _ => TempoFollow::Stretch,
+            };
+            let was = looper.looper.loop_status(n).map(|s| s.tempo.follow);
+            let told = if was == Some(follow) {
+                crate::looper_page::until_told(n, keep_pitch)
+            } else {
+                crate::looper_page::tempo_told(n, follow)
+            };
+            vec![
+                app::Effect::Looper(looping::LoopAction::Tempo(
+                    n,
+                    LoopTempo { follow, keep_pitch },
+                )),
+                app::Effect::Tell(told),
+            ]
+        }
+        LoopSet::Level(v) => vec![app::Effect::Looper(looping::LoopAction::Level(n, v))],
+    }
+}
+
 fn arm_loop_cell(
     app: &mut app::App,
     time: &mut time::TimeHost,

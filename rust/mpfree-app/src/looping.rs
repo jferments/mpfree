@@ -391,6 +391,9 @@ pub enum LoopAction {
     /// Loop `n`'s level (0 to 2, 1 as recorded), without picking it: the
     /// Looper tab's Q-Links and a ring held while the wheel turns.
     Level(usize, f32),
+    /// Loop `n`'s tempo setting, without picking it: its cell's Clip tab
+    /// (5d.4c, [`LoopHost::set_tempo_of`]).
+    Tempo(usize, mpfree_looper::LoopTempo),
     /// Records from the other loops (Records from: Loops) or the input:
     /// Record on an empty loop resamples ([`LoopHost::resample`]).
     RecordLoops(bool),

@@ -3170,7 +3170,9 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
     if ringed && inner.h >= RING + 20 {
         let color = match cell.state {
             CellState::Recording => t.bad,
-            _ if cell.looped => base,
+            // In its track's colour, made to read on the cell's fill (a
+            // purple track's playing loop cell).
+            _ if cell.looped => t.readable(base, fill),
             _ => t.good,
         };
         ring(
@@ -3369,7 +3371,9 @@ fn paint_compact(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color, fill:
     if ringed {
         let color = match cell.state {
             CellState::Recording => t.bad,
-            _ if cell.looped => base,
+            // In its track's colour, made to read on the cell's fill (a
+            // purple track's playing loop cell).
+            _ if cell.looped => t.readable(base, fill),
             _ => t.good,
         };
         ring(

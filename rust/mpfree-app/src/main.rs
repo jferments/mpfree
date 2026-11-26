@@ -9003,6 +9003,10 @@ fn looper_action(
             out.note(&looper.set_level(n, level));
             Vec::new()
         }
+        looping::LoopAction::Tempo(n, t) => {
+            out.note(&looper.set_tempo_of(n, t));
+            Vec::new()
+        }
         looping::LoopAction::RecordLoops(on) => {
             looper.resample = on;
             out.note(&format!(

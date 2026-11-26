@@ -1206,6 +1206,10 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
         f.wave = *w;
         // A closed layer not on the stick yet (4c.3): the cell's amber dot.
         f.writing = v.unsaved[n];
+        // Its Clip tab (5d.4c, board 5b): how it follows the tempo, its
+        // copy, and its level as Gain.
+        f.tempo = loop_tempo_facts(v, n);
+        f.level = s.level;
     }
     info.in_use = v.loops.iter().filter(|s| s.phase != Phase::Empty).count();
     info.waiting = v.loops.iter().any(|s| s.phase == Phase::Armed);
@@ -1216,6 +1220,47 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
         .checked_div(m.capacity)
         .map_or(0, |p| p.min(100) as u8);
     info
+}
+
+/// How loop `n` follows the tempo, for its cell's Clip tab (5d.4c): its
+/// setting, the tempo it was made at (at its speed), whether it plays on a
+/// free clock's tempo, and where its copy at the tempo stands, as the
+/// Looper tab's Tempo chip says it ([`crate::looper_page::tempo_chip`]).
+fn loop_tempo_facts(
+    v: &crate::looping::LooperView,
+    n: usize,
+) -> mpfree_time_ui::view::LoopTempoFacts {
+    use mpfree_audiotracks::copying::CopyState;
+    use mpfree_looper::{Clock, Phase, TempoFollow};
+    use mpfree_seq::FollowTempo;
+    let s = &v.loops[n];
+    let mut f = mpfree_time_ui::view::LoopTempoFacts {
+        follow: match s.tempo.follow {
+            TempoFollow::Stretch => FollowTempo::Stretch,
+            TempoFollow::Repitch => FollowTempo::Repitch,
+        },
+        keep_pitch: s.tempo.keep_pitch,
+        ..Default::default()
+    };
+    if !matches!(s.phase, Phase::Playing | Phase::Overdubbing) || s.frames == 0 || s.ticks <= 0 {
+        return f;
+    }
+    let sped = (s.frames as f64 * 2f64.powi(-i32::from(s.rate))).round() as i64;
+    f.made_at = crate::looper_page::bpm_of(s.ticks, sped, v.rate);
+    f.frames = sped.max(0) as u64;
+    f.free = (s.clock == Clock::Free)
+        .then(|| v.free.map(|c| c.bpm))
+        .flatten();
+    f.copy = match s.tempo.follow {
+        TempoFollow::Repitch => CopyState::None,
+        TempoFollow::Stretch if s.printed => CopyState::Ready,
+        TempoFollow::Stretch => match v.copy_making {
+            Some((m, p)) if m == n => CopyState::Making(p),
+            _ if v.copy_no_room[n] => CopyState::Unmade,
+            _ => CopyState::Waiting,
+        },
+    };
+    f
 }
 
 /// What the Sample and Pads pages' hint depends on ([`Player::sample_after`]):
@@ -27202,6 +27247,36 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             out.push(("clips-loops", p));
         }
         Err(e) => eprintln!("clips-loops sample: {e}"),
+    }
+    // A loop cell's Clip tab (audio tracks 5d.4c, board 5b): Vocal armed
+    // by its own arm, its row 2 cell Loop 1, 2 bars recorded at 120 BPM,
+    // played at 92 on Stretch from its copy.
+    match mpfree_time_ui::sample::loops_playing() {
+        Ok(s) => {
+            use mpfree_looper::Phase;
+            let mut p = quiet_player(fonts());
+            let mut v = crate::looping::LooperView::default();
+            let rate = v.rate as usize;
+            let l = &mut v.loops[0];
+            l.phase = Phase::Playing;
+            l.layers = 2;
+            l.level = 1.0;
+            l.ticks = 8 * i64::from(mpfree_transport::time::PPQ);
+            l.frames = 4 * rate;
+            l.printed = true;
+            v.ids[0] = 1;
+            p.apply(ToUi::Looper(Box::new(v)));
+            let mut st = s.state();
+            st.audio_focus = Some(3);
+            st.transport.bpm = 92.0;
+            p.apply(ToUi::Time(Box::new(st)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.clip_card = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-loop-card", p));
+        }
+        Err(e) => eprintln!("arrange-clips-loop-card sample: {e}"),
     }
     // A 24-track project (up to 128, Jay 14 Nov): the grid follows the
     // armed track to its page, tracks 9-16 with Keys 2... armed, then the

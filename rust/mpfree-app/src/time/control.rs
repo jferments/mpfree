@@ -5059,6 +5059,9 @@ impl TimeControl {
             // The Make a phrase sheet is the arp's: the app opens it
             // (desk.rs), and nothing here changes.
             TimeAction::MakePhrase { .. } => Ok(String::new()),
+            // A loop cell's Clip tab sets its loop, in the looper (desk.rs,
+            // 5d.4c): nothing of the song changes.
+            TimeAction::LoopCard { .. } => Ok(String::new()),
             TimeAction::MakeStyle { track, slot } => self.make_style(track, slot),
             TimeAction::Style(s) => self.style_action(s),
             TimeAction::Convert { track, slot } => self.convert(track, slot),

@@ -1359,6 +1359,107 @@ mod looper {
         });
     }
 
+    /// A loop cell's Clip tab (audio tracks 5d.4c, board 5b) sets its
+    /// loop, found by the loop's lasting id, whichever loop is picked: its
+    /// Tempo and Until ready are a step of the loop's history, said on the
+    /// hint line and in the log, that UNDO takes back; its Gain is the
+    /// loop's level. The card reads the loop's setting, the tempo it was
+    /// recorded at and its level back from the looper.
+    #[test]
+    fn a_loop_cells_clip_tab_sets_its_loops_tempo_and_level() {
+        use crate::gui::FromUi;
+        use mpfree_looper::{Step, TempoFollow};
+        use mpfree_seq::FollowTempo;
+        use mpfree_time_ui::view::LoopSet;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let mut s = Session::new();
+            s.make_sounds();
+            s.arm_loop().settle();
+            s.button("REC").button("PLAY");
+            until_phase(&mut s, Phase::Recording, 3.0);
+            s.pad(0, 120, 0.3);
+            s.run_for(1.7);
+            s.button("REC");
+            until_phase(&mut s, Phase::Playing, 6.0);
+            s.run_for(0.3);
+            let id = s
+                .time
+                .project()
+                .clip(8, 0)
+                .and_then(|c| c.loop_id())
+                .expect("Loop 1's cell on Audio 1")
+                .0;
+            let facts = |s: &Session| s.screen.time.loops.loops[0];
+            let f = facts(&s);
+            assert_eq!(
+                (f.tempo.follow, f.tempo.keep_pitch, f.level),
+                (FollowTempo::Stretch, false, 1.0)
+            );
+            assert!(
+                (f.tempo.made_at - s.time.info().bpm).abs() < 0.5,
+                "recorded at the song's tempo: {f:?}"
+            );
+            // Another loop picked: the card still sets loop 1, and loop 2
+            // stays picked.
+            s.looper.select(1);
+            s.run_for(0.1);
+            let card = |s: &mut Session, set| {
+                s.route(FromUi::Time(TimeAction::LoopCard { id, set }));
+                s.run_for(0.1);
+            };
+            let loop1 = |s: &Session| s.looper.looper.loop_status(0).unwrap();
+            card(&mut s, LoopSet::Tempo(FollowTempo::Repitch, false));
+            assert_eq!(
+                s.hint(),
+                "Loop 1: Repitch plays it faster and higher at another tempo, like tape   \u{b7}   UNDO goes back"
+            );
+            assert!(s.until_said(
+                "looper: loop 1 tempo: Repitch, like tape: its pitch goes with the tempo",
+                1.0
+            ));
+            assert_eq!(loop1(&s).tempo.follow, TempoFollow::Repitch);
+            assert_eq!(s.looper.looper.selected(), 1);
+            assert_eq!(facts(&s).tempo.follow, FollowTempo::Repitch);
+            // Back to Stretch, then Until ready keep pitch.
+            card(&mut s, LoopSet::Tempo(FollowTempo::Stretch, false));
+            card(&mut s, LoopSet::Tempo(FollowTempo::Stretch, true));
+            assert_eq!(
+                s.hint(),
+                "Loop 1: Until ready keep pitch: its copy comes in the moment it is ready   \u{b7}   UNDO goes back"
+            );
+            assert!(loop1(&s).tempo.keep_pitch);
+            assert!(facts(&s).tempo.keep_pitch);
+            // Each is a step of loop 1's history.
+            s.looper.select(0);
+            s.run_for(0.1);
+            let tempos = steps(&s)
+                .iter()
+                .filter(|st| matches!(st, Step::Tempo(_)))
+                .count();
+            assert_eq!(tempos, 3, "{:?}", steps(&s));
+            // UNDO takes the last back.
+            s.button("UNDO");
+            let start = std::time::Instant::now();
+            while loop1(&s).tempo.keep_pitch {
+                assert!(start.elapsed().as_secs() < 5, "UNDO left keep pitch");
+                s.run_periods(1);
+            }
+            assert!(s.until_said(
+                "looper: Undo: Tempo \u{b7} Stretch, keep pitch taken back",
+                1.0
+            ));
+            // Gain: the loop's level.
+            s.looper.select(1);
+            card(&mut s, LoopSet::Level(0.5));
+            assert!(s.until_said("looper: loop 1 level -6.0 dB", 1.0));
+            assert_eq!(loop1(&s).level, 0.5);
+            assert_eq!(s.looper.looper.selected(), 1);
+            assert_eq!(facts(&s).level, 0.5);
+            s.button("STOP");
+        });
+    }
+
     /// A finger on loop `n`'s ring for `seconds`, then lifted.
     fn hold_ring(s: &mut Session, n: usize, seconds: f64) {
         let ring = at(s, "ldeck", "ring", n).rect;

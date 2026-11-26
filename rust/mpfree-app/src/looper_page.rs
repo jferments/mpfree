@@ -2138,8 +2138,20 @@ pub(crate) fn tempo_told(n: usize, to: mpfree_looper::TempoFollow) -> String {
     format!("Loop {}: {does}   ·   UNDO goes back", n + 1)
 }
 
+/// What a loop cell's Clip tab's Until ready says when it changes
+/// (5d.4c, board 5b): what Stretch does with loop `n` while its copy at
+/// the tempo is made.
+pub(crate) fn until_told(n: usize, keep_pitch: bool) -> String {
+    let does = if keep_pitch {
+        "Until ready keep pitch: its copy comes in the moment it is ready"
+    } else {
+        "Until ready on time: like tape on the bars, its copy from its loop point"
+    };
+    format!("Loop {}: {does}   ·   UNDO goes back", n + 1)
+}
+
 /// The tempo at which `ticks` of the song last `frames`.
-fn bpm_of(ticks: i64, frames: i64, rate: u32) -> f64 {
+pub(crate) fn bpm_of(ticks: i64, frames: i64, rate: u32) -> f64 {
     60.0 * f64::from(rate) * ticks as f64
         / (f64::from(mpfree_transport::time::PPQ) * frames.max(1) as f64)
 }

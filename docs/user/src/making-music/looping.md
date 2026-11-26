@@ -441,6 +441,24 @@ A project opens with nothing launched, as its clips do: tap a loop's cell, or it
 
 With a loop's cell picked, **REC** and **OVERDUB** add a layer to it ("REC → Vox loop · overdub"). One loop records at a time: REC on another armed cell while a loop's first pass records closes that loop on the bar line and starts the new one, and the chip says so first, in amber ("REC → Bass · row 2 · closes Vocal's loop"). With all eight loops in cells, REC into an empty cell is refused ("REC: 8 loops · clear one"): clear a loop on the Looper tab first. With song mode on, REC records takes on the song instead of a loop (see [Recording audio tracks](audio-tracks.md)).
 
+### A loop's cell on the Clip tab
+
+Arm the loop's audio track and its cell shows on the **Clip** tab beside the grid, with what the loop does at another tempo. Its rows are the loop's own, so the Looper tab shows the same:
+
+| Row | What it does |
+| --- | --- |
+| **Length** | The loop's length in bars, faint: change it on the Looper tab with **½** and **× 2**. |
+| **Tempo** | **Stretch** (what a new loop starts on) keeps its pitch at another tempo, from a copy MPFree makes in the background. **Repitch** plays it faster and higher, or slower and lower, like tape. A loop has no Off: it is as long as its bars. |
+| **Until ready** | Only with **Stretch** (otherwise "—"): what the loop does while its copy for a new tempo is made. **on time** (the default) plays it like tape, on the bars, and takes the copy at the loop's start. **keep pitch** takes the copy the moment it is ready. |
+| **Mode**, **Launch**, **Follow**, **After** | As for any clip. |
+| **Gain** | The loop's level, from off to +6 dB, the same level as its ring's on the Looper tab. |
+
+A change of Tempo or Until ready on a loop that plays is a step of its undo history ("Tempo · Repitch"): **UNDO** takes it back. The bottom line says what the setting you picked does.
+
+Under the rows, the card says the tempo you recorded the loop at and what its Tempo does with it now: "Recorded at 120 BPM" over "Stretch: the same pitch at 92" or "Repitch: 4.6 semitones down". While its copy is made it says "Making its copy: 40 %" over what it plays meanwhile, with a line filling under it; "No room for its copy" means MPFree has no room left for it, and the loop plays like tape ([when something goes wrong](../reference/when-something-goes-wrong.md)).
+
+{{shot: arrange-clips-loop-card | Vocal's Loop 1 on the Clip tab: recorded at 120 BPM, playing at 92 on Stretch, at its own pitch from its copy.}}
+
 ### A loop recorded with no cell
 
 A loop you record on the Looper tab or Play's loop row, or with [Capture](#capture-keep-what-you-just-played), finds a cell by itself when its first pass closes, and plays on there with no jump:
