@@ -37,6 +37,22 @@ impl PaintCx<'_> {
         self.fonts.measure(font, px, s)
     }
 
+    /// One line turned a quarter clockwise in the tall `r`, reading down
+    /// ([`Fonts::draw_down_in`]): a folded column's name.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_down(
+        &mut self,
+        font: FontId,
+        px: f32,
+        r: Rect,
+        align: Align,
+        color: Color,
+        s: &str,
+    ) -> i32 {
+        self.fonts
+            .draw_down_in(self.canvas, font, px, r, align, color, s)
+    }
+
     /// A panel: the theme's surface with its corner radius.
     pub fn panel(&mut self, r: Rect) {
         self.canvas

@@ -711,6 +711,10 @@ pub struct ClipGrid {
     /// gives `Toggle(slots + `[`CAPTURE`]`)`, and is faint while this is
     /// off.
     pub can_capture: bool,
+    /// The scenes' names by row (the scene card's; empty where a row has
+    /// none): Perform's scene buttons show them under the row's number,
+    /// "Scene 3" where there is none (A8).
+    pub scene_names: Vec<String>,
     /// An audio track's input list is open over the grid (phase 4, board
     /// 4; [`crate::inputs`]): the grid is veiled but for this track's
     /// column head, outlined, and a touch anywhere on it gives
@@ -798,6 +802,7 @@ struct Drawn {
     banks: Vec<bool>,
     pad_window: Option<(usize, usize)>,
     can_capture: bool,
+    scene_names: Vec<String>,
 }
 
 /// `Toggle(slots + ADD_TRACK)`: "+ Track".
@@ -992,12 +997,20 @@ pub fn rec_song_pill(cx: &mut PaintCx, r: Rect, on: bool) {
 }
 /// The scene buttons' column: each row's number launches the row.
 const LABEL_W: i32 = 48;
+/// Perform's scene buttons (the touch usability plan's A8): the row's
+/// number large, ▶, and the scene's name under it.
+pub const LABEL_W_PERFORM: i32 = 96;
 const HEAD_H: i32 = 28;
 const HEAD_SOUND_H: i32 = 44;
 /// A tap on track `t`'s sound line, under its name, gives
 /// `Tab(SOUND_TAP + t)`.
 pub const SOUND_TAP: usize = 1 << 16;
 const CELL_GAP: i32 = 6;
+/// Perform's gap between columns where the cells stay this wide with it
+/// ([`PERFORM_GAP_MIN_W`]): the Record column folded. A finger landing in
+/// it does nothing (A8).
+const PERFORM_GAP: i32 = 12;
+const PERFORM_GAP_MIN_W: i32 = 100;
 /// Perform's big rows: five in view on the MPC's screen.
 pub const ROW_MIN_H: i32 = 76;
 /// Make's compact rows: eight in view, a name and a length each.
@@ -1011,6 +1024,11 @@ const COMPACT_H: i32 = 64;
 
 struct Geo {
     body: Rect,
+    /// The scene buttons' width: 48, or Perform's 96.
+    label_w: i32,
+    /// The gap between columns (and between the scene buttons and the
+    /// first): 6, or Perform's 12 where the cells stay wide enough.
+    gap: i32,
     x0: i32,
     col_w: i32,
     cells_y: i32,
@@ -1041,11 +1059,11 @@ impl Geo {
         Some(Rect::new(self.body.x, y, self.body.w, h))
     }
 
-    /// The row in view at height `y` (with the gap under it), if any: none
-    /// over the strip.
+    /// The row in view at height `y`, if any: the gaps split at their
+    /// middle between the rows either side (A8); none over the strip.
     fn row_at(&self, y: i32) -> Option<usize> {
         (0..self.rows).find(|&k| {
-            let top = self.row_top(k);
+            let top = self.row_top(k) - CELL_GAP / 2;
             y >= top && y < top + self.row_h + CELL_GAP
         })
     }
@@ -1117,6 +1135,7 @@ impl ClipGrid {
             banks: Vec::new(),
             pad_window: None,
             can_capture: false,
+            scene_names: Vec::new(),
             veil: None,
             drawn: RefCell::new(None),
             press: Vec::new(),
@@ -1132,7 +1151,8 @@ impl ClipGrid {
         if x < g.x0 || y < g.cells_y || x >= g.body.right() || y >= g.body.bottom() {
             return None;
         }
-        let c = ((x - g.x0) / (g.col_w + CELL_GAP)) as usize;
+        // A gap splits at its middle between the cells either side (A8).
+        let c = ((x - g.x0 + g.gap / 2) / (g.col_w + g.gap)) as usize;
         let row = g.row_at(y)?;
         let (track, slot) = (self.first_track + c, self.first_row + row);
         (c < GRID_COLS && track < self.tracks.len() && row < g.rows && slot < self.slots)
@@ -1276,7 +1296,7 @@ impl ClipGrid {
                     None => gr.at.1 - g.row_h / 2,
                 };
                 let y0 = y0.clamp(lo, hi.max(lo));
-                let b = Rect::new(g.body.x + 8, y0, LABEL_W, g.row_h);
+                let b = Rect::new(g.body.x + 8, y0, g.label_w, g.row_h);
                 cx.canvas.fill_round_rect(strip(b), t.round(8), t.raised);
                 cx.text(
                     FontId::Bold,
@@ -1317,7 +1337,7 @@ impl ClipGrid {
         Some(Rect::new(
             g.body.x,
             g.row_top(slot - self.first_row),
-            LABEL_W,
+            g.label_w,
             g.row_h,
         ))
     }
@@ -1517,7 +1537,7 @@ impl ClipGrid {
     /// Where the Stop all button is: over the scene buttons.
     pub fn stop_all_rect(&self, r: Rect) -> Rect {
         let g = self.geo(r);
-        Rect::new(g.body.x, g.body.y, LABEL_W, self.head_h())
+        Rect::new(g.body.x, g.body.y, g.label_w, self.head_h())
     }
 
     /// The track names' height: taller with a sound line under them.
@@ -1532,9 +1552,19 @@ impl ClipGrid {
     fn geo(&self, r: Rect) -> Geo {
         // Matches PaintCx::titled_panel with the default theme's padding.
         let body = r.inset(14).take_top(34).1;
-        let x0 = body.x + LABEL_W + CELL_GAP;
+        let label_w = if self.big { LABEL_W_PERFORM } else { LABEL_W };
         let cols = GRID_COLS as i32;
-        let col_w = ((body.right() - x0 - CELL_GAP * (cols - 1)) / cols).max(1);
+        let width = |gap: i32| {
+            let x0 = body.x + label_w + gap;
+            (x0, ((body.right() - x0 - gap * (cols - 1)) / cols).max(1))
+        };
+        // Perform's wider gap, where the cells stay wide with it (A8).
+        let wide = width(PERFORM_GAP);
+        let (gap, (x0, col_w)) = if self.big && wide.1 >= PERFORM_GAP_MIN_W {
+            (PERFORM_GAP, wide)
+        } else {
+            (CELL_GAP, width(CELL_GAP))
+        };
         let cells_y = body.y + self.head_h() + CELL_GAP;
         let avail = body.bottom() - cells_y;
         let min_h = if self.big { ROW_MIN_H } else { ROW_MIN_H_MAKE };
@@ -1544,6 +1574,8 @@ impl ClipGrid {
         let rows = fit(avail).min(slots);
         let mut g = Geo {
             body,
+            label_w,
+            gap,
             x0,
             col_w,
             cells_y,
@@ -1578,7 +1610,7 @@ impl ClipGrid {
     pub fn strip_rects(&self, r: Rect) -> Option<(Rect, Rect)> {
         let g = self.geo(r);
         let s = g.strip_rect()?;
-        let label = Rect::new(s.x, s.y, LABEL_W, s.h);
+        let label = Rect::new(s.x, s.y, g.label_w, s.h);
         let bars = Rect::new(g.x0, s.y, g.body.right() - g.x0, s.h);
         Some((label, bars))
     }
@@ -1636,7 +1668,7 @@ impl ClipGrid {
         let g = self.geo(r);
         let c = self.col(track)?;
         Some(Rect::new(
-            g.x0 + c * (g.col_w + CELL_GAP),
+            g.x0 + c * (g.col_w + g.gap),
             g.body.y,
             g.col_w,
             self.head_h(),
@@ -1689,7 +1721,7 @@ impl ClipGrid {
             return None;
         }
         Some(Rect::new(
-            g.x0 + c * (g.col_w + CELL_GAP),
+            g.x0 + c * (g.col_w + g.gap),
             g.row_top(slot - self.first_row),
             g.col_w,
             g.row_h,
@@ -1726,6 +1758,7 @@ impl Widget for ClipGrid {
             || d.banks != self.banks
             || d.pad_window != self.pad_window
             || d.can_capture != self.can_capture
+            || d.scene_names != self.scene_names
         {
             return None;
         }
@@ -1774,6 +1807,7 @@ impl Widget for ClipGrid {
             banks: self.banks.clone(),
             pad_window: self.pad_window,
             can_capture: self.can_capture,
+            scene_names: self.scene_names.clone(),
         });
         // The view chip, then the title, shortened to what comes before
         // " · " where the buttons on its line leave it no room.
@@ -1999,6 +2033,36 @@ impl Widget for ClipGrid {
                         t.accent.with_alpha(140),
                     );
                 }
+            }
+            if b.w >= LABEL_W_PERFORM {
+                // Perform's (A8): ▶ and the row's number large, the
+                // scene's name under them.
+                let top = b.y + (b.h / 2 - 22).max(4);
+                let number = format!("{}", slot + 1);
+                let nw = cx.measure(FontId::Bold, t.size_title, &number);
+                let x = b.x + (b.w - (14 + 8 + nw)) / 2;
+                play_symbol(cx.canvas, Rect::new(x, top + 6, 14, 18), ink);
+                cx.text(
+                    FontId::Bold,
+                    t.size_title,
+                    Rect::new(x + 22, top, nw + 4, 30),
+                    Align::Left,
+                    ink,
+                    &number,
+                );
+                let name = match self.scene_names.get(slot).map(|n| n.trim()) {
+                    Some(n) if !n.is_empty() => n.to_string(),
+                    _ => format!("Scene {}", slot + 1),
+                };
+                cx.text(
+                    FontId::Sans,
+                    t.size_small,
+                    Rect::new(b.x + 6, top + 32, b.w - 12, 20),
+                    Align::Center,
+                    ink,
+                    &name,
+                );
+                continue;
             }
             let mx = b.x + b.w / 2;
             let top = b.y + (b.h / 2 - 18).max(4);
@@ -2319,7 +2383,19 @@ impl Widget for ClipGrid {
                     let label = format!("{name} slot {}", slot + 1);
                     let t = Target::tap("slot", track * self.slots + slot, label, c);
                     let at = format!("track {} row {}", track + 1, slot + 1);
-                    out.push(launch(t).object(at));
+                    // Perform's clips play on the press (A8); its empty
+                    // cells wait for the app's hold, and Make's cells act
+                    // on the lift.
+                    let filled = self.tracks[track]
+                        .cells
+                        .get(slot)
+                        .is_some_and(|c| !matches!(c.state, CellState::Empty | CellState::Armed));
+                    let t = launch(t).object(at);
+                    out.push(if self.big && filled {
+                        t.commit(Commit::Press)
+                    } else {
+                        t
+                    });
                 }
             }
         }
@@ -2579,6 +2655,13 @@ impl Widget for ClipGrid {
                         // On the lift, unless it moves off (5.4).
                         self.empty.push((f, (track, slot, (x, y))));
                         return None;
+                    }
+                    // Perform launches a clip on the press (the touch
+                    // usability plan's A8): nothing drags there, so there
+                    // is nothing to wait for, and the launch lands on the
+                    // first line still ahead of the finger.
+                    if self.big {
+                        return Some(EventKind::Select(track * self.slots + slot));
                     }
                     // A clip launches on the lift, unless it is dragged.
                     self.grip.put(
@@ -3908,7 +3991,9 @@ mod tests {
         // Eight tracks across; the ninth is off to the right.
         assert!(g.cell_rect(r, 7, 0).is_some() && g.cell_rect(r, 8, 0).is_none());
         let c = g.cell_rect(r, 2, 3).unwrap();
-        assert!(c.w > 80 && c.h >= ROW_MIN_H, "{c:?}");
+        // Performance's 76 px each way, beside Perform's 96 px scene
+        // buttons (A8).
+        assert!(c.w >= 76 && c.h >= ROW_MIN_H, "{c:?}");
         assert!(r.intersect(c) == c);
         // An empty cell acts on the lift (the Arrange refactor's 5.4).
         assert_eq!(g.touch(1, Touch::Down, c.x + 2, c.y + 2, r), None);
@@ -4382,29 +4467,26 @@ mod tests {
     }
 
     /// Perform launches and never moves (the touch usability review, 25
-    /// Nov 2026): a finger on a clip or a row's number doesn't lift
-    /// however far it moves, its lift launches only while it is still
-    /// on what it held, and slid off it does nothing.
+    /// Nov 2026; A8): a clip plays on the press, and the finger's moves
+    /// and lift do nothing more; a row's number doesn't lift however far
+    /// it moves, its lift launches only while it is still on it, and slid
+    /// off it does nothing.
     #[test]
-    fn in_perform_nothing_drags_and_a_finger_slid_off_launches_nothing() {
+    fn in_perform_clips_launch_on_the_press_and_nothing_drags() {
         let r = Rect::new(12, 128, 814, 610);
         let mid = |c: Rect| (c.x + c.w / 2, c.y + c.h / 2);
         let mut g = grid(10);
         g.big = true;
         let beat = mid(g.cell_rect(r, 2, 0).unwrap());
         let there = mid(g.cell_rect(r, 4, 3).unwrap());
-        g.touch(1, Touch::Down, beat.0, beat.1, r);
-        g.touch(1, Touch::Move, beat.0 + 30, beat.1 + 40, r);
-        g.touch(1, Touch::Move, there.0, there.1, r);
-        assert!(!g.dragging(), "nothing lifts in Perform");
-        assert_eq!(g.touch(1, Touch::Up, there.0, there.1, r), None);
-        // Moved within its cell, it is a tap.
-        g.touch(1, Touch::Down, beat.0, beat.1, r);
-        g.touch(1, Touch::Move, beat.0 + 20, beat.1 + 10, r);
         assert_eq!(
-            g.touch(1, Touch::Up, beat.0 + 20, beat.1 + 10, r),
+            g.touch(1, Touch::Down, beat.0, beat.1, r),
             Some(EventKind::Select(2 * 16))
         );
+        assert_eq!(g.touch(1, Touch::Move, beat.0 + 30, beat.1 + 40, r), None);
+        assert_eq!(g.touch(1, Touch::Move, there.0, there.1, r), None);
+        assert!(!g.dragging(), "nothing lifts in Perform");
+        assert_eq!(g.touch(1, Touch::Up, there.0, there.1, r), None);
         // A row's number: launched on the lift on it, never dragged.
         let four = mid(g.scene_rect(r, 3).unwrap());
         let one = mid(g.scene_rect(r, 0).unwrap());
@@ -4418,18 +4500,118 @@ mod tests {
             g.touch(1, Touch::Up, four.0, four.1, r),
             Some(EventKind::Toggle(3))
         );
-        // Two clips at once launch both, as in Make.
+        // Two clips at once launch both, each on its own press.
         let b = mid(g.cell_rect(r, 4, 0).unwrap());
-        g.touch(1, Touch::Down, beat.0, beat.1, r);
-        g.touch(2, Touch::Down, b.0, b.1, r);
         assert_eq!(
-            g.touch(1, Touch::Up, beat.0, beat.1, r),
+            g.touch(1, Touch::Down, beat.0, beat.1, r),
             Some(EventKind::Select(2 * 16))
         );
         assert_eq!(
-            g.touch(2, Touch::Up, b.0, b.1, r),
+            g.touch(2, Touch::Down, b.0, b.1, r),
             Some(EventKind::Select(4 * 16))
         );
+        assert_eq!(g.touch(1, Touch::Up, beat.0, beat.1, r), None);
+        assert_eq!(g.touch(2, Touch::Up, b.0, b.1, r), None);
+        // An empty cell still acts on the lift (the app holds it in
+        // Perform first, 5.4).
+        let empty = mid(g.cell_rect(r, 1, 3).unwrap());
+        assert_eq!(g.touch(3, Touch::Down, empty.0, empty.1, r), None);
+        assert_eq!(
+            g.touch(3, Touch::Up, empty.0, empty.1, r),
+            Some(EventKind::Select(16 + 3))
+        );
+        // Its clips declare the press; its rows the lift.
+        let targets = g.targets(r);
+        let slot = |i: usize| targets.iter().find(|t| t.id == "slot" && t.index == i);
+        assert_eq!(slot(2 * 16).unwrap().commit, Commit::Press);
+        assert_eq!(slot(16 + 3).unwrap().commit, Commit::LiftInside);
+        let row = targets.iter().find(|t| t.id == "scene").unwrap();
+        assert_eq!(row.commit, Commit::LiftInside);
+    }
+
+    /// Make's drops (A8): a clip dropped in a gap lands in the cell
+    /// nearer the finger, the gap split at its middle, across and down.
+    #[test]
+    fn a_drop_in_a_gap_lands_in_the_nearer_cell() {
+        let r = Rect::new(12, 128, 814, 610);
+        let mut g = grid(10);
+        let from = g.cell_rect(r, 2, 0).unwrap();
+        let (a, b) = (g.cell_rect(r, 4, 3).unwrap(), g.cell_rect(r, 5, 3).unwrap());
+        let below = g.cell_rect(r, 4, 4).unwrap();
+        let drop_at = |g: &mut ClipGrid, x: i32, y: i32| {
+            g.touch(1, Touch::Down, from.x + 10, from.y + 10, r);
+            g.touch(1, Touch::Move, from.x + 60, from.y + 60, r);
+            g.touch(1, Touch::Move, x, y, r);
+            g.touch(1, Touch::Up, x, y, r)
+        };
+        let drop = |t: usize, s: usize| {
+            Some(EventKind::Drop {
+                from: 2 * 16,
+                to: t * 16 + s,
+            })
+        };
+        let y = a.y + a.h / 2;
+        assert_eq!(drop_at(&mut g, a.right(), y), drop(4, 3));
+        assert_eq!(drop_at(&mut g, b.x - 1, y), drop(5, 3));
+        let x = a.x + a.w / 2;
+        assert_eq!(drop_at(&mut g, x, a.bottom()), drop(4, 3));
+        assert_eq!(drop_at(&mut g, x, below.y - 1), drop(4, 4));
+    }
+
+    /// Perform's frame (A8): the scene buttons 96 px wide; with room for
+    /// it (the Record column folded) the columns 12 px apart and the cells
+    /// over 100 px wide; without it, 6 px apart as in Make. A finger in a
+    /// gap does nothing. Make keeps 48 px scene buttons and 6 px gaps.
+    #[test]
+    fn perform_widens_the_scene_buttons_and_the_gaps_where_there_is_room() {
+        let mid = |c: Rect| (c.x + c.w / 2, c.y + c.h / 2);
+        let folded = Rect::new(12, 140, 1056, 534);
+        let open = Rect::new(12, 140, 854, 534);
+        let mut g = grid(10);
+        for r in [folded, open] {
+            let s = g.scene_rect(r, 0).unwrap();
+            assert_eq!(s.w, LABEL_W);
+            let (a, b) = (g.cell_rect(r, 0, 0).unwrap(), g.cell_rect(r, 1, 0).unwrap());
+            assert_eq!(b.x - a.right(), CELL_GAP);
+            assert_eq!(a.x - s.right(), CELL_GAP);
+        }
+        g.big = true;
+        let s = g.scene_rect(folded, 0).unwrap();
+        assert_eq!(s.w, LABEL_W_PERFORM);
+        let (a, b) = (
+            g.cell_rect(folded, 0, 0).unwrap(),
+            g.cell_rect(folded, 1, 0).unwrap(),
+        );
+        assert_eq!(b.x - a.right(), PERFORM_GAP);
+        assert_eq!(a.x - s.right(), PERFORM_GAP);
+        assert!(a.w >= PERFORM_GAP_MIN_W && a.h >= ROW_MIN_H, "{a:?}");
+        // The head and the cells line up.
+        assert_eq!(g.head_rect(folded, 1).unwrap().x, b.x);
+        // In the gap: nothing, down or up.
+        let gap = (a.right() + PERFORM_GAP / 2, a.y + a.h / 2);
+        assert_eq!(g.touch(1, Touch::Down, gap.0, gap.1, folded), None);
+        assert_eq!(g.touch(1, Touch::Up, gap.0, gap.1, folded), None);
+        // Open: 96 px buttons, 6 px gaps, Performance's 76 px cells.
+        let s = g.scene_rect(open, 0).unwrap();
+        assert_eq!(s.w, LABEL_W_PERFORM);
+        let (a, b) = (
+            g.cell_rect(open, 0, 0).unwrap(),
+            g.cell_rect(open, 1, 0).unwrap(),
+        );
+        assert_eq!(b.x - a.right(), CELL_GAP);
+        assert!(a.w >= 76, "{a:?}");
+        // Five rows in view either way.
+        assert_eq!(g.visible_rows(folded), 5);
+        assert_eq!(g.visible_rows(open), 5);
+        // A row's number launches its row from anywhere on the button.
+        let row = g.scene_rect(folded, 2).unwrap();
+        let far = (row.right() - 4, row.y + 4);
+        g.touch(2, Touch::Down, far.0, far.1, folded);
+        assert_eq!(
+            g.touch(2, Touch::Up, far.0, far.1, folded),
+            Some(EventKind::Toggle(2))
+        );
+        let _ = mid;
     }
 
     /// Jay, 14 Nov: drag and drop on the Clips grid. A clip lifts once

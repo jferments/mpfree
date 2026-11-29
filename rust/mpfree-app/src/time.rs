@@ -11409,6 +11409,22 @@ mod tests {
         assert_eq!(h.dropped(), 0);
     }
 
+    /// Perform's Record column (the touch usability plan's A8): open or
+    /// folded is the project's, shown in the state, saved with it, and
+    /// says nothing; nothing playing changes.
+    #[test]
+    fn performs_record_column_is_kept_with_the_project() {
+        let mut h = TimeHost::new(RATE, 120.0).unwrap();
+        assert!(!h.state().record_open, "folded, a new project's");
+        assert_eq!(h.act(TimeAction::RecordColumn(true)).unwrap(), "");
+        assert!(h.state().record_open && h.control.project.record_open);
+        let text = mpfree_seq::save::to_text(&h.control.project);
+        assert!(text.contains("\nrecordopen\n"), "{text}");
+        h.act(TimeAction::RecordColumn(false)).unwrap();
+        assert!(!h.state().record_open && !h.control.project.record_open);
+        assert_eq!(h.dropped(), 0);
+    }
+
     /// Rec song keeps the morph bar's moves made on the mixer's mod engine:
     /// the crossfader's positions, and the rows they morph between, go into
     /// the song's morph lane when the transport stops.

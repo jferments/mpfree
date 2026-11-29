@@ -1967,6 +1967,11 @@ pub struct Project {
     /// Jay's decisions 4 and 5): how the app answers the hands, never
     /// what plays. Saved, so a set opens as it was left.
     pub perform: bool,
+    /// Perform's Record column is open beside the Clips grid (the touch
+    /// usability plan's A8). Off, a new project's, it is folded to a tab
+    /// in Perform and the grid takes its room; Make always shows it.
+    /// Saved, beside Perform, so a set opens as it was left.
+    pub record_open: bool,
     /// When a launch, a stop or a scene lands (launch quantise, S4): the
     /// transport bar's "Launch 1 bar". A clip can have its own.
     pub launch: LaunchGrid,

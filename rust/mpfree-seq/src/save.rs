@@ -273,6 +273,9 @@ pub fn to_text(p: &Project) -> String {
     if p.perform {
         s.push_str("perform\n");
     }
+    if p.record_open {
+        s.push_str("recordopen\n");
+    }
     if p.launch != LaunchGrid::default() {
         let _ = writeln!(s, "launch {}", launch_text(p.launch));
     }
@@ -1374,6 +1377,7 @@ pub fn from_text(text: &str) -> Result<Project, String> {
             }
             ("songlanes", At::Top | At::Track | At::Scene) => at = At::SongLanes(Moves::new()),
             ("perform", At::Top) => p.perform = true,
+            ("recordopen", At::Top) => p.record_open = true,
             // A newer build's line: skipped.
             _ if !matches!(word, "end" | "lane") => {}
             _ => return Err(bad("out of place")),
@@ -2120,6 +2124,12 @@ mod tests {
         // so an older build reads the file as before.
         assert!(!to_text(&p).contains("perform"));
         p.perform = true;
+        assert_eq!(from_text(&to_text(&p)).unwrap(), p);
+        // Perform's Record column open (A8) is saved too; folded, a new
+        // project's, writes nothing.
+        assert!(!to_text(&p).contains("recordopen"));
+        p.record_open = true;
+        assert!(to_text(&p).contains("\nrecordopen\n"));
         assert_eq!(from_text(&to_text(&p)).unwrap(), p);
         // In a track it is out of place, and skipped.
         let text = format!("{FORMAT}\ntrack Drums\ndest 0\nperform\n");

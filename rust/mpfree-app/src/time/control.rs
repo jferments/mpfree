@@ -5289,6 +5289,15 @@ impl TimeControl {
                 }
                 Ok(perform_line(on).into())
             }
+            // Perform's Record column, open or folded (A8): how the page
+            // looks; nothing playing changes, and it says nothing.
+            TimeAction::RecordColumn(open) => {
+                if self.project.record_open != open {
+                    self.project.record_open = open;
+                    self.changed = true;
+                }
+                Ok(String::new())
+            }
             TimeAction::PickPlacement(i) => {
                 if i >= self.project.arrangement.placements.len() {
                     return Err("pick: no such block".into());

@@ -179,6 +179,20 @@ pub const SONG_STYLE_LAYOUT: &str =
     "col(header:60, row(col(transport:44, row(col(song:*, morph:64):*, make-style:250):*):*, qlinks:128):*, hint:26)";
 pub const LIST_STYLE_LAYOUT: &str =
     "col(header:60, row(col(transport:44, row(song-list:*, make-style:250):*):*, qlinks:128):*, hint:26)";
+/// Perform's folded Record column (the touch usability plan's A8): the
+/// grid takes the column's room, and a tab (`fold`, 48 px) down its right
+/// side opens it again.
+pub const FOLD: &str = "fold";
+pub const CLIPS_FOLD_LAYOUT: &str =
+    "col(header:60, row(col(transport:44, row(col(clips:*, morph:64):*, fold:48):*):*, qlinks:128):*, hint:26)";
+/// Perform's Clips view with the Record column open (A8): as Make's, with
+/// a Fold bar at the column's top, on each of the panel's tabs.
+pub const CLIPS_PERFORM_LAYOUT: &str =
+    "col(header:60, row(col(transport:44, row(col(clips:*, morph:64):*, col(fold:48, record:*, takes:240):250):*):*, qlinks:128):*, hint:26)";
+pub const CLIPS_PERFORM_CARD_LAYOUT: &str =
+    "col(header:60, row(col(transport:44, row(col(clips:*, morph:64):*, col(fold:48, clip-card:*, takes:240):250):*):*, qlinks:128):*, hint:26)";
+pub const CLIPS_PERFORM_CHORDS_LAYOUT: &str =
+    "col(header:60, row(col(transport:44, row(col(clips:*, morph:64):*, col(fold:48, chords-card:*, takes:240):250):*):*, qlinks:128):*, hint:26)";
 /// The three views with the Record panel on its Chords tab: the row's
 /// chords in the record settings' place.
 pub const CLIPS_CHORDS_LAYOUT: &str =
@@ -1590,6 +1604,9 @@ pub struct TimeState {
     /// The project is in Perform, not Make (`Project::perform`, sequencer
     /// S4).
     pub perform: bool,
+    /// Perform's Record column is open (`Project::record_open`, A8); off,
+    /// it is folded to a tab in Perform.
+    pub record_open: bool,
     /// The project's launch quantise (`Project::launch`, S4).
     pub launch: LaunchGrid,
     /// The line each cue lands on, by track, where the time engine set
@@ -1992,6 +2009,7 @@ impl TimeState {
             list_next: None,
             song_on: false,
             perform: project.perform,
+            record_open: project.record_open,
             launch: project.launch,
             cue_lines: Vec::new(),
             mute_wait: None,
@@ -2466,6 +2484,10 @@ pub enum TimeAction {
     /// Make (false) or Perform (true): the top bar's chip, or SHIFT + MAIN
     /// (sequencer S4). Saved with the project; nothing playing changes.
     Perform(bool),
+    /// Perform's Record column open (true) or folded to its tab (A8):
+    /// the tab or the column's Fold. Saved with the project; nothing
+    /// playing changes.
+    RecordColumn(bool),
     /// The rows with clips, in order, onto the end of the song, played
     /// offline through Rec song (the Arrange refactor's 4.1, the app's
     /// time engine).
@@ -3041,6 +3063,9 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
             BarButton::Undo => TimeAction::Undo,
         }),
         (TRANSPORT, EventKind::Select(i)) => Some(TimeAction::Chip(*i)),
+        // Perform's fold (A8): the tab opens the Record column, its Fold
+        // bar folds it.
+        (FOLD, EventKind::Toggle(0)) => Some(TimeAction::RecordColumn(!st.record_open)),
         (MORPH, EventKind::Step { index, delta }) => {
             let m = st.morph;
             let step = |r: usize| {
@@ -7225,6 +7250,32 @@ pub fn grid_tracks(st: &TimeState) -> Vec<GridTrack> {
         .collect()
 }
 
+/// Perform's fold (A8): the tab while the Record column is folded, the
+/// Fold bar over it while open; it says what REC records ("Stab ·
+/// Replace").
+fn update_fold(ui: &mut Ui, st: &TimeState) {
+    let armed = st
+        .armed
+        .map(|a| {
+            let mode = if st.transport.overdub {
+                "Overdub"
+            } else {
+                "Replace"
+            };
+            format!("{} · {mode}", st.track_name(a))
+        })
+        .unwrap_or_default();
+    let same = ui
+        .get::<crate::fold::FoldTab>(FOLD)
+        .is_some_and(|f| f.open == st.record_open && f.armed == armed);
+    if !same {
+        if let Some(f) = ui.get_mut::<crate::fold::FoldTab>(FOLD) {
+            f.open = st.record_open;
+            f.armed = armed;
+        }
+    }
+}
+
 /// The record settings' rows.
 pub fn record_rows(st: &TimeState) -> Vec<OptionRow> {
     let t = &st.transport;
@@ -8182,6 +8233,7 @@ impl TimePage {
         ui.add(MAKE_SHEET, MakeSheet::new());
         ui.add(STYLE_SHEET, StyleSheetView::default());
         ui.add(TAKES, TakeList::new("Takes"));
+        ui.add(FOLD, crate::fold::FoldTab::new());
         ui.add(MORPH, MorphBar::new());
         ui.add(SONG, SongLanes::new());
         ui.add(SONG_LIST, SongListView::new());
@@ -8583,9 +8635,16 @@ impl TimePage {
     pub fn wheel_list(&self, ui: &Ui) -> &'static str {
         match ui.layout_of(CLIPS_PAGE) {
             Some(EDIT_LAYOUT | EDIT_DRAWER_LAYOUT) => EDIT_OPTIONS,
-            Some(CLIPS_CARD_LAYOUT | SONG_CARD_LAYOUT | LIST_CARD_LAYOUT) => CLIP_CARD,
+            Some(
+                CLIPS_CARD_LAYOUT | CLIPS_PERFORM_CARD_LAYOUT | SONG_CARD_LAYOUT | LIST_CARD_LAYOUT,
+            ) => CLIP_CARD,
             // The Chords tab: the wheel picks the row.
-            Some(CLIPS_CHORDS_LAYOUT | SONG_CHORDS_LAYOUT | LIST_CHORDS_LAYOUT) => CHORDS_CARD,
+            Some(
+                CLIPS_CHORDS_LAYOUT
+                | CLIPS_PERFORM_CHORDS_LAYOUT
+                | SONG_CHORDS_LAYOUT
+                | LIST_CHORDS_LAYOUT,
+            ) => CHORDS_CARD,
             // Add a part's panel: the wheel steps its Role.
             Some(CLIPS_ADD_LAYOUT) => ADD_PANEL,
             _ => RECORD,
@@ -9082,6 +9141,12 @@ impl TimePage {
             _ if st.list_view && self.clip_card => LIST_CARD_LAYOUT,
             _ if st.list_view => LIST_LAYOUT,
             (false, false, _) if self.add.is_some() => CLIPS_ADD_LAYOUT,
+            // Perform's grid (A8): the Record column folded to its tab,
+            // or open with a Fold bar over it.
+            (false, false, _) if st.perform && !st.record_open => CLIPS_FOLD_LAYOUT,
+            (false, false, _) if st.perform && self.chords_card => CLIPS_PERFORM_CHORDS_LAYOUT,
+            (false, false, false) if st.perform => CLIPS_PERFORM_LAYOUT,
+            (false, false, true) if st.perform => CLIPS_PERFORM_CARD_LAYOUT,
             (false, true, _) if self.chords_card => SONG_CHORDS_LAYOUT,
             (false, false, _) if self.chords_card => CLIPS_CHORDS_LAYOUT,
             (false, true, false) => SONG_LAYOUT,
@@ -9104,6 +9169,10 @@ impl TimePage {
                 CLIPS_CHORDS_LAYOUT,
                 CLIPS_MAKE_LAYOUT,
                 CLIPS_STYLE_LAYOUT,
+                CLIPS_FOLD_LAYOUT,
+                CLIPS_PERFORM_LAYOUT,
+                CLIPS_PERFORM_CARD_LAYOUT,
+                CLIPS_PERFORM_CHORDS_LAYOUT,
             ]
             .contains(&l)
         });
@@ -9111,6 +9180,7 @@ impl TimePage {
         self.adding &= st.tracks.len() < MAX_TRACKS;
         if grid_shown {
             self.update_grid(ui, st, chords_row);
+            update_fold(ui, st);
         }
         self.update_rest(ui, st, reveal);
     }
@@ -9200,6 +9270,7 @@ impl TimePage {
                 && g.outlined == outlined
                 && g.strip == strip
                 && g.picker == picker
+                && g.scene_names == st.scenes
         });
         if !same_grid {
             if let Some(g) = ui.get_mut::<ClipGrid>(CLIPS) {
@@ -9222,6 +9293,7 @@ impl TimePage {
                 g.outlined = outlined;
                 g.strip = strip;
                 g.picker = picker;
+                g.scene_names = st.scenes.clone();
             }
         }
     }
@@ -11650,6 +11722,70 @@ mod tests {
             action(&ev(CLIPS, EventKind::Toggle(ROWS + 2)), &st),
             Some(TimeAction::RecSong(false))
         );
+    }
+
+    /// Perform's Record column (A8): folded to its tab by default, the
+    /// grid taking its room; open with a Fold bar over the panel, on each
+    /// of its tabs; Make never folds it, and the Song and List views keep
+    /// it. A tap on the tab or the bar asks for the other way.
+    #[test]
+    fn performs_record_column_folds_to_a_tab_and_opens_again() {
+        use crate::fold::FoldTab;
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        ui.add("header", Header::new(&["Play", "Clips"]));
+        ui.add("hint", Label::new("", Tone::Dim, Align::Center));
+        let mut page = TimePage::add_to(&mut ui).unwrap();
+        ui.show(CLIPS_PAGE).unwrap();
+        let mut st = state();
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(CLIPS_LAYOUT));
+        let make_w = ui.rect_of(CLIPS).unwrap().w;
+        st.perform = true;
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(CLIPS_FOLD_LAYOUT));
+        // The grid takes the column's room, less the tab.
+        let folded_w = ui.rect_of(CLIPS).unwrap().w;
+        assert!(folded_w > make_w + 150, "{make_w} {folded_w}");
+        let tab = ui.rect_of(FOLD).unwrap();
+        assert_eq!(tab.w, crate::fold::FOLD_W);
+        let f = ui.get::<FoldTab>(FOLD).unwrap();
+        assert!(!f.open);
+        assert!(f.armed.contains(" · "), "{}", f.armed);
+        assert_eq!(
+            action(&ev(FOLD, EventKind::Toggle(0)), &st),
+            Some(TimeAction::RecordColumn(true))
+        );
+        // Open: the panel with the Fold bar over it, on each tab.
+        st.record_open = true;
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(CLIPS_PERFORM_LAYOUT));
+        assert_eq!(ui.rect_of(CLIPS).unwrap().w, make_w);
+        assert!(ui.get::<FoldTab>(FOLD).unwrap().open);
+        assert_eq!(ui.rect_of(FOLD).unwrap().h, crate::fold::FOLD_W);
+        assert_eq!(
+            action(&ev(FOLD, EventKind::Toggle(0)), &st),
+            Some(TimeAction::RecordColumn(false))
+        );
+        page.clip_card = true;
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(CLIPS_PERFORM_CARD_LAYOUT));
+        assert_eq!(page.wheel_list(&ui), CLIP_CARD);
+        page.clip_card = false;
+        page.chords_card = true;
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(CLIPS_PERFORM_CHORDS_LAYOUT));
+        assert_eq!(page.wheel_list(&ui), CHORDS_CARD);
+        page.chords_card = false;
+        // The Song view keeps its column, folded or not.
+        st.record_open = false;
+        st.song_view = true;
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(SONG_LAYOUT));
+        // Back in Make, the column whatever Perform left it as.
+        st.song_view = false;
+        st.perform = false;
+        page.update(&mut ui, &st);
+        assert_eq!(ui.layout_of(CLIPS_PAGE), Some(CLIPS_LAYOUT));
     }
 
     /// The song list (S4): List on the Song view shows it in place of the
