@@ -3477,7 +3477,10 @@ impl Player {
         // The hint line starts where the panels do (the mockups).
         ui.add(
             "hint",
-            Label::new("", Tone::Dim, Align::Left).inset(18).on_bg(),
+            Label::new("", Tone::Dim, Align::Left)
+                .inset(18)
+                .on_bg()
+                .role(mpfree_ui::TextRole::Annotation),
         );
         // Play without its line (Prefs' Hints): what it would say, over
         // the page.
@@ -10670,18 +10673,34 @@ impl Player {
         }
     }
 
-    /// Draws everything in `t` from now on, at Prefs' contrast.
-    fn show_theme(&mut self, t: Theme) {
-        self.show_theme_at(t, self.settings.contrast);
+    /// Draws a sample screen in `t` (a preview's --theme), at this
+    /// screen's own Text size where `t` keeps the screens as they are: a
+    /// sample set to Standard stays Standard in every theme.
+    pub fn set_preview_theme(&mut self, mut t: Theme) {
+        if !t.text_size.bigger() {
+            t.text_size = self.settings.text_size;
+        }
+        self.ui.set_theme(t);
     }
 
-    /// Draws everything in `t` from now on, at `contrast` (Prefs › Touch
-    /// and text: High puts every word at 7:1 over any theme).
-    fn show_theme_at(&mut self, t: Theme, contrast: crate::access::Contrast) {
+    /// Draws everything in `t` from now on, at Prefs' contrast.
+    fn show_theme(&mut self, t: Theme) {
+        self.show_theme_at(t, self.settings.contrast, self.settings.text_size);
+    }
+
+    /// Draws everything in `t` from now on, at `contrast` and `size`
+    /// (Prefs › Touch and text: High puts every word at 7:1 over any
+    /// theme; Standard draws the screens laid out for it bigger).
+    fn show_theme_at(
+        &mut self,
+        t: Theme,
+        contrast: crate::access::Contrast,
+        size: mpfree_ui::TextSize,
+    ) {
         // Prefs' Contrast picture draws the theme as it was made beside
         // its High contrast.
         self.set_own_theme(&t);
-        let t = contrast.apply(t);
+        let t = crate::access::at_size(contrast.apply(t), size);
         // A plugin's skin: MPFree's pop-ups over it follow too.
         let moved = self
             .ui
@@ -10701,12 +10720,20 @@ impl Player {
         // screen keeps it.)
         // Prefs › Touch and text's Contrast moved: the same theme, its
         // words and edges as strong as it asks.
-        if self.settings.theme != s.theme || self.settings.contrast != s.contrast {
+        // Its Text size moved: the screens laid out for it redraw at it.
+        if self.settings.theme != s.theme
+            || self.settings.contrast != s.contrast
+            || self.settings.text_size != s.text_size
+        {
             if let Some(t) = self.theme_named(&s.theme) {
-                self.show_theme_at(t, s.contrast);
+                self.show_theme_at(t, s.contrast, s.text_size);
                 // The theme asked for shows now: the status board's "Your
                 // theme couldn't be used" ends, if it was going.
                 self.end_problem(&mpfree_status::kinds::THEME_NOT_FOUND);
+            } else if self.settings.text_size != s.text_size {
+                // A theme file from --theme stays; its text size follows.
+                let t = crate::access::at_size(self.ui.theme.clone(), s.text_size);
+                self.ui.set_theme(t);
             }
         }
         // Prefs › Touch and text's "A drag starts after": every widget
@@ -26109,18 +26136,33 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     out.push(("sequencer-gear-lanes-list", gear_list));
     // Play's loop row with the loop armed (REC records it) and the chop
     // layer muted from its chip, as mockup H had it.
-    let mut p = sample_play(fonts(), PlayView::All);
-    let mut view = recorded_loop().1.clone();
-    if let Some(l) = view.layers[2].as_mut() {
-        l.muted = true;
-        l.audible = false;
-    }
-    p.apply(ToUi::Looper(Box::new(view)));
-    p.apply(ToUi::Rec(crate::rec_arm::RecArm {
-        target: crate::rec_arm::Target::Loop,
-        ..Default::default()
-    }));
-    out.push(("play-loop", p));
+    let play_loop = || {
+        let mut p = sample_play(fonts(), PlayView::All);
+        let mut view = recorded_loop().1.clone();
+        if let Some(l) = view.layers[2].as_mut() {
+            l.muted = true;
+            l.audible = false;
+        }
+        p.apply(ToUi::Looper(Box::new(view)));
+        p.apply(ToUi::Rec(crate::rec_arm::RecArm {
+            target: crate::rec_arm::Target::Loop,
+            ..Default::default()
+        }));
+        p
+    };
+    out.push(("play-loop", play_loop()));
+    // Prefs › Touch and text's Text size at Standard (touch A10, step 3):
+    // Play as it starts, and with the loop row's group, at 20 px.
+    let standard = |mut p: Player| {
+        let s = p.settings.clone();
+        p.apply(ToUi::Settings(Settings {
+            text_size: mpfree_ui::TextSize::Standard,
+            ..s
+        }));
+        p
+    };
+    out.push(("play-standard", standard(sample_player(fonts()))));
+    out.push(("play-loop-standard", standard(play_loop())));
     // The synth on the pads, A minor, In key: the pads panel's switch.
     let mut synth = sample_player(fonts());
     let mut s = crate::synth::Synth::new(44_100);
@@ -53327,6 +53369,41 @@ mod tests {
             mpfree_ui::Thresholds::now(),
             mpfree_ui::Thresholds::STANDARD
         );
+    }
+
+    #[test]
+    fn touch_and_text_draws_the_screens_at_its_text_size() {
+        // Touch A10, step 3: Standard reaches the theme the widgets draw
+        // in and the size the layouts read, through a change of theme;
+        // Compact puts the theme back as it was made.
+        use mpfree_ui::TextSize;
+        let mut p = sample_player(Fonts::embedded());
+        let at = |theme: &str, text_size: TextSize| Settings {
+            theme: theme.to_string(),
+            text_size,
+            ..Settings::default()
+        };
+        p.apply(ToUi::Settings(at("default", TextSize::Standard)));
+        assert_eq!(p.ui.theme.text_size, TextSize::Standard);
+        assert_eq!(TextSize::now(), TextSize::Standard);
+        p.apply(ToUi::Settings(at("console", TextSize::Standard)));
+        let mut console = Theme::builtin("console").unwrap();
+        console.text_size = TextSize::Standard;
+        assert_eq!(p.ui.theme, console);
+        // A theme file from --theme stays, at the size asked for.
+        p.apply(ToUi::Settings(at(
+            "/run/mpfree-data/mine.theme",
+            TextSize::Compact,
+        )));
+        assert_eq!(p.ui.theme, Theme::builtin("console").unwrap());
+        assert_eq!(TextSize::now(), TextSize::Compact);
+        // A preview's theme keeps a sample's own size.
+        p.apply(ToUi::Settings(at("default", TextSize::Standard)));
+        p.set_preview_theme(Theme::light());
+        assert_eq!(p.ui.theme.text_size, TextSize::Standard);
+        p.apply(ToUi::Settings(at("default", TextSize::Compact)));
+        assert_eq!(p.ui.theme, Theme::dark());
+        assert_eq!(TextSize::now(), TextSize::Compact);
     }
 
     #[test]

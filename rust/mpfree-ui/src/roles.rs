@@ -831,6 +831,14 @@ impl Theme {
             (r * self.radius + DESIGN_RADIUS / 2) / DESIGN_RADIUS
         }
     }
+
+    /// The size to draw a `role` at: `today` (the size the screen drew
+    /// before there was a text size) at Compact, else the role's size at
+    /// Prefs' Text size ([`crate::sizes::TextSize::px`]). Only a screen
+    /// laid out for the bigger sizes asks.
+    pub fn sized(&self, role: crate::sizes::TextRole, today: f32) -> f32 {
+        self.text_size.px(role).unwrap_or(today)
+    }
 }
 
 /// The radius screens are drawn for (the default theme's).

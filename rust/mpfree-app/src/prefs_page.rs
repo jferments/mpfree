@@ -1240,14 +1240,8 @@ impl PrefsPage {
                         } else {
                             ink(t.text_dim)
                         };
-                        cx.text(
-                            FontId::Sans,
-                            t.size_small - 1.0,
-                            bottom,
-                            Align::Center,
-                            dim,
-                            sub,
-                        );
+                        // At the 14 px floor (layout spec 1a).
+                        cx.text(FontId::Sans, t.size_small, bottom, Align::Center, dim, sub);
                     }
                 }
             }

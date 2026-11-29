@@ -120,12 +120,15 @@ Settings for you rather than for the music: for playing under stage light, with 
 
 | Setting | What it does |
 |---|---|
+| **Text size** | How big the words are. **Compact** (the default): the screens as they are. **Standard**: names, labels and values at 20 px, titles at 24, whether the song is playing at 28, and the position and tempo at 36. So far Play draws bigger (the tabs, the transport, the step rows' names, the throws, the XY pad, the Q-Links and the loops row); the other screens keep their sizes for now and follow one at a time. **Large** comes later. |
 | **Contrast** | **Theme's own** (the default): the theme as it was made. **High**: in whichever theme you pick, every word reaches 7:1 against what it sits on (the themes reach 4.5:1), and the edges round empty steps, empty clip slots and dark lights grow stronger. The words move towards white on a dark theme, or black on a light one, just far enough; the rest of the theme stays its own. Where a theme's colour is too mid-toned for that, it moves a little too: Slate's grey page gets lighter, and Light's blue darker so the white words on it read. The **Stage** theme already meets High. |
 | **A drag starts after** | How far your finger can move before a touch counts as a drag: **12 px** (the default, about 1.4 mm), **20 px** or **28 px** (about 3.3 mm). Further, a tap that wobbles stays a tap: a clip, a block of the song, a loop's layer or an effect lifts only once your finger has moved that far, a row of a list is picked rather than scrolled, and a row you rest a finger on keeps the wheel. Faders, knobs, sliders and the XY pad still follow your finger from where it lands. |
 | **Perform's holds** | In Perform, the buttons that delete or clear (the Song view's **Delete** and **Erase**, the note editor's **Delete**, the Looper's **Clear**, a layer's **×** and **½ length**, the step's **Clear**, the song list's **Remove**) and an empty clip cell (which makes a clip) need a half-second hold, so a stray finger can't change what plays. **Hold** (the default): only the hold. **Hold or tap twice**: a second tap on the same button within a second does it too, for when holding still is hard; one tap still does nothing. Elsewhere a hold stays a hold, since one tap there already does something of its own. |
 
+{{shot: play-standard | Play at the Standard text size.}}
+
 > [!NOTE]
-> High contrast, the longer drag and the second tap haven't been checked on an MPC yet.
+> Standard text, High contrast, the longer drag and the second tap haven't been checked on an MPC yet.
 
 ## Projects
 

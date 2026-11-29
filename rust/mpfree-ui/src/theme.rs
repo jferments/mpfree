@@ -144,6 +144,10 @@ pub struct Theme {
     /// Prefs' High contrast ([`Theme::high_contrast`]). Not a theme file
     /// key: a theme can't lower it.
     pub words: f32,
+    /// Prefs' Text size ([`sizes::TextSize`]): Compact, the screens as
+    /// they are, in every theme as built. Not a theme file key: a theme
+    /// can't change a size (layout spec 1a).
+    pub text_size: sizes::TextSize,
     /// Each role's colour, worked out from `sources` ([`Theme::role`]).
     pub(crate) roles: [Color; ROLE_COUNT],
     /// Each role's rule or colour: the table's rule unless the theme sets
@@ -225,6 +229,7 @@ impl Theme {
             tint: 0,
             mode: Mode::Auto,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -279,6 +284,7 @@ impl Theme {
             tint: 0,
             mode: Mode::Light,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -332,6 +338,7 @@ impl Theme {
             tint: 0,
             mode: Mode::Light,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -404,6 +411,7 @@ impl Theme {
             tint: 0,
             mode: Mode::Auto,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -462,6 +470,7 @@ impl Theme {
             tint: 0,
             mode: Mode::Light,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -510,6 +519,7 @@ impl Theme {
             tint: 170,
             mode: Mode::Auto,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -561,6 +571,7 @@ impl Theme {
             tint: 70,
             mode: Mode::Auto,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -615,6 +626,7 @@ impl Theme {
             tint: 110,
             mode: Mode::Auto,
             words: WORDS,
+            text_size: sizes::TextSize::Compact,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }

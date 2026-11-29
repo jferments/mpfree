@@ -318,13 +318,10 @@ light mixer-io-routing 5 # touch A9 (29 Nov): a performance page, so words count
 light mixer-io-routing-blocks 4 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light mixer-perform 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light play-16-levels 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
-light play-all-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
-light play-free-loops 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
-light play-keys 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
-light play-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
-light play-pad-types 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-all-loop 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-free-loops 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-loop 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light play-rec-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
-light play-rec-tracks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light play-xy-setup 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light sequencer-empty-clip 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light sequencer-gear-lanes 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise

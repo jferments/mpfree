@@ -17,10 +17,59 @@
 //!   own (a step goes in, the BPM taps the tempo, a row's number launches
 //!   its scene), so two taps can't stand in for a hold.
 //!
-//! Text size and control size come in the profile's later steps.
+//! - **Text size**: **Compact**, the screens as they are, or
+//!   **Standard**: names, labels and values at 20 px, titles at 24, what
+//!   is happening at 28 and the tempo and position at 36
+//!   ([`mpfree_ui::TextSize`]). A screen laid out for it follows (Play so
+//!   far); the others keep their sizes until they are redone. Large comes
+//!   later.
+//!
+//! Control size comes in the profile's later steps.
 
 use mpfree_ui::touch::DRAG_AFTER;
-use mpfree_ui::{Theme, Thresholds};
+use mpfree_ui::{TextSize, Theme, Thresholds};
+
+/// The text sizes Prefs offers so far: Large comes when its screens are
+/// laid out (touch A10).
+pub const TEXT_SIZES: [TextSize; 2] = [TextSize::Compact, TextSize::Standard];
+
+/// A text size's name in Prefs.
+pub fn size_name(s: TextSize) -> &'static str {
+    match s {
+        TextSize::Compact => "Compact",
+        TextSize::Standard => "Standard",
+        TextSize::Large => "Large",
+    }
+}
+
+/// The line under its button in Prefs.
+pub fn size_line(s: TextSize) -> &'static str {
+    match s {
+        TextSize::Compact => "as before",
+        TextSize::Standard => "names at 20 px",
+        TextSize::Large => "names at 26 px",
+    }
+}
+
+/// As the settings file keeps it.
+pub fn size_key(s: TextSize) -> &'static str {
+    match s {
+        TextSize::Compact => "compact",
+        TextSize::Standard => "standard",
+        TextSize::Large => "large",
+    }
+}
+
+/// A kept text size, of those Prefs offers.
+pub fn parse_size(v: &str) -> Option<TextSize> {
+    TEXT_SIZES.into_iter().find(|&s| size_key(s) == v.trim())
+}
+
+/// `t` at the text size `s`.
+pub fn at_size(mut t: Theme, s: TextSize) -> Theme {
+    t.text_size = s;
+    t
+}
 
 /// How soon a second tap must follow the first on a guarded button, at
 /// Hold or tap twice, in seconds.
@@ -157,6 +206,11 @@ mod tests {
         for h in Holds::ALL {
             assert_eq!(Holds::parse(h.key()), Some(h));
         }
+        for s in TEXT_SIZES {
+            assert_eq!(parse_size(size_key(s)), Some(s));
+        }
+        // Not offered yet: its screens aren't laid out.
+        assert_eq!(parse_size("large"), None);
         assert_eq!(Contrast::parse("loud"), None);
         assert_eq!(DragAfter::parse("16"), None);
     }
@@ -165,6 +219,7 @@ mod tests {
     fn the_defaults_change_nothing() {
         let t = Theme::dark();
         assert_eq!(Contrast::default().apply(t.clone()), t);
+        assert_eq!(at_size(t.clone(), TextSize::default()), t);
         assert_eq!(DragAfter::default().thresholds(), Thresholds::STANDARD);
         assert_eq!(DragAfter::Far.thresholds().pickup, 28);
     }

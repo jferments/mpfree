@@ -19,6 +19,12 @@
 //! the text rather than bless a higher count; a count that goes up shows in
 //! the list's diff, so say why in the pull request (a new page on a screen
 //! not yet redone).
+//!
+//! Prefs › Touch and text's **Standard** Text size (touch A10) has its own
+//! check on the Play samples drawn at it (`play-standard`,
+//! `play-loop-standard`): names and labels at 20 px, what is happening at
+//! 28, the position and tempo at 36, and nothing under 16 but the marks a
+//! fixed space holds.
 
 mod common;
 
@@ -27,13 +33,13 @@ use mpfree_ui::sizes::SIZE_FLOOR;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 fn baseline_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("golden/text-small.txt")
 }
 
-/// A line of text drawn under the floor: its size, the source line that
-/// drew it and its words.
+/// A line of text: its size, the source line that drew it and its words.
 #[derive(Clone, Debug, PartialEq)]
 struct Small {
     px: f32,
@@ -41,8 +47,8 @@ struct Small {
     text: String,
 }
 
-/// One page's lines under the floor, from a NAME.text.tsv file.
-fn read_page(text: &str) -> Vec<Small> {
+/// Every line of one page, from a NAME.text.tsv file.
+fn read_lines(text: &str) -> Vec<Small> {
     let mut out = Vec::new();
     for line in text.lines() {
         if line.starts_with('#') || line.starts_with("face\t") || line.is_empty() {
@@ -50,16 +56,41 @@ fn read_page(text: &str) -> Vec<Small> {
         }
         let c: Vec<&str> = line.splitn(8, '\t').collect();
         assert!(c.len() == 8, "short line in a text file: {line:?}");
-        let px: f32 = c[1].parse().unwrap();
-        if px < SIZE_FLOOR {
-            out.push(Small {
-                px,
-                at: c[6].to_string(),
-                text: c[7].to_string(),
-            });
-        }
+        out.push(Small {
+            px: c[1].parse().unwrap(),
+            at: c[6].to_string(),
+            text: c[7].to_string(),
+        });
     }
     out
+}
+
+/// One page's lines under the floor.
+fn read_page(text: &str) -> Vec<Small> {
+    read_lines(text)
+        .into_iter()
+        .filter(|l| l.px < SIZE_FLOOR)
+        .collect()
+}
+
+/// The sample pages' text files, written once for this file's tests.
+fn dump() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mpfree-text-sizes");
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = Command::new(env!("CARGO_BIN_EXE_mpfree"))
+            .args(["--text-sizes", dir.to_str().unwrap()])
+            .output()
+            .expect("run mpfree");
+        assert!(
+            out.status.success(),
+            "mpfree --text-sizes failed:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        dir
+    })
 }
 
 /// Every page's lines under the floor, by page name.
@@ -128,19 +159,8 @@ fn show(small: &[Small]) -> String {
 
 #[test]
 fn no_sample_screen_gains_text_under_the_floor() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mpfree-text-sizes");
-    let _ = std::fs::remove_dir_all(&dir);
-    let out = Command::new(env!("CARGO_BIN_EXE_mpfree"))
-        .args(["--text-sizes", dir.to_str().unwrap()])
-        .output()
-        .expect("run mpfree");
-    assert!(
-        out.status.success(),
-        "mpfree --text-sizes failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let got = measure(&dir);
+    let dir = dump();
+    let got = measure(dir);
     assert!(
         got.len() > 100,
         "only {} pages in {}",
@@ -213,6 +233,54 @@ fn no_sample_screen_gains_text_under_the_floor() {
         dir.display(),
         problems.join("\n")
     );
+}
+
+/// A word Standard may draw under its 16 px: the marks a fixed space holds
+/// (a loop ring's middle, a step's 1:2 or PRE badge or its "off", the
+/// master bar's name and its limiter, fitted to the bar). Each is still at
+/// the 14 px floor.
+fn held_small_at_standard(l: &Small) -> bool {
+    l.at.starts_with("mpfree-app/src/looper_deck.rs")
+        || ["Master", "1:2", "PRE", "off"].contains(&l.text.as_str())
+        || l.text.starts_with("LIM ")
+}
+
+#[test]
+fn play_at_standard_draws_names_at_twenty_and_the_tempo_at_thirty_six() {
+    let dir = dump();
+    for (page, tempo, position, state) in [
+        ("play-standard", "120.0", "1.1.01", "STOPPED"),
+        ("play-loop-standard", "92.0", "9.1.02", "PLAYING"),
+    ] {
+        let text = std::fs::read_to_string(dir.join(format!("{page}.text.tsv")))
+            .unwrap_or_else(|e| panic!("{page}: {e}"));
+        let lines = read_lines(&text);
+        let at = |words: &str| -> Vec<f32> {
+            lines
+                .iter()
+                .filter(|l| l.text == words)
+                .map(|l| l.px)
+                .collect()
+        };
+        // The tempo and position, what is happening, and a tab.
+        assert_eq!(at(tempo), [36.0], "{page}: the tempo");
+        assert_eq!(at(position), [36.0], "{page}: the position");
+        assert_eq!(at(state), [28.0], "{page}: the transport's state");
+        assert_eq!(at("Play"), [20.0], "{page}: the Play tab");
+        assert_eq!(at("Track 1"), [20.0], "{page}: the track's name");
+        assert_eq!(at("Kick"), [20.0], "{page}: a pad row's name");
+        let small: Vec<Small> = lines
+            .iter()
+            .filter(|l| l.px < 16.0 && !held_small_at_standard(l))
+            .cloned()
+            .collect();
+        assert!(
+            small.is_empty(),
+            "{page}: {} lines under 16 px at Standard:\n{}",
+            small.len(),
+            show(&small)
+        );
+    }
 }
 
 #[test]

@@ -55,6 +55,9 @@
 //!                      or in grey (mpfree_ui::vision; touch A9)
 //!   --contrast high    with --theme: the theme under Prefs › Touch and text's
 //!                      High contrast (every word at 7:1; touch A10)
+//!   --text-size standard
+//!                      the screens at Prefs › Touch and text's Text size
+//!                      (the screens laid out for it so far; touch A10)
 //!   --display-lists DIR
 //!                      host only: records each sample page's first two frames
 //!                      as display lists, new NAME.mpdl files in DIR (for
@@ -311,6 +314,8 @@ struct Options {
     vision: Option<mpfree_ui::vision::Vision>,
     /// `--contrast high`: the theme at Prefs' High contrast.
     contrast: access::Contrast,
+    /// `--text-size standard`: the screens at Prefs' Text size.
+    text_size: mpfree_ui::TextSize,
     kits: PathBuf,
     keep_screen: bool,
     /// An arp pattern library file to read at start (read-only). It takes
@@ -386,6 +391,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         theme: None,
         vision: None,
         contrast: access::Contrast::Theme,
+        text_size: mpfree_ui::TextSize::Compact,
         kits: PathBuf::from(KIT_PATH),
         keep_screen: false,
         patterns: None,
@@ -449,6 +455,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 let v = value()?;
                 o.contrast = access::Contrast::parse(&v)
                     .ok_or_else(|| format!("--contrast {v:?}: try theme or high"))?
+            }
+            "--text-size" => {
+                let v = value()?;
+                o.text_size = access::parse_size(&v)
+                    .ok_or_else(|| format!("--text-size {v:?}: try compact or standard"))?
             }
             "--kits" => o.kits = PathBuf::from(value()?),
             "--keep-screen" => o.keep_screen = true,
@@ -764,9 +775,9 @@ fn open_screen(o: &Options) -> Result<FbTarget, String> {
 }
 
 /// The theme from --theme: a built-in name or a theme file (read only),
-/// at --contrast's.
+/// at --contrast's and --text-size's.
 fn load_theme(o: &Options) -> Result<Theme, String> {
-    load_theme_as_named(o).map(|t| o.contrast.apply(t))
+    load_theme_as_named(o).map(|t| access::at_size(o.contrast.apply(t), o.text_size))
 }
 
 fn load_theme_as_named(o: &Options) -> Result<Theme, String> {
@@ -17808,7 +17819,7 @@ fn preview(o: &Options) -> Result<(), String> {
     // The theme as it was made, for Prefs' Contrast picture.
     let own = load_theme_as_named(o)?;
     for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
-        p.ui.set_theme(theme.clone());
+        p.set_preview_theme(theme.clone());
         p.set_own_theme(&own);
         let (w, h) = p.ui.size();
         let mut canvas = SoftCanvas::new(w, h);
@@ -17837,7 +17848,10 @@ fn display_lists(o: &Options) -> Result<(), String> {
     let themes: Vec<(PathBuf, Theme)> = if o.theme.as_deref() == Some("all") {
         mpfree_ui::theme::BUILTIN
             .iter()
-            .filter_map(|&n| Some((dir.join(n), o.contrast.apply(Theme::builtin(n)?))))
+            .filter_map(|&n| {
+                let t = o.contrast.apply(Theme::builtin(n)?);
+                Some((dir.join(n), access::at_size(t, o.text_size)))
+            })
             .collect()
     } else {
         vec![(dir.clone(), load_theme(o)?)]
@@ -17849,7 +17863,7 @@ fn display_lists(o: &Options) -> Result<(), String> {
     let mut pages = 0;
     for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
         for (d, theme) in &themes {
-            p.ui.set_theme(theme.clone());
+            p.set_preview_theme(theme.clone());
             let (w, h) = p.ui.size();
             let mut rec = mpfree_ui::record::Recorder::new(w, h);
             let mut bytes = Vec::new();
@@ -17898,7 +17912,7 @@ fn touch_targets(o: &Options) -> Result<(), String> {
     let clean = |s: &str| s.replace(['\t', '\n'], " ");
     let mut pages = 0;
     for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
-        p.ui.set_theme(theme.clone());
+        p.set_preview_theme(theme.clone());
         let (w, h) = p.ui.size();
         let mut canvas = SoftCanvas::new(w, h);
         p.ui.paint(&mut canvas);
@@ -17977,7 +17991,7 @@ fn text_sizes(o: &Options) -> Result<(), String> {
     let clean = |s: &str| s.replace(['\t', '\n'], " ");
     let mut pages = 0;
     for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
-        p.ui.set_theme(theme.clone());
+        p.set_preview_theme(theme.clone());
         let (w, h) = p.ui.size();
         let mut canvas = SoftCanvas::new(w, h);
         p.ui.fonts.log_text(true);
@@ -18017,7 +18031,7 @@ fn text_sizes(o: &Options) -> Result<(), String> {
 /// contrast check's measure, `mpfree_ui::lint`).
 fn unreadable_runs(p: &mut gui::Player, t: &Theme) -> Result<Vec<mpfree_ui::lint::Run>, String> {
     use mpfree_ui::lint::{text_runs, FLOOR};
-    p.ui.set_theme(t.clone());
+    p.set_preview_theme(t.clone());
     let (w, h) = p.ui.size();
     let mut rec = mpfree_ui::record::Recorder::new(w, h);
     let mut bytes = Vec::new();
@@ -18131,7 +18145,7 @@ fn contact_sheet(o: &Options) -> Result<(), String> {
     let mut names = Vec::new();
     for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
         for (sub, t) in [("theme", &theme), ("base", &base)] {
-            p.ui.set_theme(t.clone());
+            p.set_preview_theme(t.clone());
             let (w, h) = p.ui.size();
             let mut canvas = SoftCanvas::new(w, h);
             p.ui.paint(&mut canvas);

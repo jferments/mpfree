@@ -133,6 +133,7 @@ impl App {
         out.set_str("pads-show", s.pads_show.key());
         out.set_str("empty-pads", s.empty_pads.key());
         out.set_str("hints", s.hints.key());
+        out.set_str("text-size", crate::access::size_key(s.text_size));
         out.set_str("contrast", s.contrast.key());
         out.set_str("drag-after", &s.drag_after.key());
         out.set_str("holds", s.holds.key());
@@ -396,6 +397,9 @@ impl App {
                     .map(|e| s.empty_pads = e)
                     .is_some(),
                 "hints" => crate::hints::Hints::parse(v).map(|h| s.hints = h).is_some(),
+                "text-size" => crate::access::parse_size(v)
+                    .map(|z| s.text_size = z)
+                    .is_some(),
                 "contrast" => crate::access::Contrast::parse(v)
                     .map(|c| s.contrast = c)
                     .is_some(),

@@ -286,7 +286,7 @@ impl Widget for Header {
             let color = if on { t.text } else { t.text_dim };
             cx.text(
                 if on { FontId::Bold } else { FontId::Sans },
-                t.size_title,
+                t.sized(crate::sizes::TextRole::Label, t.size_title),
                 tr,
                 Align::Center,
                 color,
@@ -358,6 +358,9 @@ impl Widget for Header {
             .or(self.icon_rect(r))
             .map_or(r.right(), |b| b.x - 8);
         let h = 34.min(r.h);
+        // The chips' words: an annotation's size at a bigger Text size
+        // (a label's 20 px leaves no room for the mode's chip).
+        let px = t.sized(crate::sizes::TextRole::Annotation, t.size_small);
         let mut drawn = self.drawn_chips.borrow_mut();
         drawn.clear();
         // Each chip's text as wide as it is in full (or as its fixed room).
@@ -365,9 +368,9 @@ impl Widget for Header {
             .chips
             .iter()
             .map(|chip| {
-                let tw = cx.measure(FontId::Sans, t.size_small, &chip.text);
+                let tw = cx.measure(FontId::Sans, px, &chip.text);
                 chip.room
-                    .map_or(tw, |r| tw.max(cx.measure(FontId::Sans, t.size_small, r)))
+                    .map_or(tw, |r| tw.max(cx.measure(FontId::Sans, px, r)))
             })
             .collect();
         // With no room for every chip in full, the chips that have a short
@@ -381,7 +384,7 @@ impl Widget for Header {
                 .filter(|_| crowded && chip.inks.is_empty());
             let said = short.unwrap_or(chip.text.as_str());
             let mut tw = match short {
-                Some(s) => cx.measure(FontId::Sans, t.size_small, s),
+                Some(s) => cx.measure(FontId::Sans, px, s),
                 None => full[i],
             };
             if right - (tw + 40) < limit {
@@ -418,14 +421,14 @@ impl Widget for Header {
             }
             if chip.inks.is_empty() {
                 let text = Rect::new(cr.x + 28, cr.y, tw + 4, h);
-                cx.text(FontId::Sans, t.size_small, text, Align::Left, t.text, said);
+                cx.text(FontId::Sans, px, text, Align::Left, t.text, said);
             } else {
                 let mut x = cr.x + 28;
                 for (part, ink) in &chip.inks {
-                    let pw = cx.measure(FontId::Sans, t.size_small, part);
+                    let pw = cx.measure(FontId::Sans, px, part);
                     let ink = ink.map_or(t.text, |k| t.tone(k));
                     let text = Rect::new(x, cr.y, pw + 4, h);
-                    cx.text(FontId::Sans, t.size_small, text, Align::Left, ink, part);
+                    cx.text(FontId::Sans, px, text, Align::Left, ink, part);
                     x += pw;
                 }
             }
@@ -1035,6 +1038,9 @@ pub struct Label {
     /// doesn't read on its background gets it moved just far enough
     /// ([`crate::Theme::readable`]). The hint line is one.
     pub on_bg: bool,
+    /// What its words are, for a bigger Text size; none: the small size
+    /// at any text size.
+    pub role: Option<crate::sizes::TextRole>,
 }
 
 impl Label {
@@ -1045,7 +1051,14 @@ impl Label {
             align,
             inset: 6,
             on_bg: false,
+            role: None,
         }
+    }
+
+    /// The same, its words a `role` at a bigger Text size.
+    pub fn role(mut self, role: crate::sizes::TextRole) -> Label {
+        self.role = Some(role);
+        self
     }
 
     /// The same with `inset` px of room either side.
@@ -1063,7 +1076,9 @@ impl Label {
 
 impl Widget for Label {
     fn paint(&self, cx: &mut PaintCx, r: Rect) {
-        let (px, mut c) = (cx.theme.size_small, cx.theme.tone(self.tone));
+        let t = &cx.theme;
+        let px = self.role.map_or(t.size_small, |r| t.sized(r, t.size_small));
+        let mut c = t.tone(self.tone);
         if self.on_bg && matches!(self.tone, Tone::Good | Tone::Warn | Tone::Bad) {
             c = cx.theme.readable(c, cx.theme.bg);
         }

@@ -868,6 +868,10 @@ pub struct Settings {
     /// The pages visited so far, each up to three times: Contextual helps
     /// on a page until it is known. Kept in Prefs.
     pub hints_seen: crate::hints::Seen,
+    /// Prefs › Touch and text: Compact (the screens as they are) or
+    /// Standard (names, labels and values at 20 px on the screens laid out
+    /// for it). `access.rs`.
+    pub text_size: mpfree_ui::TextSize,
     /// Prefs › Touch and text: the theme's own contrast, or High (every
     /// word at 7:1 over any theme). `access.rs`.
     pub contrast: crate::access::Contrast,
@@ -983,6 +987,7 @@ impl Default for Settings {
             empty_pads: crate::pad_look::EmptyPads::Dark,
             hints: crate::hints::Hints::Persistent,
             hints_seen: crate::hints::Seen::default(),
+            text_size: mpfree_ui::TextSize::Compact,
             contrast: crate::access::Contrast::Theme,
             drag_after: crate::access::DragAfter::Near,
             holds: crate::access::Holds::Hold,
@@ -1099,6 +1104,8 @@ pub enum Item {
     EmptyPads,
     /// Prefs › Screen and lights: how much the hint line says.
     Hints,
+    /// Prefs › Touch and text: Compact or Standard text.
+    TextSize,
     /// Prefs › Touch and text: the theme's own contrast, or High.
     Contrast,
     /// Prefs › Touch and text: how far a finger moves before a drag.
@@ -5627,6 +5634,10 @@ impl App {
             Item::PadsShow => ("Pads show", s.pads_show.name().to_string()),
             Item::EmptyPads => ("Empty pads", s.empty_pads.name().to_string()),
             Item::Hints => ("Hints", s.hints.name().to_string()),
+            Item::TextSize => (
+                "Text size",
+                crate::access::size_name(s.text_size).to_string(),
+            ),
             Item::Contrast => ("Contrast", s.contrast.name().to_string()),
             Item::DragAfter => ("A drag starts after", s.drag_after.name()),
             Item::Holds => ("Perform's holds", s.holds.name().to_string()),
@@ -5989,6 +6000,7 @@ impl App {
             | Item::PadsShow
             | Item::EmptyPads
             | Item::Hints
+            | Item::TextSize
             | Item::Contrast
             | Item::DragAfter
             | Item::Holds
@@ -6441,6 +6453,7 @@ impl App {
                 s.empty_pads = cycle(&crate::pad_look::EmptyPads::ALL, s.empty_pads, d)
             }
             Item::Hints => s.hints = cycle(&crate::hints::Hints::ALL, s.hints, d),
+            Item::TextSize => s.text_size = cycle(&crate::access::TEXT_SIZES, s.text_size, d),
             Item::Contrast => s.contrast = cycle(&crate::access::Contrast::ALL, s.contrast, d),
             Item::DragAfter => {
                 s.drag_after = cycle(&crate::access::DragAfter::ALL, s.drag_after, d)
