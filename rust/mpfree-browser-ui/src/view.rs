@@ -326,7 +326,9 @@ fn keyboard_geo(r: Rect, save_to: bool) -> Keys {
     let (field, rest) = rest.take_top(64);
     let (drives, rest) = if save_to {
         let (_, rest) = rest.take_top(10);
-        let (row, rest) = rest.take_top(54);
+        // A drive's button is a dialog button: 64 px (layout spec 1a's
+        // Normal), the keys under it still 64 px or more.
+        let (row, rest) = rest.take_top(64);
         let (_, rest) = rest.take_top(6);
         let (note, rest) = rest.take_top(22);
         let (label, buttons) = row.take_left(102);
@@ -345,11 +347,20 @@ fn keyboard_geo(r: Rect, save_to: bool) -> Keys {
     let rows = 5;
     let kh = (kb.h - (rows - 1) * 8) / rows;
     let kw = (kb.w - 11 * 8) / 12;
+    // The widest row, 12 keys: the number row and its Backspace fill it,
+    // so Backspace is a whole key wide (layout spec 1a: a text key is
+    // 64 px or more), not what the centred row left over.
+    let full = 12 * kw + 11 * 8;
+    let left = kb.x + (kb.w - full) / 2;
     let mut keys = Vec::new();
     for (ri, row) in KEY_ROWS.iter().enumerate() {
         let y = kb.y + ri as i32 * (kh + 8);
         let n = row.chars().count() as i32 + if ri == 3 { 2 } else { 0 };
-        let mut x = kb.x + (kb.w - (n * kw + (n - 1) * 8)) / 2;
+        let mut x = if ri == 0 {
+            left
+        } else {
+            kb.x + (kb.w - (n * kw + (n - 1) * 8)) / 2
+        };
         if ri == 3 {
             keys.push((Key::Shift, Rect::new(x, y, kw * 2 + 8, kh)));
             x += 2 * (kw + 8);
@@ -359,7 +370,7 @@ fn keyboard_geo(r: Rect, save_to: bool) -> Keys {
             x += kw + 8;
         }
         if ri == 0 {
-            keys.push((Key::Backspace, Rect::new(x, y, kb.right() - x, kh)));
+            keys.push((Key::Backspace, Rect::new(x, y, left + full - x, kh)));
         }
     }
     let y = kb.y + 4 * (kh + 8);
