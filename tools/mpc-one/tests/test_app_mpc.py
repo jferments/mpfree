@@ -79,18 +79,49 @@ LIBRARY_NEEDLES = (
     ("mpfree-library/lib.rs", "let _ = fs::remove_dir(&slot);"),                        # restore: the empty slot
     ("mpfree-library/lib.rs", "fs::remove_dir_all(&p)?;"),                              # empty_trash (Prefs, browser), Trash only
     ("mpfree-library/lib.rs", "fs::remove_file(&p)?;"),                                 # empty_trash (Prefs, browser), Trash only;
-                                                                                        # clear_work: files (not links) in .work/<owner>
+                                                                                        # clear_work: files (not links) in .work/<owner>;
+                                                                                        # delete_for_good: a file in the card's MPFree
+    # The SD card's MPFree folder (the SD card plan's B3a, 29 Nov 2026; Jay approved screens 3a to 3c as drawn):
+    # only while the card is open for saving (Library::set_card_saves: the write window has the card's own MPFree
+    # folder writable, gui.rs sd_card_tick), check_writable lets the browser's New folder, Paste (a copy), Rename,
+    # Cut (copied whole and synced, then the original deleted) and Delete for good (asks first; the card has no
+    # Trash) act inside <card>/MPFree, never on that folder itself (check_not_card_folder) and never anywhere else
+    # on the card; names are valid_name's and links are refused as in the library. delete_for_good removes a
+    # file (the line above) or a folder through remove_tree: files and links themselves, deepest first, never
+    # following a link, MAX_DEPTH deep at most, then the folder above is synced.
+    ("mpfree-library/lib.rs", "fs::remove_file(&path)?;"),                              # remove_tree: a file or link
+    ("mpfree-library/lib.rs", "fs::remove_dir(p)"),                                     # remove_tree: the emptied folder
     ("mpfree-library/project.rs", "fs::remove_dir_all(&new)?;"),                        # project save: a stale parts.new
     ("mpfree-library/project.rs", "fs::rename(&parts, v.join(PARTS))?;"),               # project save: old parts kept
     ("mpfree-library/project.rs", "fs::rename(&new, &parts)?;"),                        # project save: new parts in
     ("mpfree-library/project.rs", "fs::rename(&part, dir.join(PROJECT_FILE))?;"),       # project save: project.txt in
-    ("mpfree-library/project.rs", "let _ = fs::remove_file(dir.join(format!(\"{PROJECT_FILE}.part\")));"),
+    # recover (B3c, 29 Nov 2026): a save's project.txt.part, written beside its new parts before they swap in,
+    # goes in (the rename above) if its check matches the parts in place, else this removes it. Only a plain
+    # file (symlink_metadata), in the project's own folder.
+    ("mpfree-library/project.rs", "let _ = fs::remove_file(&part);"),
+    # A card project's copy on the stick (B3c, 29 Nov 2026): after each save on the SD card, its project.txt and
+    # parts (never its sounds) copied whole into the stick's library .work/card-projects/.<id>.part (write_synced,
+    # copy_tree), synced, the copy before renamed aside to .<id>.old in that folder, the new renamed to <id>, the
+    # folder synced, then .<id>.old removed (remove_tree). <id> is the project's 32-hex-digit id (valid_id), so the
+    # names never leave that folder. Nothing on the card is written for it. delete_for_good of a card project
+    # removes its copy there too (remove_tree, only <id> by valid_id).
+    ("mpfree-library/project.rs", "fs::rename(&at, &old)?;"),
+    ("mpfree-library/project.rs", "fs::rename(&tmp, &at)?;"),
     ("mpfree-library/project.rs", "let _ = fs::remove_dir_all(dir.join(VERSIONS).join(&old.id));"),  # versions past 5
     ("mpfree-library/project.rs", "fs::rename(&tmp, &dst)?;"),                          # project samples copied in
+    # A project saved on the SD card (the SD card plan's B3, 29 Nov 2026): only in <card>/MPFree/Projects/<name>,
+    # only while the card is open for saving (check_writable), and nothing renamed into another folder there:
+    # the old parts are copied (copy_tree) into versions/.<id>.part, synced, renamed to versions/<id> in place
+    # (a shorter name in the same folder); the old parts renamed aside to .parts-old in place, the new parts
+    # renamed in, then .parts-old removed (remove_tree, reviewed in lib.rs). recover finishes a save cut off
+    # there: the new parts in, or the old put back when there are no new ones; a half-made .<id>.part removed.
+    ("mpfree-library/project.rs", "fs::rename(&tmp, &v)?;"),                            # a card save's old parts, named
+    ("mpfree-library/project.rs", "fs::rename(&parts, dir.join(OLD_PARTS))?;"),         # set aside in place
+    ("mpfree-library/project.rs", "fs::rename(&old, &parts)?;"),                        # recover: put back
     ("mpfree-library/project.rs", "fs::remove_file(&tmp)?;"),
     ("mpfree-library/project.rs", "let _ = fs::remove_file(&tmp);"),
     # project save, the sounds (write_samples, place_samples): each new sound written to
-    # samples/.incoming-<pid>-<n>.part, all made durable with one flush, then renamed to its name; on a failure
+    # samples/.incoming-<pid>-<n>-<name>.part, all made durable with one flush, then renamed to its name; on a failure
     # the hidden files are removed, and the next save removes any a power cut left (files, never links).
     ("mpfree-library/project.rs", "let _ = fs::remove_file(tmp);"),
     ("mpfree-library/project.rs", "if let Err(e) = fs::rename(tmp, dst) {"),

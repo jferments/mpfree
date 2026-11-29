@@ -29,6 +29,13 @@ const LANES: usize = 2;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     List(Loc),
+    /// The projects in the SD card's `MPFree / Projects`, for the Projects
+    /// place to list beside the stick's (the SD card plan's B3, screen
+    /// 5a): none when the card isn't open or has no such folder.
+    CardProjects,
+    /// Bytes free on the stick and the SD card ([`Library::rooms`]), for
+    /// Save as's Save to (screen 4a).
+    Rooms,
     Info(Loc),
     /// A quick (min, max) picture of a WAV, this many columns wide.
     Overview(Loc, usize),
@@ -49,6 +56,9 @@ pub enum Job {
         to: Loc,
     },
     Delete(Loc),
+    /// A file or folder in the SD card's MPFree folder, deleted for good
+    /// ([`Library::delete_for_good`]: the card has no Trash).
+    DeleteForGood(Loc),
     /// Each entry's size and time in a folder [`Library::list`] listed
     /// without them, at most this many.
     Sizes(Loc, usize),
@@ -150,6 +160,10 @@ pub enum Job {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Listed(Loc, Vec<Entry>),
+    /// The SD card's projects ([`Job::CardProjects`]).
+    CardProjects(Vec<Entry>),
+    /// Each drive's free bytes ([`Job::Rooms`]).
+    Rooms(crate::Rooms),
     /// (name, bytes, modified) for each entry of the folder.
     Sizes(Loc, Vec<(String, u64, u64)>),
     /// A kit saved, here.
@@ -162,6 +176,8 @@ pub enum Outcome {
     /// A file or folder made, renamed, copied, moved or restored: where it is now.
     At(Loc),
     Deleted(TrashItem),
+    /// Deleted for good from the SD card: what it was.
+    DeletedForGood(Loc),
     Trash(Vec<TrashItem>),
     Read(Loc, Vec<u8>),
     /// A project saved, here, and how ([`crate::Saved`]: its id, and
@@ -172,8 +188,10 @@ pub enum Outcome {
     /// A project's manifest brought up to date.
     Manifest(Loc, crate::ManifestDone),
     /// A project read, and its files checked against its manifest
-    /// ([`Library::check_project`], quick).
-    Project(Loc, Snapshot, crate::Check),
+    /// ([`Library::check_project`], quick); and, when its last save
+    /// didn't check, the earlier save that opened instead
+    /// ([`Library::open_project_checked`]).
+    Project(Loc, Snapshot, crate::Check, Option<crate::FellBack>),
     Versions(Loc, Vec<Version>),
     /// An earlier save, read: the project, the version's id, its parts.
     Version(Loc, String, Snapshot),
@@ -302,6 +320,15 @@ impl Worker {
 pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
     Ok(match job {
         Job::List(l) => Outcome::Listed(l.clone(), lib.list(&l)?),
+        Job::CardProjects => Outcome::CardProjects(
+            lib.card()
+                .and_then(|_| lib.list(&Library::card_projects()).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|e| e.kind == crate::Kind::Project)
+                .collect(),
+        ),
+        Job::Rooms => Outcome::Rooms(lib.rooms()),
         Job::Info(l) => Outcome::Info(l.clone(), lib.audio_info(&l)?),
         Job::Overview(l, cols) => Outcome::Overview(l.clone(), lib.overview(&l, cols)?),
         Job::NewFolder { parent, name } => Outcome::At(lib.new_folder(&parent, &name)?),
@@ -309,6 +336,10 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
         Job::Copy { from, to } => Outcome::At(lib.copy(&from, &to)?),
         Job::Move { from, to } => Outcome::At(lib.move_to(&from, &to)?),
         Job::Delete(l) => Outcome::Deleted(lib.delete(&l)?),
+        Job::DeleteForGood(l) => {
+            lib.delete_for_good(&l)?;
+            Outcome::DeletedForGood(l)
+        }
         Job::Sizes(l, max) => Outcome::Sizes(l.clone(), lib.sizes(&l, max)?),
         Job::SaveKit {
             folder,
@@ -335,7 +366,7 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
             Outcome::Autosaved(loc)
         }
         Job::OpenProject(l) => {
-            let snap = lib.open_project(&l)?;
+            let crate::Opened { snap, fell_back } = lib.open_project_checked(&l)?;
             // Its files checked against its manifest before anything
             // changes (live shows A1): quick, only files whose time
             // changed are read. Autosave's project has none.
@@ -344,7 +375,7 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
             } else {
                 lib.check_project(&l, false)?
             };
-            Outcome::Project(l, snap, check)
+            Outcome::Project(l, snap, check, fell_back)
         }
         Job::OpenSetSong(song) => {
             let name = song.name.clone();
