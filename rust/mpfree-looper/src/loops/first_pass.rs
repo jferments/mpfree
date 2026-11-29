@@ -31,6 +31,8 @@ impl Loop {
         self.end_tick = self.bars.map(|b| t + i64::from(b) * self.bar);
         self.ending = false;
         self.then_overdub = self.after == After::Overdub && !self.resample;
+        // A new loop keeps its pitch at another tempo (5d.4).
+        self.tempo = LoopTempo::default();
         self.first_open = true;
         self.rec_latency = if self.resample { 0 } else { self.latency };
         self.len = 0;
@@ -84,6 +86,7 @@ impl Loop {
         self.end_tick = None;
         self.ending = false;
         self.then_overdub = self.after == After::Overdub;
+        self.tempo = LoopTempo::default();
         self.first_open = true;
         self.rec_latency = self.latency;
         self.len = 0;

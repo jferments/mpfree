@@ -29,6 +29,17 @@
 //! regions Off, so the project names the needs word `audio-tempo` while
 //! any is there ([`Saved::needs_tempo`]) and such a build refuses it.
 //!
+//! A slipped region (phase 6.1) has `slip=`, the total its audio was
+//! slipped in its take's frames ([`crate::Region::slip`]). Its `src=` and
+//! `phase=` have the slip already, so a build from before plays it right
+//! and only loses the reading: it needs no needs word.
+//!
+//! A region played backwards (phase 6.1, [`crate::Region::reverse`]) ends
+//! its line with `reverse`, and its `src=` and `phase=` are in its take
+//! reversed. A build from before would play them forwards from the wrong
+//! frames, so the project names the needs word `audio-reverse` while any
+//! is there ([`Saved::needs_reverse`]) and such a build refuses it.
+//!
 //! Where a render made a take from (phase 6.0.1,
 //! [`crate::render::Provenance`]): its take line has `made=`, `for=`,
 //! `ver=`, `at=` and, when it read anything, `reads=`, before `file=`, as
@@ -37,6 +48,12 @@
 //! wrong `rec=` does. The project needs `audio-provenance` while any take
 //! has them ([`Saved::needs_provenance`]): a build from before would drop
 //! them at its next save.
+//!
+//! A take made by Commit stretch (phase 6.1.4, [`crate::Stretched`]) has
+//! `stretched=` after `bpm=`: the recording it is a stretch of and how
+//! its frames lie on that one's, for Stretch from the original. It always
+//! has provenance too, so the part already needs `audio-provenance`; a
+//! wrong `stretched=` refuses the part.
 //!
 //! A track line's `id` is the lasting id of its track in the project's
 //! track list (the audio tracks rethink, phase 1: an audio track is a
@@ -74,7 +91,9 @@
 use mpfree_transport::time::{valid_bpm, Tick};
 
 use crate::render::Provenance;
-use crate::{FollowTempo, Input, Monitor, RecordingId, Region, MAX_REGIONS, MAX_TAKES, MAX_TRACKS};
+use crate::{
+    FollowTempo, Input, Monitor, RecordingId, Region, Stretched, MAX_REGIONS, MAX_TAKES, MAX_TRACKS,
+};
 
 /// The first line of the text.
 pub const FORMAT: &str = "mpfree-audiotracks 2";
@@ -124,6 +143,9 @@ pub struct TakeFile {
     /// The tempo changed while it recorded: `tempo=varies` in the text
     /// (phase 5).
     pub varied: bool,
+    /// Made by Commit stretch (phase 6.1.4): from what and how,
+    /// `stretched=` in the text ([`crate::Stretched::word`]).
+    pub stretched: Option<Stretched>,
     pub anchor: f64,
     pub frames: usize,
     pub channels: usize,
@@ -177,6 +199,16 @@ impl Saved {
             })
     }
 
+    /// Whether a region plays its take backwards (phase 6.1): then the
+    /// project needs `audio-reverse`, so a build from before, which would
+    /// play it forwards from the wrong frames, refuses it instead.
+    pub fn needs_reverse(&self) -> bool {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .any(|r| r.reverse)
+    }
+
     /// Whether a take says where a render made it from: then the project
     /// needs `audio-provenance` (phase 6.0.1), so a build from before,
     /// which would skip the words and drop them at its next save, refuses
@@ -210,9 +242,8 @@ impl Saved {
             k.rec = RecordingId::NONE;
             for g in self.tracks.iter_mut().flat_map(|t| &mut t.regions) {
                 if g.take == k.id {
-                    let x = (g.src as f64 + f64::from(g.phase)) * f64::from(rate) / f64::from(from);
-                    g.src = x.round() as i64;
-                    g.phase = (x - x.round()) as f32;
+                    g.scale_src(f64::from(rate), f64::from(from));
+                    g.slip = g.slip * f64::from(rate) / f64::from(from);
                     g.fade_in = scale(f64::from(g.fade_in)) as u32;
                     g.fade_out = scale(f64::from(g.fade_out)) as u32;
                     g.into = scale(f64::from(g.into)) as u32;
@@ -251,6 +282,7 @@ impl Saved {
                     pass: 0,
                     bpm: 0.0,
                     varied: false,
+                    stretched: None,
                     anchor: 0.0,
                     frames: 0,
                     channels: 1,
@@ -308,7 +340,7 @@ pub fn to_text(saved: &Saved) -> String {
                 format!(" phase={}", r.phase)
             };
             s.push_str(&format!(
-                "region start={} end={} take={} src={}{phase} gain={} fade_in={} fade_out={} into={} left={}{}\n",
+                "region start={} end={} take={} src={}{phase} gain={} fade_in={} fade_out={} into={} left={}{}{}{}\n",
                 r.start,
                 r.end,
                 r.take,
@@ -319,12 +351,14 @@ pub fn to_text(saved: &Saved) -> String {
                 r.into,
                 r.left,
                 tempo_words(r, saved.made_at(r.take)),
+                slip_word(r),
+                if r.reverse { " reverse" } else { "" },
             ));
         }
     }
     for k in &saved.takes {
         s.push_str(&format!(
-            "take={} rec={} track={} group={} pass={} bpm={}{} anchor={} frames={} channels={}{} file={}\n",
+            "take={} rec={} track={} group={} pass={} bpm={}{}{} anchor={} frames={} channels={}{} file={}\n",
             k.id,
             k.rec,
             k.track,
@@ -332,6 +366,9 @@ pub fn to_text(saved: &Saved) -> String {
             k.pass,
             k.bpm,
             if k.varied { " tempo=varies" } else { "" },
+            k.stretched
+                .map(|st| format!(" stretched={}", st.word()))
+                .unwrap_or_default(),
             k.anchor,
             k.frames,
             k.channels,
@@ -347,6 +384,12 @@ pub fn to_text(saved: &Saved) -> String {
 /// doesn't read needs nothing more.
 pub fn needs_tempo(text: &str) -> bool {
     from_text(text).is_ok_and(|s| s.needs_tempo())
+}
+
+/// Whether the part `text` needs `audio-reverse`
+/// ([`Saved::needs_reverse`]), as [`needs_tempo`].
+pub fn needs_reverse(text: &str) -> bool {
+    from_text(text).is_ok_and(|s| s.needs_reverse())
 }
 
 /// Whether the part `text` needs `audio-provenance`
@@ -369,6 +412,18 @@ fn tempo_words(r: &Region, take_bpm: f64) -> String {
         w.push_str(&format!(" bpm={}", r.bpm));
     }
     w
+}
+
+/// A region's slip word ([`to_text`]): `slip=` in its take's frames when
+/// it has been slipped (phase 6.1). Its `src` and `phase` have the slip
+/// already, so a build from before plays it right and only loses the
+/// reading: no needs word.
+fn slip_word(r: &Region) -> String {
+    if r.slip == 0.0 {
+        String::new()
+    } else {
+        format!(" slip={}", r.slip)
+    }
 }
 
 /// The `key=value` words of a line, and the `file=` rest if any.
@@ -488,6 +543,15 @@ pub fn from_text(text: &str) -> Result<Saved, String> {
                         .filter(|b| *b == 0.0 || valid_bpm(*b))
                         .ok_or_else(|| format!("line {n}: a bad bpm"))?,
                 },
+                slip: match get(&kv, "slip") {
+                    None => 0.0,
+                    Some(_) => num::<f64>(&kv, "slip", n)
+                        .ok()
+                        .filter(|s| s.is_finite())
+                        .ok_or_else(|| format!("line {n}: a bad slip"))?,
+                },
+                // Played backwards (phase 6.1): a word of its own.
+                reverse: line.split_whitespace().any(|w| w == "reverse"),
             };
             if r.end <= r.start || t.regions.last().is_some_and(|p| p.end > r.start) {
                 return Err(format!("line {n}: a region empty or out of order"));
@@ -532,6 +596,12 @@ pub fn from_text(text: &str) -> Result<Saved, String> {
                     .filter(|b: &f64| b.is_finite() && *b > 0.0)
                     .unwrap_or(0.0),
                 varied: get(&kv, "tempo") == Some("varies"),
+                stretched: match get(&kv, "stretched") {
+                    None => None,
+                    Some(w) => Some(Stretched::from_word(w).ok_or_else(|| {
+                        format!("line {n}: stretched={w} is not where a stretch came from")
+                    })?),
+                },
                 anchor,
                 frames,
                 channels,
@@ -748,6 +818,7 @@ mod tests {
             pass: id,
             bpm: 97.5,
             varied: false,
+            stretched: None,
             anchor: -12.345_678_9,
             frames: 44_100,
             channels: 1 + id as usize % 2,
@@ -893,6 +964,70 @@ mod tests {
             RecordingId::parse(one).map(|r| r.to_string()),
             Some(one.into())
         );
+    }
+
+    /// Phase 6.1: a region's slip comes back as it was, written only when
+    /// it has one, and needs no needs word (its `src` has it). A bad one
+    /// is refused.
+    #[test]
+    fn a_regions_slip_comes_back() {
+        let plain = to_text(&saved());
+        assert!(!plain.contains("slip="), "{plain}");
+        let mut s = saved();
+        s.tracks[0].regions[1].slip_by(-220.5);
+        let t = to_text(&s);
+        assert!(t.contains(" slip=-220.5"), "{t}");
+        assert_eq!(from_text(&t), Ok(s.clone()));
+        assert!(!s.needs_tempo() && !s.needs_provenance());
+        let e = from_text(&t.replace("slip=-220.5", "slip=inf")).unwrap_err();
+        assert!(e.contains("a bad slip"), "{e}");
+    }
+
+    /// Phase 6.1.4: a take Commit stretch made keeps where it came from
+    /// (`stretched=`, only when it has it), and comes back with it; a bad
+    /// one refuses the part.
+    #[test]
+    fn a_committed_stretchs_record_comes_back() {
+        let plain = to_text(&saved());
+        assert!(!plain.contains("stretched="), "{plain}");
+        let mut s = saved();
+        s.takes[1].stretched = Some(Stretched {
+            from: s.takes[0].rec,
+            at: -1234.5625,
+            speed: 0.833_333_333_333_333_4,
+            bpm: 120.0,
+            reverse: true,
+        });
+        let t = to_text(&s);
+        let word = format!(
+            " stretched={},-1234.5625,0.8333333333333334,120,r",
+            s.takes[0].rec
+        );
+        assert!(t.contains(&word), "{t}");
+        assert_eq!(from_text(&t), Ok(s.clone()));
+        for bad in ["120,x", "0,r", "-1,r"] {
+            let e = from_text(&t.replace("120,r", bad)).unwrap_err();
+            assert!(e.contains("is not where a stretch came from"), "{e}");
+        }
+    }
+
+    /// Phase 6.1: a region played backwards comes back so, its word only
+    /// when it is, and the project then needs `audio-reverse`.
+    #[test]
+    fn a_reversed_region_comes_back_and_needs_audio_reverse() {
+        let plain = to_text(&saved());
+        assert!(
+            !plain.contains("reverse") && !needs_reverse(&plain),
+            "{plain}"
+        );
+        let mut s = saved();
+        let map = mpfree_transport::time::TempoMap::constant(120.0).unwrap();
+        s.tracks[0].regions[1].reverse_it(&map, s.rate);
+        let t = to_text(&s);
+        assert!(t.contains(" reverse\n"), "{t}");
+        assert_eq!(from_text(&t), Ok(s.clone()));
+        assert!(s.needs_reverse() && needs_reverse(&t));
+        assert!(!s.needs_tempo() && !s.needs_provenance());
     }
 
     /// Phase 5: a region's Follow tempo, Keep pitch and a tempo of its

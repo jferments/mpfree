@@ -348,6 +348,7 @@ mod tests {
                 muted: false,
                 bars: None,
                 after: After::Play,
+                tempo: crate::LoopTempo::default(),
                 starts: Starts::Bar,
                 fade_old: 1.0,
                 speed: 0,

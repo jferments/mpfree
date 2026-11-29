@@ -698,39 +698,15 @@ impl CopySide {
         let key = want.key;
         let ch = usize::from(want.channels.max(1));
         let total = CopySpec::frames_in(&key);
-        let from = CopySpec::frames_from(&key);
-        let len = tracks.take(want.take).map_or(0, |i| i.frames);
-        let mut budget = READ_SPEED * frames.max(1);
-        while done < total && budget > 0 {
-            let g = from + done as i64;
-            if g < 0 || g as usize >= len {
-                // Silence before and after the recording: the buffer is
-                // zeroed.
-                let skip = if g < 0 {
-                    ((-g) as usize).min(total - done)
-                } else {
-                    total - done
-                };
-                done += skip;
-                continue;
-            }
-            let n = (total - done).min(budget).min(len - g as usize);
-            match tracks.read_take(
-                want.take,
-                g as usize,
-                &mut audio[done * ch..(done + n) * ch],
-            ) {
-                Some(got) if got > 0 => {
-                    done += got;
-                    budget = budget.saturating_sub(got);
-                }
-                _ => {
-                    // Gone, or on its file: not made in 5b.
-                    self.counts.failed += 1;
-                    self.fail(key);
-                    drop(audio);
-                    return;
-                }
+        let budget = READ_SPEED * frames.max(1);
+        match read_source(tracks, want.take, &key, ch, &mut audio, done, budget) {
+            Some(d) => done = d,
+            None => {
+                // Gone, or on its file: not made in 5b.
+                self.counts.failed += 1;
+                self.fail(key);
+                drop(audio);
+                return;
             }
         }
         if done < total {
@@ -799,6 +775,81 @@ impl CopySide {
     }
 }
 
+/// Reads more of the source of the copy for `key` (take `take`'s
+/// frames, `ch` channels, [`CopySpec::frames_from`] for
+/// [`CopySpec::frames_in`] frames) into `audio`, from frame `done` of it,
+/// about `budget` frames: silence before and after the recording, which
+/// is read backwards for a key played backwards. The frames done since
+/// the start, or None if the take can't be read from memory (gone, or on
+/// its file). Does not allocate.
+pub(crate) fn read_source(
+    tracks: &AudioTracks,
+    take: u16,
+    key: &CopyKey,
+    ch: usize,
+    audio: &mut [f32],
+    mut done: usize,
+    mut budget: usize,
+) -> Option<usize> {
+    let total = CopySpec::frames_in(key);
+    let from = CopySpec::frames_from(key);
+    let len = tracks.take(take).map_or(0, |i| i.frames);
+    // Where the recording is in the key's frames: played backwards
+    // (phase 6.1), frame `g` is its frame `-1 - g`.
+    let (lo, hi) = if key.reverse {
+        (-(len as i64), 0)
+    } else {
+        (0, len as i64)
+    };
+    while done < total && budget > 0 {
+        let g = from + done as i64;
+        if g < lo || g >= hi {
+            // Silence before and after the recording: the buffer is
+            // zeroed.
+            let skip = if g < lo {
+                ((lo - g) as usize).min(total - done)
+            } else {
+                total - done
+            };
+            done += skip;
+            continue;
+        }
+        let n = (total - done).min(budget).min((hi - g) as usize);
+        let out = &mut audio[done * ch..(done + n) * ch];
+        let got = if key.reverse {
+            // Its frames `-g - n..-g`, read forwards and turned round.
+            match tracks.read_take(take, (-g - n as i64) as usize, out) {
+                Some(got) if got == n => {
+                    reverse_frames(out, ch);
+                    Some(got)
+                }
+                _ => None,
+            }
+        } else {
+            tracks.read_take(take, g as usize, out)
+        };
+        match got {
+            Some(got) if got > 0 => {
+                done += got;
+                budget = budget.saturating_sub(got);
+            }
+            _ => return None,
+        }
+    }
+    Some(done)
+}
+
+/// Turns `audio` (interleaved, `ch` channels) round, frame by frame.
+fn reverse_frames(audio: &mut [f32], ch: usize) {
+    let n = audio.len() / ch;
+    for i in 0..n / 2 {
+        let j = n - 1 - i;
+        for c in 0..ch {
+            audio.swap(i * ch + c, j * ch + c);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,6 +887,7 @@ mod tests {
             file: String::new(),
             path: None,
             prov: None,
+            stretched: None,
             audio: (0..frames)
                 .map(|j| ((j * 31) % 97) as f32 / 97.0 - 0.5)
                 .collect(),

@@ -228,6 +228,12 @@ pub fn tail_path(dir: &Path, stem: &str) -> PathBuf {
 pub fn hole_path(dir: &Path, stem: &str) -> PathBuf {
     dir.join(format!("{stem}.wav.hole"))
 }
+/// A take made whole again ([`join`]): its [`Hole`] record, renamed, until
+/// the part its card still holds is removed from the card's work folder
+/// ([`forget_part`]).
+pub fn joined_path(dir: &Path, stem: &str) -> PathBuf {
+    dir.join(format!("{stem}.wav.joined"))
+}
 pub fn unverified_path(dir: &Path, stem: &str, raw: bool) -> PathBuf {
     dir.join(format!(
         "{stem}.unverified.{}",
@@ -655,8 +661,9 @@ const JOIN_PIECE: usize = 1 << 20;
 /// What [`join`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joined {
-    /// The part is in the take's file, synced, and its hole record gone:
-    /// the take is whole, these frames brought back.
+    /// The part is in the take's file, synced, and its hole record
+    /// renamed `.joined` ([`joined_path`]): the take is whole, these frames
+    /// brought back.
     Whole(u64),
     /// The take isn't finished yet (its recording or checkpoint is still
     /// there): its checks still count the zeros, so it waits.
@@ -684,9 +691,13 @@ pub enum Joined {
 /// the finished take's checkpoint can't come back), the copy's own CRC checked
 /// again on the way (a part that reads differently the second time is
 /// taken back out: zeros written over it), the file synced, and only then
-/// the hole record removed and the folder synced. A cut at any point
-/// leaves the record, so the join runs again from the start; until then
-/// the take's first frames are zeros or the part's own frames.
+/// the hole record renamed `.joined` and the folder synced. A cut at any
+/// point leaves the record, so the join runs again from the start; until
+/// then the take's first frames are zeros or the part's own frames. The
+/// `.joined` record says the part the card still holds is spare: the
+/// card's work folder loses it once the card is open for saving
+/// ([`forget_part`]), instead of its recovery keeping it as a cut-off take
+/// beside the whole one.
 ///
 /// The take's file must be the take the record names (its header's id
 /// and format) and hold the part's room. An I/O error on the take's
@@ -779,7 +790,7 @@ pub fn join(
             continue;
         }
         fs.sync(&take)?;
-        fs.remove(&record)?;
+        fs.rename(&record, &joined_path(dir, stem))?;
         fs.sync_dir(dir)?;
         return Ok(Joined::Whole(h.frames));
     }
@@ -788,6 +799,89 @@ pub fn join(
     } else {
         Joined::NoPart
     })
+}
+
+/// The takes in a folder on the stick whose first part is on one card
+/// ([`card_parts`]), by stem: what that card's recovery leaves alone and
+/// what it removes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CardParts {
+    /// Takes still waiting for their part (a [`Hole`] record, the take's
+    /// file beside it): the card's recovery leaves the part where it is,
+    /// for [`join`].
+    pub waiting: Vec<String>,
+    /// Takes made whole already, or that carried on with nothing committed
+    /// on the card (a `.joined` record): the part on the card is spare, and
+    /// goes ([`forget_part`]).
+    pub joined: Vec<String>,
+}
+
+/// The takes in `dir` (the stick's work folder) whose first part stayed on
+/// the card `card` names (its marker id and volume serial) when it went.
+/// A hole record with no take beside it any more (the take's file moved
+/// into Recordings by a later start's recovery) waits for nothing, and a
+/// record that doesn't read, or names another card, counts for nothing.
+pub fn card_parts(fs: &mut dyn Fs, dir: &Path, card: [u8; 16], serial: u32) -> CardParts {
+    let mut out = CardParts::default();
+    let Ok(mut names) = fs.list(dir) else {
+        return out;
+    };
+    names.sort();
+    let mut b = vec![0u8; SLOT];
+    for n in names {
+        let (stem, waits) = if let Some(s) = n.strip_suffix(".wav.hole") {
+            (s, true)
+        } else if let Some(s) = n.strip_suffix(".wav.joined") {
+            (s, false)
+        } else {
+            continue;
+        };
+        if id_of_stem(stem).is_none() {
+            continue;
+        }
+        let names_card = fs.read_at(&dir.join(&n), 0, &mut b).ok() == Some(SLOT)
+            && Hole::decode(&b).is_some_and(|h| h.card == card && h.serial == serial);
+        if !names_card {
+            continue;
+        }
+        if !waits {
+            out.joined.push(stem.to_string());
+        } else if fs.exists(&final_path(dir, stem)) || fs.exists(&recording_path(dir, stem)) {
+            out.waiting.push(stem.to_string());
+        }
+    }
+    out
+}
+
+/// Take `stem`'s first part, spare once the take is whole on the stick
+/// ([`join`]), goes from the card's work folder `card_work` (its recording
+/// file and checkpoint, or the take's file if a finish had renamed it
+/// there), the folder synced; then its `.joined` record in `dir` on the
+/// stick goes, that folder synced. Only files of that take's own name are
+/// touched, and only in the work folder: never the card's Recordings. A
+/// cut before the record goes leaves it, so this runs again; it gives
+/// whether anything was removed from the card.
+pub fn forget_part(fs: &mut dyn Fs, card_work: &Path, dir: &Path, stem: &str) -> io::Result<bool> {
+    let mut removed = false;
+    for p in [
+        recording_path(card_work, stem),
+        checkpoint_path(card_work, stem),
+        final_path(card_work, stem),
+    ] {
+        if fs.exists(&p) {
+            fs.remove(&p)?;
+            removed = true;
+        }
+    }
+    if removed {
+        fs.sync_dir(card_work)?;
+    }
+    let record = joined_path(dir, stem);
+    if fs.exists(&record) {
+        fs.remove(&record)?;
+        fs.sync_dir(dir)?;
+    }
+    Ok(removed)
 }
 
 // ---- the writer ---------------------------------------------------------
@@ -1405,8 +1499,9 @@ impl Take {
     /// `card`, its marker id, and `serial`, its volume serial; zeros when
     /// not known), with its checksum.
     ///
-    /// Steps: the hole's record made and synced (only if anything was
-    /// committed), then the recording file and its checkpoint as at
+    /// Steps: the hole's record made and synced (with nothing committed, a
+    /// `.joined` record instead: the old drive's files are spare, as
+    /// everything is still in memory), then the recording file and its checkpoint as at
     /// [`Take::arm`] (sequence 0, nothing committed), synced, and the
     /// folder synced. Its checks from then on cover the file as it is,
     /// zeros and all, so recovery after a cut treats it as any take. On
@@ -1441,22 +1536,33 @@ impl Take {
                 "a take has that name there",
             ));
         }
-        let hole = (self.committed > 0).then(|| Hole {
+        // Nothing committed: everything is still in memory and goes into
+        // the new files, so the old drive's files are spare from the start
+        // and the record is a `.joined` one (the card's work folder loses
+        // them when it next opens for saving, [`forget_part`]).
+        let record = Hole {
             id: self.id,
             frames: self.committed,
             fmt: self.fmt,
-            crc: self.whole_crc,
+            crc: if self.committed > 0 {
+                self.whole_crc
+            } else {
+                0
+            },
             card,
             serial,
             from: self.rec.clone(),
-        });
-        let made = self.make_in(fs, dir, &rec, &ckpt, &hole_at, hole.as_ref());
+        };
+        let record_at = if self.committed > 0 {
+            hole_at
+        } else {
+            joined_path(dir, &self.stem)
+        };
+        let made = self.make_in(fs, dir, &rec, &ckpt, &record_at, &record);
         if let Err(e) = made {
             let _ = fs.remove(&rec);
             let _ = fs.remove(&ckpt);
-            if hole.is_some() {
-                let _ = fs.remove(&hole_at);
-            }
+            let _ = fs.remove(&record_at);
             return Err(e);
         }
         fs.let_go(&self.rec);
@@ -1492,20 +1598,18 @@ impl Take {
         dir: &Path,
         rec: &Path,
         ckpt: &Path,
-        hole_at: &Path,
-        hole: Option<&Hole>,
+        record_at: &Path,
+        record: &Hole,
     ) -> io::Result<()> {
-        if let Some(h) = hole {
-            let bytes = h.encode().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "the take's old path can't be kept",
-                )
-            })?;
-            fs.create(hole_at, true)?;
-            fs.write_at(hole_at, 0, &bytes)?;
-            fs.sync(hole_at)?;
-        }
+        let bytes = record.encode().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the take's old path can't be kept",
+            )
+        })?;
+        fs.create(record_at, true)?;
+        fs.write_at(record_at, 0, &bytes)?;
+        fs.sync(record_at)?;
         fs.create(rec, true)?;
         fs.write_at(rec, 0, &header(self.fmt, &self.id, Sizes::Open))?;
         fs.create(ckpt, true)?;

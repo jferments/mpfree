@@ -1275,6 +1275,285 @@ mod looper {
         });
     }
 
+    /// The picked loop's Tempo chip (audio tracks 5d.4b, board 5a): at
+    /// the tempo it was made at it says only its setting, Stretch; at
+    /// another, how far its copy is, then "same pitch at" once the copy
+    /// plays. A tap switches it to Repitch (the loop plays like tape, its
+    /// copy let go), says so on the hint line and in the log, and is a
+    /// step of its undo history: UNDO puts Stretch back, SHIFT + UNDO
+    /// Repitch again.
+    #[test]
+    fn the_tempo_chip_switches_stretch_and_repitch_and_undo_takes_it_back() {
+        use mpfree_looper::{Step, TempoFollow};
+        on_big_stack(|| {
+            let mut s = Session::new();
+            s.make_sounds();
+            s.press("header", "tab", "Looper");
+            s.button("PLAY").run_for(0.3);
+            record_a_loop(&mut s);
+            let own = s.time.info().bpm;
+            assert_ne!(own, 100.0);
+            s.run_for(0.1);
+            let chip = |s: &Session| smart_editor(s).tempo.clone().expect("the Tempo chip");
+            assert_eq!(
+                (chip(&s).follow, chip(&s).words.as_str()),
+                ("Stretch", ""),
+                "at its own tempo"
+            );
+            s.fx.extend(s.app.set_tempo_by_hand(100.0));
+            // Its copy is made on the stretch scheduler, then plays from its
+            // loop point.
+            let start = std::time::Instant::now();
+            while chip(&s).words != "same pitch at 100" {
+                let w = chip(&s).words;
+                assert!(
+                    w.starts_with("copy ") || w.is_empty(),
+                    "while the copy is made: {w}"
+                );
+                assert!(start.elapsed().as_secs() < 60, "no copy: {w}");
+                s.run_periods(1);
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+            assert!(status(&s).printed);
+            s.press("leditor", "tempo", "Tempo: Stretch");
+            assert_eq!(
+                s.hint(),
+                "Loop 1: Repitch plays it faster and higher at another tempo, like tape   \u{b7}   UNDO goes back"
+            );
+            assert!(s.until_said(
+                "looper: tempo: Repitch, like tape: its pitch goes with the tempo",
+                2.0
+            ));
+            let st = status(&s);
+            assert_eq!(st.tempo.follow, TempoFollow::Repitch);
+            assert!(matches!(steps(&s).last(), Some(Step::Tempo(_))));
+            // Like tape: its copy let go, its pitch with the tempo.
+            let start = std::time::Instant::now();
+            while status(&s).printed || chip(&s).follow != "Repitch" {
+                assert!(start.elapsed().as_secs() < 20, "still its copy");
+                s.run_periods(1);
+            }
+            let st = 12.0 * (100.0 / own).log2();
+            let way = if st < 0.0 { "down" } else { "up" };
+            assert_eq!(
+                chip(&s).words,
+                format!("{:.1} semitones {way} at 100", st.abs())
+            );
+            // UNDO and SHIFT + UNDO, each said, and done at once even
+            // while the loop is bounced for its copy at Stretch.
+            let until_follow = |s: &mut Session, want: TempoFollow| {
+                let start = std::time::Instant::now();
+                while status(s).tempo.follow != want {
+                    assert!(start.elapsed().as_secs() < 5, "not {want:?}");
+                    s.run_periods(1);
+                }
+            };
+            s.button("UNDO");
+            until_follow(&mut s, TempoFollow::Stretch);
+            assert!(s.until_said("looper: Undo: Tempo · Repitch taken back", 1.0));
+            s.button_with("SHIFT", "UNDO");
+            until_follow(&mut s, TempoFollow::Repitch);
+            assert!(s.until_said("looper: Redo: Tempo · Repitch again", 1.0));
+            assert!(matches!(steps(&s).last(), Some(Step::Tempo(_))));
+            s.button("STOP");
+        });
+    }
+
+    /// A loop cell's Clip tab (audio tracks 5d.4c, board 5b) sets its
+    /// loop, found by the loop's lasting id, whichever loop is picked: its
+    /// Tempo and Until ready are a step of the loop's history, said on the
+    /// hint line and in the log, that UNDO takes back; its Gain is the
+    /// loop's level. The card reads the loop's setting, the tempo it was
+    /// recorded at and its level back from the looper.
+    #[test]
+    fn a_loop_cells_clip_tab_sets_its_loops_tempo_and_level() {
+        use crate::gui::FromUi;
+        use mpfree_looper::{Step, TempoFollow};
+        use mpfree_seq::FollowTempo;
+        use mpfree_time_ui::view::LoopSet;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let mut s = Session::new();
+            s.make_sounds();
+            s.arm_loop().settle();
+            s.button("REC").button("PLAY");
+            until_phase(&mut s, Phase::Recording, 3.0);
+            s.pad(0, 120, 0.3);
+            s.run_for(1.7);
+            s.button("REC");
+            until_phase(&mut s, Phase::Playing, 6.0);
+            s.run_for(0.3);
+            let id = s
+                .time
+                .project()
+                .clip(8, 0)
+                .and_then(|c| c.loop_id())
+                .expect("Loop 1's cell on Audio 1")
+                .0;
+            let facts = |s: &Session| s.screen.time.loops.loops[0];
+            let f = facts(&s);
+            assert_eq!(
+                (f.tempo.follow, f.tempo.keep_pitch, f.level),
+                (FollowTempo::Stretch, false, 1.0)
+            );
+            assert!(
+                (f.tempo.made_at - s.time.info().bpm).abs() < 0.5,
+                "recorded at the song's tempo: {f:?}"
+            );
+            // Another loop picked: the card still sets loop 1, and loop 2
+            // stays picked.
+            s.looper.select(1);
+            s.run_for(0.1);
+            let card = |s: &mut Session, set| {
+                s.route(FromUi::Time(TimeAction::LoopCard { id, set }));
+                s.run_for(0.1);
+            };
+            let loop1 = |s: &Session| s.looper.looper.loop_status(0).unwrap();
+            card(&mut s, LoopSet::Tempo(FollowTempo::Repitch, false));
+            assert_eq!(
+                s.hint(),
+                "Loop 1: Repitch plays it faster and higher at another tempo, like tape   \u{b7}   UNDO goes back"
+            );
+            assert!(s.until_said(
+                "looper: loop 1 tempo: Repitch, like tape: its pitch goes with the tempo",
+                1.0
+            ));
+            assert_eq!(loop1(&s).tempo.follow, TempoFollow::Repitch);
+            assert_eq!(s.looper.looper.selected(), 1);
+            assert_eq!(facts(&s).tempo.follow, FollowTempo::Repitch);
+            // Back to Stretch, then Until ready keep pitch.
+            card(&mut s, LoopSet::Tempo(FollowTempo::Stretch, false));
+            card(&mut s, LoopSet::Tempo(FollowTempo::Stretch, true));
+            assert_eq!(
+                s.hint(),
+                "Loop 1: Until ready keep pitch: its copy comes in the moment it is ready   \u{b7}   UNDO goes back"
+            );
+            assert!(loop1(&s).tempo.keep_pitch);
+            assert!(facts(&s).tempo.keep_pitch);
+            // Each is a step of loop 1's history.
+            s.looper.select(0);
+            s.run_for(0.1);
+            let tempos = steps(&s)
+                .iter()
+                .filter(|st| matches!(st, Step::Tempo(_)))
+                .count();
+            assert_eq!(tempos, 3, "{:?}", steps(&s));
+            // UNDO takes the last back.
+            s.button("UNDO");
+            let start = std::time::Instant::now();
+            while loop1(&s).tempo.keep_pitch {
+                assert!(start.elapsed().as_secs() < 5, "UNDO left keep pitch");
+                s.run_periods(1);
+            }
+            assert!(s.until_said(
+                "looper: Undo: Tempo \u{b7} Stretch, keep pitch taken back",
+                1.0
+            ));
+            // Gain: the loop's level.
+            s.looper.select(1);
+            card(&mut s, LoopSet::Level(0.5));
+            assert!(s.until_said("looper: loop 1 level -6.0 dB", 1.0));
+            assert_eq!(loop1(&s).level, 0.5);
+            assert_eq!(s.looper.looper.selected(), 1);
+            assert_eq!(facts(&s).level, 0.5);
+            s.button("STOP");
+        });
+    }
+
+    /// A loop cell's launch on keep pitch waits for its loop's copy
+    /// (audio tracks 5d.4d), through the whole app: Loop 1 recorded into
+    /// Audio 1's cell and set to keep pitch on its Clip tab, stopped, the
+    /// tempo turned, and its cell launched again: the time engine lists
+    /// its need, the looper makes its print first, the track host tells
+    /// the engine it is ready, and it lands on its line from its print.
+    /// On time, a launch goes as it did.
+    #[test]
+    fn a_loop_cells_launch_on_keep_pitch_waits_for_its_loops_copy() {
+        use crate::gui::FromUi;
+        use mpfree_seq::FollowTempo;
+        use mpfree_time_ui::view::LoopSet;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let mut s = Session::new();
+            // As main.rs turns them on for the live engine.
+            s.time.set_copy_waits(true);
+            s.make_sounds();
+            s.arm_loop().settle();
+            s.button("REC").button("PLAY");
+            until_phase(&mut s, Phase::Recording, 3.0);
+            s.pad(0, 120, 0.3);
+            s.run_for(1.7);
+            s.button("REC");
+            until_phase(&mut s, Phase::Playing, 6.0);
+            s.run_for(0.3);
+            let id = s
+                .time
+                .project()
+                .clip(8, 0)
+                .and_then(|c| c.loop_id())
+                .expect("Loop 1's cell on Audio 1")
+                .0;
+            let own = s.time.info().bpm;
+            assert_eq!(s.looper.keeps()[0].0, 0, "on time: not listed");
+            s.route(FromUi::Time(TimeAction::LoopCard {
+                id,
+                set: LoopSet::Tempo(FollowTempo::Stretch, true),
+            }));
+            s.run_for(0.2);
+            let keeps = s.looper.keeps();
+            assert_eq!(keeps[0].0, id);
+            assert!((keeps[0].1 - own).abs() < 0.01, "{keeps:?} at {own}");
+            // Stopped, the tempo turned, and launched again.
+            let stop_cell = |s: &mut Session| {
+                s.route(FromUi::Time(TimeAction::StopClip(8)));
+                let end = s.t() + 6.0;
+                while s.time.state().launch(8).is_some() && s.t() < end {
+                    s.run_periods(4);
+                }
+                assert_eq!(s.time.state().launch(8), None, "stopped");
+            };
+            stop_cell(&mut s);
+            let to = (own * 0.8 * 10.0).round() / 10.0;
+            s.fx.extend(s.app.set_tempo_by_hand(to));
+            let end = s.t() + 2.0;
+            while s.time.info().bpm != to && s.t() < end {
+                s.run_periods(1);
+            }
+            assert_eq!(s.time.info().bpm, to);
+            let before = s.time.state().audio_waits;
+            s.route(FromUi::Time(TimeAction::Launch { track: 8, slot: 0 }));
+            s.run_periods(1);
+            let needs = s.time.loop_needs();
+            assert_eq!(needs.len(), 1, "it waits");
+            assert_eq!(needs[0].id, id);
+            assert!((needs[0].bpm - to).abs() < 0.01, "{:?}", needs[0].bpm);
+            let end = s.t() + 12.0;
+            while s.time.state().launch(8).is_none() && s.t() < end {
+                s.run_periods(4);
+            }
+            assert!(s.time.state().launch(8).is_some(), "it landed");
+            let after = s.time.state().audio_waits;
+            assert_eq!(after.copy_kept - before.copy_kept, 1);
+            assert_eq!(after.copy_ready - before.copy_ready, 1);
+            assert_eq!(after.copy_cancelled, before.copy_cancelled);
+            assert!(s.time.loop_needs().is_empty());
+            assert!(s.looper.loop_ready(id));
+            assert!(s.looper.looper.loop_status(0).unwrap().printed);
+            // On time: not listed, so its launch goes as it did.
+            s.route(FromUi::Time(TimeAction::LoopCard {
+                id,
+                set: LoopSet::Tempo(FollowTempo::Stretch, false),
+            }));
+            s.run_for(0.2);
+            assert_eq!(s.looper.keeps()[0].0, 0);
+            stop_cell(&mut s);
+            s.route(FromUi::Time(TimeAction::Launch { track: 8, slot: 0 }));
+            s.run_periods(1);
+            assert!(s.time.loop_needs().is_empty());
+            s.button("STOP");
+        });
+    }
+
     /// A finger on loop `n`'s ring for `seconds`, then lifted.
     fn hold_ring(s: &mut Session, n: usize, seconds: f64) {
         let ring = at(s, "ldeck", "ring", n).rect;

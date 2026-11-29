@@ -320,6 +320,43 @@ pub enum Command {
         at: Tick,
         bpm: f64,
     },
+    /// Slip the audio inside the region of `track` playing at `at` (phase
+    /// 6.1, [`Region::slip_by`]): its place, length and fades stay. One
+    /// edit, one UNDO step.
+    Slip {
+        track: usize,
+        at: Tick,
+        by: Slip,
+    },
+    /// Play the region of `track` playing at `at` backwards, or forwards
+    /// again (phase 6.1, [`Region::reverse_it`]): its place, length, gain
+    /// and fades stay. One edit, one UNDO step. Refused when its take
+    /// isn't wholly in memory (it plays from its file, which is only ever
+    /// read forwards).
+    Reverse {
+        track: usize,
+        at: Tick,
+    },
+    /// Play `region` over what is there on its take's track: a render of
+    /// the run of regions it covers (phase 6.1.3, Consolidate, which sends
+    /// it once its take is in). One undo step, which UNDO takes back in one
+    /// press, the run's regions coming back. Refused unless its take is
+    /// here, finished, and holds the region's frames.
+    Consolidate {
+        region: Region,
+    },
+    /// Stretch from the original (phase 6.1.4): the region of `track`
+    /// playing at `at`, on a take Commit stretch made
+    /// ([`TakeInfo::stretched`]), plays that take's original again with
+    /// the stretch, from the same audio ([`Stretched::back`]), at the
+    /// original's made-at tempo; its place, gain, fades and how it follows
+    /// the tempo stay. One edit, one UNDO step. Refused unless the
+    /// original is here and finished (and, played backwards, in memory),
+    /// and while the region plays backwards (Reverse it off first).
+    Unstretch {
+        track: usize,
+        at: Tick,
+    },
     Undo,
     Redo,
     /// Give a take's memory back. Refused while it records or while a
@@ -614,6 +651,28 @@ pub struct Region {
     /// tempo change, a sound brought in with no tempo), which plays it
     /// Off whatever `follow` says.
     pub bpm: f64,
+    /// How far its audio has been slipped inside it (phase 6.1), in its
+    /// recording's frames, later audio positive. `src` and `phase` have it
+    /// already; this keeps the total for the reading ([`Region::slip_words`])
+    /// and so that 0 is where it was recorded. A part cut from it keeps it.
+    pub slip: f64,
+    /// Whether it plays its audio backwards (phase 6.1,
+    /// [`Region::reverse_it`]). Then `src` and `phase` are in its
+    /// recording reversed, whose frame `y` is the recording's frame
+    /// `-1 - y` ([`Region::rec_frame`]), and it plays forwards through
+    /// them as any region does, so Split, Slip, song time edits and the
+    /// join rule are the same either way. It reads its recording
+    /// backwards from memory: no reversed copy is made.
+    pub reverse: bool,
+}
+
+/// How far a slip moves a region's audio inside it (phase 6.1): a musical
+/// amount in song ticks, through the region's own mapping
+/// ([`Region::slip_frames`]), or a time in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Slip {
+    Ticks(i64),
+    Ms(f64),
 }
 
 impl Region {
@@ -631,6 +690,8 @@ impl Region {
         follow: FollowTempo::Off,
         keep_pitch: false,
         bpm: 0.0,
+        slip: 0.0,
+        reverse: false,
     };
 
     /// A region of `take` on song ticks `start..end`, its tick `start`
@@ -706,6 +767,123 @@ impl Region {
     pub fn speed(&self, bpm: f64) -> Option<f64> {
         (self.follow != FollowTempo::Off && valid_bpm(self.bpm)).then(|| bpm / self.bpm)
     }
+
+    /// The recording's frames slip `by` moves its audio, later positive:
+    /// ticks through its own mapping ([`Region::src_pos`], from its start:
+    /// its made-at tempo when it follows the tempo, else the song's tempo
+    /// map), so regions at different tempos move the same musical amount;
+    /// milliseconds as they are.
+    pub fn slip_frames(&self, by: Slip, map: &TempoMap, rate: u32) -> f64 {
+        match by {
+            Slip::Ticks(n) => {
+                let at = self.start as f64;
+                let d = self.src_pos(map, at, at + n.unsigned_abs() as f64, rate)
+                    - self.src_pos(map, at, at, rate);
+                if n < 0 {
+                    -d
+                } else {
+                    d
+                }
+            }
+            Slip::Ms(ms) => ms * f64::from(rate) / 1000.0,
+        }
+    }
+
+    /// Slip its audio by `frames` (later positive, so its start plays an
+    /// earlier frame of its recording): what plays from its start moves,
+    /// its place, length and fades don't. The fraction stays in `phase`,
+    /// so a slip and back is exactly where it was.
+    pub fn slip_by(&mut self, frames: f64) {
+        let x = self.src as f64 + f64::from(self.phase) - frames;
+        let src = x.round();
+        (self.src, self.phase) = (src as i64, (x - src) as f32);
+        self.slip += frames;
+        if self.slip.abs() < 1e-6 {
+            self.slip = 0.0;
+        }
+    }
+
+    /// Its recording's frames from its start to its end, phase left out,
+    /// to the nearest frame: what Reverse turns it about. It is the same
+    /// either way round, so Reverse twice is exactly the region it was.
+    pub fn span(&self, map: &TempoMap, rate: u32) -> i64 {
+        let (a, b) = (self.start as f64, self.end as f64);
+        (self.src_pos(map, a, b, rate) - f64::from(self.phase)).round() as i64
+    }
+
+    /// Reverse it (phase 6.1): the same stretch of its recording played
+    /// backwards, or forwards again. Its place, length, gain and fades
+    /// stay; its slip reads the other way (later audio, played backwards,
+    /// is earlier in the reversed recording). The frames it played first
+    /// it plays last, frame for frame, when its start falls on a frame.
+    pub fn reverse_it(&mut self, map: &TempoMap, rate: u32) {
+        let n = self.span(map, rate);
+        self.src = -n - self.src;
+        self.phase = if self.phase == 0.0 { 0.0 } else { -self.phase };
+        self.slip = if self.slip == 0.0 { 0.0 } else { -self.slip };
+        self.reverse = !self.reverse;
+    }
+
+    /// The frame of its recording that its own frame `k` is: `k` itself,
+    /// or played backwards `-1 - k`.
+    pub fn rec_frame(&self, k: i64) -> i64 {
+        if self.reverse {
+            -1 - k
+        } else {
+            k
+        }
+    }
+
+    /// Where its recording, `frames` long, starts and ends in its own
+    /// frames: `0..frames`, or played backwards `-frames..0`.
+    pub fn rec_range(&self, frames: usize) -> (i64, i64) {
+        if self.reverse {
+            (-(frames as i64), 0)
+        } else {
+            (0, frames as i64)
+        }
+    }
+
+    /// Its `src` and `phase` with its recording's frames scaled by `num /
+    /// den` (a take swapped for one made at another rate, or opened at
+    /// another rate): forwards `x` becomes `x num / den`; backwards the
+    /// frame `-1 - y` is scaled, so `y + 1` is.
+    pub fn scale_src(&mut self, num: f64, den: f64) {
+        let x = self.src as f64 + f64::from(self.phase);
+        let x = if self.reverse {
+            (x + 1.0) * num / den - 1.0
+        } else {
+            x * num / den
+        };
+        let src = x.round();
+        (self.src, self.phase) = (src as i64, (x - src) as f32);
+    }
+
+    /// Its slip as the Edit card reads it: "0"; a whole number of 16ths
+    /// (to half a frame) in beats, "+1 beat", "–2 beats", "+3/16"; else
+    /// in milliseconds, "+12 ms".
+    pub fn slip_words(&self, map: &TempoMap, rate: u32) -> String {
+        if self.slip == 0.0 {
+            return "0".to_string();
+        }
+        let sign = if self.slip < 0.0 { "\u{2013}" } else { "+" };
+        let sixteenth = i64::from(PPQ) / 4;
+        let one = self.slip_frames(Slip::Ticks(sixteenth), map, rate);
+        if one > 0.0 {
+            let n = (self.slip / one).round() as i64;
+            let exact = self.slip_frames(Slip::Ticks(n * sixteenth), map, rate);
+            if n != 0 && (exact - self.slip).abs() <= 0.5 {
+                let n = n.unsigned_abs();
+                return match (n % 4, n / 4) {
+                    (0, 1) => format!("{sign}1 beat"),
+                    (0, b) => format!("{sign}{b} beats"),
+                    _ => format!("{sign}{n}/16"),
+                };
+            }
+        }
+        let ms = (self.slip.abs() * 1000.0 / f64::from(rate)).round();
+        format!("{sign}{ms} ms")
+    }
 }
 
 /// The frame of a take, and where in it, at song tick `t` along `map`,
@@ -715,6 +893,98 @@ pub fn src_at(map: &TempoMap, anchor: f64, t: f64, rate: u32) -> (i64, f32) {
     let x = frames_from(map, anchor, t, rate);
     let src = x.round();
     (src as i64, (x - src) as f32)
+}
+
+/// Where a take made by Commit stretch came from (the audio tracks
+/// rethink, phase 6.1.4): the recording it is a stretch of, and how its
+/// frames lie on that one's, so Stretch from the original goes back to
+/// it in one step rather than stretching a stretch. Its frame `y` (with
+/// its fraction) is frame `at + y * speed` of the original, counted in
+/// that recording reversed when `reverse` (frame `g` there is the
+/// recording's frame `-1 - g`, as [`Region::reverse`] counts them).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretched {
+    /// The original recording.
+    pub from: RecordingId,
+    /// The original's frame this take's frame 0 is.
+    pub at: f64,
+    /// The original's frames to one of this take's: its made-at tempo
+    /// over the original's, for the stretch's stretch of it.
+    pub speed: f64,
+    /// The tempo the original was made at.
+    pub bpm: f64,
+    /// Made from the original played backwards.
+    pub reverse: bool,
+}
+
+impl Stretched {
+    /// Its word on a take line, after `stretched=`: the original's id,
+    /// then `at`, `speed` and `bpm`, and `r` (played backwards) or `f`,
+    /// by commas.
+    pub fn word(&self) -> String {
+        format!(
+            "{},{},{},{},{}",
+            self.from,
+            self.at,
+            self.speed,
+            self.bpm,
+            if self.reverse { 'r' } else { 'f' }
+        )
+    }
+
+    /// The record a `stretched=` word holds: None unless every part is
+    /// there and in range (a speed a stretch makes, a tempo MPFree plays).
+    pub fn from_word(w: &str) -> Option<Stretched> {
+        let mut it = w.split(',');
+        let from = RecordingId::parse(it.next()?)?;
+        let at: f64 = it.next()?.parse().ok()?;
+        let speed: f64 = it.next()?.parse().ok()?;
+        let bpm: f64 = it.next()?.parse().ok()?;
+        let reverse = match it.next()? {
+            "r" => true,
+            "f" => false,
+            _ => return None,
+        };
+        let ok = it.next().is_none()
+            && from.is_given()
+            && at.is_finite()
+            && speed.is_finite()
+            && speed > 0.0
+            && valid_bpm(bpm);
+        ok.then_some(Stretched {
+            from,
+            at,
+            speed,
+            bpm,
+            reverse,
+        })
+    }
+
+    /// The original's frame (with its fraction) this take's frame `y` is.
+    pub fn original(&self, y: f64) -> f64 {
+        self.at + y * self.speed
+    }
+
+    /// This take's frame (with its fraction) the original's frame `x` is.
+    pub fn of_original(&self, x: f64) -> f64 {
+        (x - self.at) / self.speed
+    }
+
+    /// A region of this take starting at frame `src` and `phase` of it,
+    /// slipped `slip` of its frames, as the same audio on the original:
+    /// its `src`, `phase` and `slip` there.
+    pub fn back(&self, src: i64, phase: f32, slip: f64) -> (i64, f32, f64) {
+        let x = self.original(src as f64 + f64::from(phase));
+        let s = x.round();
+        // Within a rounding of the f64 sums, a region not moved since its
+        // commit comes back on its own frame, phase and slip exactly.
+        let phase = match (x - s) as f32 {
+            p if p.abs() < 1e-6 => 0.0,
+            p => p.clamp(-0.5, 0.5),
+        };
+        let slip = (slip * self.speed * 1e6).round() / 1e6;
+        (s as i64, phase, slip)
+    }
 }
 
 /// What the screen shows of a take.
@@ -742,6 +1012,8 @@ pub struct TakeInfo {
     pub recording: bool,
     /// The recording stopped early because the memory was full.
     pub cut_short: bool,
+    /// Made by Commit stretch (phase 6.1.4): from what, and how.
+    pub stretched: Option<Stretched>,
 }
 
 /// A track's settings, as the commands last set them (or a load).
@@ -876,6 +1148,8 @@ struct Take {
     bpm: f64,
     /// The tempo changed while it recorded ([`TakeInfo::varied`]).
     varied: bool,
+    /// Made by Commit stretch ([`TakeInfo::stretched`]).
+    stretched: Option<Stretched>,
     anchor: f64,
     /// Frames written.
     frames: usize,
@@ -913,6 +1187,7 @@ const NO_TAKE: Take = Take {
     group: 0,
     bpm: 0.0,
     varied: false,
+    stretched: None,
     pass: 0,
     anchor: 0.0,
     frames: 0,
@@ -929,6 +1204,50 @@ const NO_TAKE: Take = Take {
 };
 
 impl Take {
+    /// Whether all of it is in memory (not played from its file, not even
+    /// in part): what a region playing it backwards needs.
+    fn in_memory(&self) -> bool {
+        self.live && matches!(self.store, Store::Pool | Store::Part { freed: 0, .. })
+    }
+
+    /// [`Take::add_into`] backwards (phase 6.1): frame `j` of `out` gets
+    /// the take's frame `-1 - (k + j)`, frame `k + j` of the take reversed
+    /// ([`Region::reverse`]), from memory; frames the take does not have
+    /// add nothing.
+    fn add_into_rev(
+        &self,
+        pool: &Pool,
+        id: u16,
+        k: i64,
+        out: &mut [f32],
+        gain: &impl Fn(usize) -> f32,
+    ) {
+        let n = out.len() / 2;
+        let ch = self.channels as usize;
+        // Out frame `j` reads take frame `top - j`.
+        let top = -1 - k;
+        let frames = self.frames as i64;
+        let mut j = (top - frames + 1).clamp(0, n as i64) as usize;
+        while j < n {
+            let at = top - j as i64;
+            if at < 0 {
+                break;
+            }
+            let at = at as usize;
+            let s = at * ch;
+            let off = s % CHUNK;
+            // Frames of this chunk at or below `at`.
+            let count = (off / ch + 1).min(n - j).min(at + 1);
+            let Some(slot) = pool.readable(id, (s / CHUNK) as u32) else {
+                j += count;
+                continue;
+            };
+            let b = slot * CHUNK + off;
+            add_frames_rev(&pool.data[b + ch - count * ch..b + ch], ch, out, j, gain);
+            j += count;
+        }
+    }
+
     /// The tempo a region of it was made at: its own, or 0 (none) when not
     /// known or when the tempo changed while it recorded.
     fn made_at(&self) -> f64 {
@@ -1095,6 +1414,30 @@ fn add_frames(src: &[f32], ch: usize, out: &mut [f32], j: usize, gain: &impl Fn(
         }
     } else {
         for (i, (d, s)) in dst.chunks_exact_mut(2).zip(src.chunks_exact(2)).enumerate() {
+            let g = gain(j + i);
+            d[0] += g * s[0];
+            d[1] += g * s[1];
+        }
+    }
+}
+
+/// [`add_frames`] backwards: `src`'s last frame goes to `out`'s frame
+/// `j`, its first to the last.
+fn add_frames_rev(src: &[f32], ch: usize, out: &mut [f32], j: usize, gain: &impl Fn(usize) -> f32) {
+    let count = src.len() / ch;
+    let dst = &mut out[2 * j..2 * (j + count)];
+    if ch == 1 {
+        for (i, (d, s)) in dst.chunks_exact_mut(2).zip(src.iter().rev()).enumerate() {
+            let g = gain(j + i) * *s;
+            d[0] += g;
+            d[1] += g;
+        }
+    } else {
+        for (i, (d, s)) in dst
+            .chunks_exact_mut(2)
+            .zip(src.chunks_exact(2).rev())
+            .enumerate()
+        {
             let g = gain(j + i);
             d[0] += g * s[0];
             d[1] += g * s[1];
@@ -1314,6 +1657,27 @@ pub fn nearest(x: f64) -> i64 {
     (x + 0.5 + 1e-6).floor() as i64
 }
 
+/// Frames a render of a run of regions works through at a time
+/// ([`AudioTracks::render_run`]): the most the tracks run in one go
+/// ([`RUN`]), whose scratch a read following the tempo fills.
+const RENDER_RUN: usize = RUN;
+
+/// The song frame (along `map`, from tick 0) a region starting on tick
+/// `start` plays its frame 0 on: the first whose frames from `start` come
+/// to 0 by [`nearest`]. A render of a run starting there takes it as its
+/// frame 0 ([`AudioTracks::render_run`]), so its frames are the frames the
+/// player played, and a region of the render starting on `start` plays
+/// them on the same song frames.
+pub fn run_origin(map: &TempoMap, start: Tick, rate: u32) -> i64 {
+    let x = frames_from(map, 0.0, start as f64, rate);
+    (x - 0.5 - 1e-6).ceil() as i64
+}
+
+/// The ticks `frames` frames take from tick `a` along `map`.
+fn tick_span(map: &TempoMap, a: f64, frames: f64, rate: u32) -> f64 {
+    tick_after(map, a, frames, rate) - a
+}
+
 /// The tick (fractional) `frames` frames after tick `a` along the tempo map.
 pub fn tick_after(map: &TempoMap, a: f64, frames: f64, rate: u32) -> f64 {
     map.tick_after(a, frames, rate)
@@ -1343,6 +1707,12 @@ enum Join {
     /// one gain to the other. Equal power there would be 3 dB louder in
     /// the middle.
     Ramp,
+    /// Only as a render's last region ends (phase 6.1.3, Consolidate,
+    /// [`AudioTracks::render_run`]): no fade, its audio running on past
+    /// its end at its own gain for as long as the render runs ([`FADE`]
+    /// frames on the song, a clip's ring), so the region made from the
+    /// render fades out over them, or rings on, as the run did.
+    Tail,
 }
 
 /// How `b` meets `a`, the region before it, along `map`. The same take
@@ -1380,6 +1750,7 @@ fn join_run(a: &Region, len_a: i64, b: &Region, len_b: i64, rate: u32) -> Join {
 /// long as it plays, would play next, on the same mapping.
 fn runs_on(a: &Region, len_a: i64, b: &Region, rate: u32) -> bool {
     b.take == a.take
+        && b.reverse == a.reverse
         && b.per_tick(rate) == a.per_tick(rate)
         && b.src == a.src + a.src_len(len_a, rate)
 }
@@ -1638,7 +2009,7 @@ impl Reader<'_> {
                 // Switching from Repitch at a tempo point (5d.2).
                 let sp = r.speed(bpm).unwrap_or(1.0);
                 let x = r.src as f64 + r.src_pos(map, p.at, tick0, rate);
-                let missed = self.add_pitched(r.take, x, sp, &mut dst[..2 * b], &g);
+                let missed = self.add_pitched(r.take, r.reverse, x, sp, &mut dst[..2 * b], &g);
                 if missed > 0 {
                     let m = &mut self.takes[r.take as usize];
                     m.missed += missed;
@@ -1678,7 +2049,7 @@ impl Reader<'_> {
                 // begins, or its copy for the tempo there isn't here.
                 let sp = r.speed(bpm).unwrap_or(1.0);
                 let x = r.src as f64 + r.src_pos(map, p.at, tick0, rate) + a as f64 * sp;
-                let missed = self.add_pitched(r.take, x, sp, &mut dst[2 * a..], &g);
+                let missed = self.add_pitched(r.take, r.reverse, x, sp, &mut dst[2 * a..], &g);
                 if missed > 0 {
                     let m = &mut self.takes[r.take as usize];
                     m.missed += missed;
@@ -1692,6 +2063,39 @@ impl Reader<'_> {
             if d.to.is_some() {
                 self.stats.copied += (n - a) as u64;
             }
+        }
+    }
+
+    /// Adds take `id` played backwards from frame `k` of it reversed into
+    /// `dst` (a run's frames, at song tick `tick0`), at one `plain` gain or
+    /// at `gain(j)` on frame `j` (phase 6.1, [`Region::reverse`]): from
+    /// memory, which Reverse needs. A take that has gone to its file plays
+    /// silence, counted as missed. Never inlined, so [`Reader::add`] costs
+    /// what it did for a region played forwards.
+    #[inline(never)]
+    fn add_backwards(
+        &mut self,
+        id: u16,
+        k: i64,
+        tick0: f64,
+        dst: &mut [f32],
+        plain: Option<f32>,
+        gain: &impl Fn(usize) -> f32,
+    ) {
+        let Some(tk) = self.takes.get(id as usize).filter(|t| !t.loading) else {
+            return;
+        };
+        if !tk.in_memory() {
+            let missed = (dst.len() / 2) as u64;
+            let m = &mut self.takes[id as usize];
+            m.missed += missed;
+            m.miss_tick = tick0;
+            self.stats.missed += missed;
+            return;
+        }
+        match plain {
+            Some(g) => tk.add_into_rev(self.pool, id, k, dst, &|_| g),
+            None => tk.add_into_rev(self.pool, id, k, dst, gain),
         }
     }
 
@@ -1710,6 +2114,7 @@ impl Reader<'_> {
     ) {
         match slot {
             Some(slot) => self.copies.add(slot, e, dst, gain),
+            None if r.reverse => self.add_backwards(r.take, r.src + e, tick0, dst, None, gain),
             None => self.add_take(r.take, r.src + e, tick0, dst, gain),
         }
     }
@@ -1784,10 +2189,11 @@ impl Reader<'_> {
         // Frames since the region's start at the run's first frame.
         let e0 = r.frames_to(map, p.at, tick0, rate);
         let stop = len_f
-            + if after == Join::Straight {
-                0
-            } else {
-                FADE as i64
+            + match after {
+                Join::Straight => 0,
+                // A render's last region rings on as long as it is asked.
+                Join::Tail => i64::MAX / 4,
+                _ => FADE as i64,
             };
         if e0 >= stop || e0 + len as i64 <= 0 {
             return;
@@ -1811,7 +2217,7 @@ impl Reader<'_> {
                 match before {
                     Join::Fade => g *= fade[e as usize],
                     Join::Ramp => g *= e as f32 / FADE as f32,
-                    Join::Straight => {}
+                    Join::Straight | Join::Tail => {}
                 }
             }
             if e >= len_f {
@@ -1819,6 +2225,7 @@ impl Reader<'_> {
                 let j = FADE as i64 - (e - len_f);
                 match after {
                     Join::Ramp => g *= j as f32 / FADE as f32,
+                    Join::Tail => {}
                     _ => g *= fade[j as usize],
                 }
             }
@@ -1874,7 +2281,7 @@ impl Reader<'_> {
                     gain_at(e0 + j as i64) * heard(j)
                 }
             };
-            let missed = self.add_pitched(r.take, x, sp, dst, &gain);
+            let missed = self.add_pitched(r.take, r.reverse, x, sp, dst, &gain);
             let m = &mut self.takes[r.take as usize];
             // Read between its frames, it ends on no frame a plain read
             // could go on from.
@@ -1890,6 +2297,12 @@ impl Reader<'_> {
             Some(_) => r.src + r.src_frames_to(map, p.at, tick0, rate),
             None => r.src + e0,
         };
+        if r.reverse {
+            self.add_backwards(r.take, k, tick0, dst, plain.then_some(g), &|j| {
+                gain_at(e0 + j as i64) * heard(j)
+            });
+            return;
+        }
         let (pool, reads) = (self.pool, &mut *self.reads);
         let (missed, after) = match tk.store {
             Store::File { gen } => {
@@ -1947,6 +2360,7 @@ impl Reader<'_> {
     fn add_pitched(
         &mut self,
         id: u16,
+        rev: bool,
         x: f64,
         speed: f64,
         dst: &mut [f32],
@@ -1986,6 +2400,7 @@ impl Reader<'_> {
             let m = fetch(
                 &tk,
                 id,
+                rev,
                 self.pool,
                 p,
                 first + from as i64,
@@ -2013,6 +2428,10 @@ impl Reader<'_> {
 /// (and needs no fade between two) as the tempo moves.
 const READ: mpfree_stream::cursor::Read = mpfree_stream::cursor::Read::Sinc8;
 
+/// That read's version, for a render's quality ([`render::Quality::interp`]):
+/// raised if a region following the tempo ever reads another way.
+pub const READ_VERSION: u32 = 1;
+
 /// Take `id`'s frames `k..` into `out` (stereo, interleaved, zeroed by
 /// the caller), from wherever they are, as a region reads them: a frame
 /// it doesn't have is silence. Gives the frames missing from the stream
@@ -2021,6 +2440,7 @@ const READ: mpfree_stream::cursor::Read = mpfree_stream::cursor::Read::Sinc8;
 fn fetch(
     tk: &Take,
     id: u16,
+    rev: bool,
     pool: &Pool,
     player: Option<&mut Player>,
     k: i64,
@@ -2028,6 +2448,15 @@ fn fetch(
     scratch: &mut [f32],
 ) -> u64 {
     let one = |_: usize| 1.0;
+    if rev {
+        // Backwards (phase 6.1): frames `k..` of it reversed, from memory
+        // only; gone to its file, missed.
+        if !tk.in_memory() {
+            return (out.len() / 2) as u64;
+        }
+        tk.add_into_rev(pool, id, k, out, &one);
+        return 0;
+    }
     match tk.store {
         Store::File { gen } => {
             tk.add_from_file(player, id, gen, tk.frames, k, out, scratch, &one)
@@ -2268,6 +2697,19 @@ impl AudioTracks {
         self.active
     }
 
+    /// Whether take `id` is wholly in memory, not played from its file
+    /// even in part: what Reverse needs ([`Command::Reverse`]).
+    pub fn in_memory(&self, id: u16) -> bool {
+        self.takes.get(id as usize).is_some_and(Take::in_memory)
+    }
+
+    /// The song's tempo map as the last period had it: what an edit sent
+    /// now goes through (a slip by ticks, [`Command::Slip`]), so the app
+    /// can say what it will be.
+    pub fn tempo_map(&self) -> &TempoMap {
+        &self.last_map
+    }
+
     /// The regions of a track, in order (empty past the last track).
     pub fn regions(&self, track: usize) -> &[Region] {
         self.tracks.get(track).map_or(&[], Track::regions)
@@ -2363,6 +2805,7 @@ impl AudioTracks {
             channels: t.channels as usize,
             recording: t.recording,
             cut_short: t.cut_short,
+            stretched: t.stretched,
         })
     }
 
@@ -2382,6 +2825,13 @@ impl AudioTracks {
     /// is the one read ([`render::changed`]). None for a track that isn't
     /// there. Cheap, and it allocates nothing.
     pub fn track_rev(&self, track: usize) -> Option<u64> {
+        self.track_rev_but(track, None)
+    }
+
+    /// [`Self::track_rev`] as if take `but` weren't there: what a render
+    /// that read the track checks once its own take has come in on it
+    /// (phase 6.1.3), the number it read before that take was.
+    pub fn track_rev_but(&self, track: usize, but: Option<u16>) -> Option<u64> {
         let t = self.tracks.get(track)?;
         let mut h = render::Fnv64::new();
         h.u64(t.n as u64);
@@ -2405,7 +2855,7 @@ impl AudioTracks {
             }
         }
         for (i, k) in self.takes.iter().enumerate() {
-            if k.live && k.track as usize == track {
+            if k.live && k.track as usize == track && but != Some(i as u16) {
                 h.u64(i as u64);
                 h.u128(k.rec.0);
                 h.u64(k.frames as u64);
@@ -2454,6 +2904,12 @@ impl AudioTracks {
     /// their files). Does not allocate.
     pub fn fresh_rec(&mut self) -> RecordingId {
         self.ids.fresh()
+    }
+
+    /// The group a new recording of its own takes (one press of Record's,
+    /// or a render of a run: phase 6.1.3).
+    pub fn next_group(&self) -> u16 {
+        self.groups.wrapping_add(1)
     }
 
     /// An id no take has, for a take made off the audio thread (a stretch)
@@ -2576,11 +3032,39 @@ impl AudioTracks {
     /// [`AudioTracks::in_use`] but for the clip voices.
     fn in_use_apart_from_voices(&self, id: u16) -> bool {
         let uses = |rs: &[Region]| rs.iter().any(|r| r.take == id);
-        self.kept(id)
+        // The original of a take Commit stretch made (phase 6.1.4) stays
+        // while that take does, for Stretch from the original.
+        let rec = self
+            .takes
+            .get(id as usize)
+            .filter(|t| t.live)
+            .map(|t| t.rec);
+        let an_original = rec.is_some_and(|rec| {
+            self.takes
+                .iter()
+                .any(|t| t.live && t.stretched.is_some_and(|s| s.from == rec))
+        });
+        an_original
+            || self.kept(id)
             || self.tracks.iter().any(|t| uses(t.regions()))
             || (0..self.h_done + self.h_redo).any(|i| {
                 let s = &self.hist[(self.h_base + i) % HISTORY];
                 uses(&s.regions[..s.n])
+            })
+    }
+
+    /// Whether a region plays take `id` backwards (phase 6.1), or one
+    /// Undo or Redo could bring back does, or a clip playing: it then
+    /// stays wholly in memory, since a take is read backwards only from
+    /// there.
+    fn played_backwards(&self, id: u16) -> bool {
+        let back = |rs: &[Region]| rs.iter().any(|r| r.take == id && r.reverse);
+        self.tracks
+            .iter()
+            .any(|t| back(t.regions()) || t.lane.plays_backwards(id))
+            || (0..self.h_done + self.h_redo).any(|i| {
+                let s = &self.hist[(self.h_base + i) % HISTORY];
+                back(&s.regions[..s.n])
             })
     }
 
@@ -3184,6 +3668,99 @@ impl AudioTracks {
                     map,
                 );
             }
+            Command::Slip { track, at, by } if ok_track(track) => {
+                let Some(i) = self.tracks[track].at(at) else {
+                    return self.refuse();
+                };
+                self.edit(
+                    track,
+                    |t, m, rate| {
+                        let r = &mut t.regions[i];
+                        let d = r.slip_frames(by, m, rate);
+                        if !d.is_finite() || d == 0.0 {
+                            return false;
+                        }
+                        r.slip_by(d);
+                        true
+                    },
+                    map,
+                );
+            }
+            Command::Reverse { track, at } if ok_track(track) => {
+                let Some(i) = self.tracks[track].at(at) else {
+                    return self.refuse();
+                };
+                let take = self.tracks[track].regions()[i].take;
+                if !self.takes.get(take as usize).is_some_and(Take::in_memory) {
+                    return self.refuse();
+                }
+                self.edit(
+                    track,
+                    |t, m, rate| {
+                        t.regions[i].reverse_it(m, rate);
+                        true
+                    },
+                    map,
+                );
+            }
+            Command::Unstretch { track, at } if ok_track(track) => {
+                let Some(i) = self.tracks[track].at(at) else {
+                    return self.refuse();
+                };
+                let r = self.tracks[track].regions()[i];
+                let Some(st) = self.takes.get(r.take as usize).and_then(|t| t.stretched) else {
+                    return self.refuse();
+                };
+                let Some(orig) = self.take_of(st.from) else {
+                    return self.refuse();
+                };
+                let t = self.takes[orig as usize];
+                // Played backwards since the commit, its frames are the
+                // committed take's turned round: Reverse it off first.
+                if r.reverse || t.recording || t.loading || (st.reverse && !t.in_memory()) {
+                    return self.refuse();
+                }
+                let (src, phase, slip) = st.back(r.src, r.phase, r.slip);
+                let back = Region {
+                    take: orig,
+                    src,
+                    phase,
+                    slip,
+                    bpm: st.bpm,
+                    reverse: st.reverse,
+                    ..r
+                };
+                self.edit(
+                    track,
+                    |t, _, _| {
+                        t.regions[i] = back;
+                        true
+                    },
+                    map,
+                );
+            }
+            Command::Consolidate { region } => {
+                let rate = self.rate;
+                let Some(tk) = self
+                    .takes
+                    .get(region.take as usize)
+                    .filter(|t| t.live && !t.recording && !t.loading)
+                    .copied()
+                else {
+                    return self.refuse();
+                };
+                let len = region.frames_to(map, region.start as f64, region.end as f64, rate);
+                let need = region.src + region.src_len(len, rate);
+                if region.start >= region.end || region.src < 0 || need > tk.frames as i64 {
+                    return self.refuse();
+                }
+                self.put_edit(
+                    tk.track as usize,
+                    (region.start, region.end),
+                    |t, m, rate| t.put(m, rate, region),
+                    map,
+                );
+            }
             Command::SetFades {
                 track,
                 at,
@@ -3324,8 +3901,8 @@ impl AudioTracks {
                         for r in &mut t.regions[..t.n] {
                             if r.take == old {
                                 r.take = new;
-                                let x = (r.src as f64 + f64::from(r.phase)) * ratio;
-                                (r.src, r.phase) = (x.round() as i64, (x - x.round()) as f32);
+                                r.scale_src(ratio, 1.0);
+                                r.slip *= ratio;
                                 let scale = |n: u32| (f64::from(n) * ratio).round() as u32;
                                 (r.into, r.left) = (scale(r.into), scale(r.left));
                                 any = true;
@@ -3404,6 +3981,7 @@ impl AudioTracks {
             f.pass = k.pass;
             f.bpm = k.bpm;
             f.varied = k.varied;
+            f.stretched = k.stretched;
             f.anchor = k.anchor;
             f.frames = k.frames;
             f.channels = k.channels;
@@ -3499,6 +4077,7 @@ impl AudioTracks {
                 0.0
             },
             varied: f.varied,
+            stretched: f.stretched,
             anchor: f.anchor,
             loading: true,
             ..NO_TAKE
@@ -4342,6 +4921,7 @@ impl AudioTracks {
                 0.0
             },
             varied: f.varied,
+            stretched: f.stretched,
             anchor: f.anchor,
             frames: f.frames,
             store: Store::File { gen },
@@ -4407,6 +4987,11 @@ impl AudioTracks {
                 }
             }
             for (r, at, more, slot) in next.into_iter().flatten() {
+                // Played backwards (phase 6.1): read only from memory,
+                // never from its file.
+                if r.reverse {
+                    continue;
+                }
                 let Some(tk) = self
                     .takes
                     .get(r.take as usize)
@@ -4484,7 +5069,7 @@ impl AudioTracks {
     /// the file. One whose file doesn't match it (other channels; a
     /// finished file of another length, or a growing one longer than the
     /// take) stays in the pool (counted in [`Stats::mismatched`]), and its
-    /// source is closed.
+    /// source is closed. A take a region plays backwards stays in memory.
     fn free_to_files(&mut self) {
         if self.player.is_none() || self.keep {
             return;
@@ -4499,6 +5084,10 @@ impl AudioTracks {
             else {
                 continue;
             };
+            // Read backwards only from memory (phase 6.1).
+            if freed == 0 && self.played_backwards(id) {
+                continue;
+            }
             let Some(p) = self.player.as_ref() else {
                 return;
             };
@@ -4851,6 +5440,91 @@ impl AudioTracks {
                 copy,
             };
             reader.add(&placed, map, rate, span.bpm, tick0, f0, dst);
+        }
+    }
+
+    /// A render of a run of regions (phase 6.1.3, Consolidate): adds the
+    /// run's frames `f..` into `dst` (stereo, zeroed by the caller).
+    /// `regions` are in order, none overlapping, placed on song ticks along
+    /// `map`; the run's frame 0 is where a region starting on the first's
+    /// start plays its frame 0 ([`run_origin`]). Each plays as the player
+    /// plays it (its gain, fades, slip and reverse, its tempo along `map`)
+    /// and meets the next as the player joins them, but nothing fades where
+    /// the run starts, and its last region's audio runs on past its end as
+    /// long as the render does ([`Join::Tail`]: [`FADE`] frames on the
+    /// song, which one region of the render placed where the run was fades
+    /// out over as the run did; a clip's ring for a clip). No
+    /// copies: a region on Stretch reads its recording (the caller renders
+    /// none at another tempo than its own), and a take not in memory is
+    /// silent (the caller refuses one). Does not allocate.
+    pub fn render_run(&mut self, regions: &[Region], map: &TempoMap, f: u64, dst: &mut [f32]) {
+        let Some(first) = regions.first() else {
+            return;
+        };
+        let rate = self.rate;
+        let m0 = run_origin(map, first.start, rate);
+        let tail = |r: &Region| r.end as f64 + tick_span(map, r.end as f64, FADE as f64, rate);
+        let AudioTracks {
+            takes,
+            pool,
+            fade,
+            player,
+            reads,
+            gathered,
+            pitched,
+            stats,
+            copies,
+            ..
+        } = self;
+        let mut reader = Reader {
+            takes,
+            pool,
+            fade,
+            player,
+            reads,
+            gathered,
+            pitched,
+            stats,
+            copies,
+        };
+        let n = dst.len() / 2;
+        let mut done = 0;
+        while done < n {
+            let len = (n - done).min(RENDER_RUN);
+            let f0 = f + done as u64;
+            let tick0 = tick_after(map, 0.0, (m0 + f0 as i64) as f64, rate);
+            let tick1 = tick_after(map, tick0, len as f64, rate) + 1.0;
+            let bpm = map.play_bpm(tick0.floor() as Tick, rate);
+            let out = &mut dst[2 * done..2 * (done + len)];
+            for (i, r) in regions.iter().enumerate() {
+                if r.start as f64 >= tick1 {
+                    break;
+                }
+                // The last rings on as long as the render runs.
+                if tail(r) < tick0 && i + 1 < regions.len() {
+                    continue;
+                }
+                let before = match i.checked_sub(1) {
+                    None => Join::Straight,
+                    Some(h) => join(&regions[h], r, map, rate),
+                };
+                let after = match regions.get(i + 1) {
+                    None => Join::Tail,
+                    Some(nx) => join(r, nx, map, rate),
+                };
+                let (start, end) = (r.start as f64, r.end as f64);
+                let placed = Placed {
+                    r,
+                    at: start,
+                    len_f: r.frames_to(map, start, end, rate),
+                    before,
+                    after,
+                    shape: Shape::OPEN,
+                    copy: None,
+                };
+                reader.add(&placed, map, rate, bpm, tick0, f0, out);
+            }
+            done += len;
         }
     }
 

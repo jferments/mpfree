@@ -334,6 +334,7 @@ fn tracks_play(x: &[f64], speed: f64, rate: u32, frames: usize) -> Vec<f64> {
         pass: 0,
         bpm: MADE_AT,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames: audio.len(),
         channels: 1,

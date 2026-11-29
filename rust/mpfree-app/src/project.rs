@@ -236,6 +236,11 @@ pub const AUDIO_TEMPO: &str = "audio-tempo";
 /// save, so the recording could no longer be traced to its source; it
 /// refuses the project instead.
 pub const AUDIO_PROVENANCE: &str = "audio-provenance";
+/// A project with a region or an audio clip's region played backwards
+/// (the audio tracks rethink, phase 6.1): its frames are counted in its
+/// recording reversed, so a build from before would play it forwards from
+/// the wrong frames; it refuses the project instead.
+pub const AUDIO_REVERSE: &str = "audio-reverse";
 /// A project with a grain layer's routes from velocity, pressure or the
 /// key (sampler step 17c, `mpfree_sampler::model::GrainRoutes`): an older
 /// build would play the layer without them and drop them at its next
@@ -259,6 +264,7 @@ pub const KNOWN_NEEDS: &[&str] = &[
     LOOP_RECORDINGS,
     AUDIO_TEMPO,
     AUDIO_PROVENANCE,
+    AUDIO_REVERSE,
 ];
 
 // ------------------------------------------------------------ the loop's side
@@ -558,6 +564,22 @@ pub fn snapshot(c: &Collected, extra: Vec<(String, String)>) -> Snapshot {
         .any(|(name, text)| name == AUDIOTRACKS && mpfree_audiotracks::save::needs_provenance(text))
     {
         needs.push(AUDIO_PROVENANCE);
+    }
+    // Audio played backwards (phase 6.1): a clip's region, or the audio
+    // tracks' part's.
+    let clip_reversed = c
+        .clips
+        .cell_clips()
+        .map(|(_, _, clip)| clip)
+        .chain(c.clips.arrangement.clips.iter())
+        .filter_map(|clip| clip.audio.as_ref())
+        .any(|a| a.regions.iter().any(|r| r.reverse));
+    if clip_reversed
+        || parts.iter().any(|(name, text)| {
+            name == AUDIOTRACKS && mpfree_audiotracks::save::needs_reverse(text)
+        })
+    {
+        needs.push(AUDIO_REVERSE);
     }
     if !needs.is_empty() {
         extra.push((NEEDS_KEY.to_string(), needs.join(" ")));
@@ -3107,6 +3129,7 @@ mod tests {
                     muted: false,
                     bars: None,
                     after: mpfree_looper::After::Play,
+                    tempo: mpfree_looper::LoopTempo::default(),
                     starts: mpfree_looper::Starts::Bar,
                     fade_old: 1.0,
                     speed: 0,
@@ -3729,6 +3752,7 @@ mod tests {
                     path: None,
                     audio: Vec::new(),
                     varied: false,
+                    stretched: None,
                 }],
             })
         };
@@ -4090,6 +4114,7 @@ mod tests {
                 file: "take_9.wav".to_string(),
                 audio: Vec::new(),
                 varied: false,
+                stretched: None,
             }],
         };
         let part = |s: &Saved| vec![(AUDIOTRACKS.to_string(), to_text(s))];
@@ -4120,6 +4145,43 @@ mod tests {
                 "it needs audio-provenance, which this MPFree hasn't got. Update MPFree to open it"
                     .to_string()
             )
+        );
+
+        // A region played backwards (phase 6.1): a build from before would
+        // play it forwards from the wrong frames.
+        saved.takes[0].prov = None;
+        let map = mpfree_transport::time::TempoMap::constant(120.0).unwrap();
+        region.reverse_it(&map, 44_100);
+        saved.tracks[0].regions[0] = region;
+        let (line, snap) = needs(&c, part(&saved));
+        assert_eq!(line.as_deref(), Some("audio-reverse"));
+        let before: Vec<&str> = KNOWN_NEEDS
+            .iter()
+            .copied()
+            .filter(|&n| n != AUDIO_REVERSE)
+            .collect();
+        assert_eq!(
+            check_against(&snap, &before),
+            Err(
+                "it needs audio-reverse, which this MPFree hasn't got. Update MPFree to open it"
+                    .to_string()
+            )
+        );
+        // And an audio clip's region played backwards.
+        let mut c = collected(String::new(), InstrumentList::new().text());
+        let mut t = mpfree_seq::Track::new_audio("Audio 1", 0);
+        c.clips.give_track_id(&mut t);
+        let mut clip = mpfree_seq::Clip::new("Hook", 3840);
+        let mut audio = mpfree_seq::AudioClip::of(mpfree_seq::RecId(5), 0, 88_200, 3840, 120.0);
+        audio.regions[0].reverse_about(88_200);
+        audio.last_frame = 0;
+        clip.audio = Some(audio);
+        t.slots[0] = Some(clip);
+        c.clips.tracks.push(t);
+        c.clips.check().unwrap();
+        assert_eq!(
+            needs(&c, Vec::new()).0.as_deref(),
+            Some("audio-tracks audio-clips audio-reverse")
         );
     }
 
@@ -4234,6 +4296,7 @@ mod tests {
                 muted: false,
                 bars: None,
                 after: mpfree_looper::After::Play,
+                tempo: mpfree_looper::LoopTempo::default(),
                 starts: mpfree_looper::Starts::Bar,
                 fade_old: 1.0,
                 speed: 0,
@@ -4293,6 +4356,7 @@ mod tests {
             muted: false,
             bars: None,
             after: mpfree_looper::After::Play,
+            tempo: mpfree_looper::LoopTempo::default(),
             starts: mpfree_looper::Starts::Bar,
             fade_old: 1.0,
             speed: 0,
@@ -5021,6 +5085,7 @@ mod tests {
                 path,
                 audio,
                 varied: false,
+                stretched: None,
             }
         };
         let region = |start, end, take| Region {
@@ -5037,6 +5102,8 @@ mod tests {
             bpm: 0.0,
             follow: Default::default(),
             keep_pitch: false,
+            slip: 0.0,
+            reverse: false,
         };
         // Take 0 was recorded to its file, which holds all of it: copied
         // whole. Take 1 has no file: written from its samples, named for

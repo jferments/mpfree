@@ -31,9 +31,12 @@ use std::time::{Duration, Instant};
 
 use mpfree_stream::fsio::{Fs, StdFs};
 use mpfree_stream::player::UNIT;
-use mpfree_stream::rec::{hole_path, join, recording_path, Hole, Joined, Meta, RecFormat, RecId};
+use mpfree_stream::rec::{
+    card_parts, forget_part, hole_path, join, recording_path, CardParts, Hole, Joined, Meta,
+    RecFormat, RecId,
+};
 pub use mpfree_stream::rec::{TakeState, Why};
-use mpfree_stream::recover::{check_whole, checked, recover, Found};
+use mpfree_stream::recover::{check_whole, checked, recover_leaving, Found};
 use mpfree_stream::status::{Drive, Watch};
 use mpfree_stream::storage::{CardHandle, CardMark};
 pub use mpfree_stream::writer::WriterConfig;
@@ -1926,11 +1929,15 @@ impl LayerWrite {
 /// [`Subject::found_take`], for each whose whole check failed), and the
 /// name each found take's subject stands for (`found[n - 1]` for
 /// `found_take(n)`: its file's name in Recordings).
+/// `notes` are lines for the log alone, about files that were no takes
+/// to recover (the SD card's parts of takes that carried on on the stick,
+/// [`recover_card`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recovered {
     pub lines: Vec<String>,
     pub reports: Vec<Report>,
     pub found: Vec<String>,
+    pub notes: Vec<String>,
 }
 
 /// Takes found in a work folder at start: finished, checked, and moved
@@ -1938,11 +1945,87 @@ pub struct Recovered {
 /// What was found is said in the musician's words, and to System status. A take whose
 /// checks can't run yet stays for the next start; nothing is deleted.
 pub fn recover_into(work: &Path, keep: &Path) -> io::Result<Recovered> {
+    recover_into_leaving(work, keep, &[])
+}
+
+/// The SD card's work folder `work` as it opens for saving, recovered into
+/// its `keep` (its Recordings), the card being the one `mark` names: the
+/// first parts of takes that carried on in `stick` (the stick's work
+/// folder) when this card went are no cut-off takes. A part whose take
+/// waits for it is left where it is, for the join; a part whose take is
+/// whole on the stick already is spare and goes from the work folder
+/// ([`forget_part`]). Everything else is recovered as [`recover_into`]
+/// does.
+pub fn recover_card(
+    work: &Path,
+    keep: &Path,
+    stick: Option<&Path>,
+    mark: CardMark,
+) -> io::Result<Recovered> {
+    let mut fs = StdFs::new();
+    let parts = match stick {
+        Some(dir) => card_parts(&mut fs, dir, mark.id, mark.serial),
+        None => CardParts::default(),
+    };
+    let mut notes = Vec::new();
+    if let Some(dir) = stick {
+        let gone = forget_parts(&mut fs, work, dir, &parts.joined)?;
+        if gone > 0 {
+            notes.push(spare_line(gone));
+        }
+    }
+    let mut out = recover_into_leaving(work, keep, &parts.waiting)?;
+    let n = parts.waiting.len();
+    if n > 0 {
+        notes.push(format!(
+            "audio tracks: {n} take{} that carried on on the USB stick {} {} first part here, left for the join",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "has" } else { "have" },
+            if n == 1 { "its" } else { "their" },
+        ));
+    }
+    out.notes = notes;
+    Ok(out)
+}
+
+/// The parts of takes made whole on the stick since this card was last
+/// open for saving, removed from its work folder `work` ([`forget_part`]):
+/// how many went. Right after a join while the card is open for saving,
+/// so the card doesn't keep them until it next opens.
+pub fn forget_joined(work: &Path, stick: &Path, mark: CardMark) -> io::Result<usize> {
+    let mut fs = StdFs::new();
+    let parts = card_parts(&mut fs, stick, mark.id, mark.serial);
+    forget_parts(&mut fs, work, stick, &parts.joined)
+}
+
+/// The log's line for `n` spare parts removed from the card.
+pub fn spare_line(n: usize) -> String {
+    format!(
+        "audio tracks: {n} take{} whole on the USB stick no longer {} {} first part on the SD card; removed from the SD card's work folder",
+        if n == 1 { "" } else { "s" },
+        if n == 1 { "needs" } else { "need" },
+        if n == 1 { "its" } else { "their" },
+    )
+}
+
+fn forget_parts(fs: &mut StdFs, work: &Path, stick: &Path, stems: &[String]) -> io::Result<usize> {
+    let mut gone = 0;
+    for stem in stems {
+        if forget_part(fs, work, stick, stem)? {
+            gone += 1;
+        }
+    }
+    Ok(gone)
+}
+
+/// [`recover_into`], leaving the takes whose stems are in `leave` as they
+/// are, where they are ([`recover_leaving`]).
+fn recover_into_leaving(work: &Path, keep: &Path, leave: &[String]) -> io::Result<Recovered> {
     let mut fs = StdFs::new();
     let mut lines = Vec::new();
     let mut out = Recovered::default();
     let mut watch = Watch::new();
-    let found = recover(&mut fs, work)?;
+    let found = recover_leaving(&mut fs, work, leave)?;
     // Each take whose whole check failed, and its found take's number.
     let mut doubtful: Vec<(PathBuf, u32)> = Vec::new();
     for f in &found {
@@ -2018,7 +2101,9 @@ pub fn recover_into(work: &Path, keep: &Path) -> io::Result<Recovered> {
         let stem = n.strip_suffix(".wav").unwrap_or(n);
         let pending = work.join(format!("{stem}.wav.checkpoint")).exists();
         let from = work.join(n);
-        if !take || pending || !std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_file()) {
+        let left = leave.iter().any(|l| l == stem);
+        if !take || pending || left || !std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_file())
+        {
             continue;
         }
         // A take whose whole check failed is kept as unverified.
@@ -2307,6 +2392,7 @@ mod tests {
             pass: 0,
             bpm: 0.0,
             varied: false,
+            stretched: None,
             anchor: 0.0,
             frames: 500,
             channels: 1,

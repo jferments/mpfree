@@ -63,6 +63,10 @@ pub enum Source {
     Recording { rec: RecordingId, frames: u64 },
     /// An audio clip, by its lasting number in the project.
     Clip(u32),
+    /// A run of an audio track's song regions as they play (their gains,
+    /// fades, slips, reverses and tempo; phase 6.1.3, Consolidate), by the
+    /// track's lasting number. Its range says which ticks.
+    Regions(u32),
     /// A loop's layers, by the loop's lasting id.
     Loop(u128),
     /// One track's sound, by its lasting number.
@@ -81,7 +85,7 @@ impl Source {
     pub fn is_audio(&self) -> bool {
         matches!(
             self,
-            Source::Recording { .. } | Source::Clip(_) | Source::Loop(_)
+            Source::Recording { .. } | Source::Clip(_) | Source::Loop(_) | Source::Regions(_)
         )
     }
 }
@@ -362,6 +366,10 @@ impl RenderDesc {
                 h.u32(u32::from(*b));
             }
             Source::Mix => h.u8(7),
+            Source::Regions(t) => {
+                h.u8(8);
+                h.u32(*t);
+            }
         }
         match self.range {
             Range::Frames { from, len } => {

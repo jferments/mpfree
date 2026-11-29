@@ -89,7 +89,10 @@ use mpfree_stretch::sched::{self, Sched};
 
 mod rendering;
 use rendering::{render_key, Leftovers, RenderSide, RenderWork};
-pub use rendering::{RenderFailure, RenderOutcome, RenderRefused};
+pub use rendering::{
+    CommitStretch, Consolidate, RenderFailure, RenderOutcome, RenderRefused, RunRefused,
+    StretchRefused,
+};
 
 /// The most starts held in the cache: every region of every track, and
 /// each track's frame at the loop's start.
@@ -407,6 +410,9 @@ enum ToWorker {
         audio: Vec<f32>,
         channels: usize,
         frames: usize,
+        /// A stretch to commit (phase 6.1.4): `audio` is the frames its
+        /// copy is made from, and the job makes the copy before writing.
+        stretch: Option<crate::copies::CopyKey>,
         rec: RecordingId,
         at: u64,
         gen: u32,
@@ -1811,6 +1817,7 @@ impl AudioHost {
             pass: 0,
             bpm,
             varied: false,
+            stretched: None,
             anchor: at as f64,
             frames,
             channels,
@@ -3595,6 +3602,7 @@ impl Worker {
                 audio,
                 channels,
                 frames,
+                stretch,
                 rec,
                 at,
                 gen,
@@ -3608,6 +3616,7 @@ impl Worker {
                         leftovers: Leftovers {
                             desc: Some(desc),
                             prov: Some(prov),
+                            what: None,
                             name: None,
                             path: None,
                             audio,
@@ -3616,9 +3625,35 @@ impl Worker {
                         gen,
                     });
                 };
+                // A stretch's copy is made first, on the scheduler: its job
+                // finds the hits as it starts, here on the worker.
+                let (copy, audio) = match stretch {
+                    None => (None, audio),
+                    Some(key) => {
+                        let spec = crate::copies::CopySpec {
+                            key,
+                            channels: channels as u8,
+                            audio,
+                            over: None,
+                        };
+                        match spec.start() {
+                            Ok(job) => (Some(job), Vec::new()),
+                            Err(_) => {
+                                return Some(FromWorker::RenderGone {
+                                    rec,
+                                    why: RenderOutcome::Failed(RenderFailure::Stretch),
+                                    leftovers: Leftovers::desc(desc),
+                                    gen,
+                                });
+                            }
+                        }
+                    }
+                };
                 let work = RenderWork {
                     desc: Some(desc),
                     prov: Some(prov),
+                    stretched: copy.is_some(),
+                    copy,
                     audio,
                     channels,
                     frames,

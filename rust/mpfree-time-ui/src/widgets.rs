@@ -684,6 +684,10 @@ pub struct ClipGrid {
     /// The scene card, open over the grid (the Arrange refactor's 5.2):
     /// it takes the grid's touches while it is.
     pub scene_card: Option<crate::scene_card::SceneCard>,
+    /// An audio clip's tools, open over the grid from its card's Tools ›
+    /// (audio tracks phase 6.1.3, board 1a): they take the grid's touches
+    /// while they are, and one off them closes them.
+    pub tools: Option<crate::clip_tools::ClipTools>,
     /// Add a part on the title line.
     pub add_part: PartButton,
     /// The row outlined in the accent colour (the scene pick while Add a
@@ -738,6 +742,9 @@ pub struct ClipGrid {
     /// It makes a clip on the lift; one that moves off as a drag or a
     /// scroll does nothing (the Arrange refactor's 5.4).
     empty: Vec<(u64, EmptyCell)>,
+    /// Fingers down while an audio clip's tools were open: each acts on
+    /// its lift ([`crate::clip_tools::ClipTools::touch`]).
+    tools_fingers: Fingers<crate::clip_tools::ToolsPress>,
 }
 
 /// A finger on an empty cell: (track, slot) and where it went down.
@@ -1128,6 +1135,8 @@ impl ClipGrid {
             back_to_song: false,
             show_button: false,
             scene_card: None,
+            tools: None,
+            tools_fingers: Fingers::new(),
             add_part: PartButton::Ready,
             outlined: None,
             strip: None,
@@ -1755,6 +1764,7 @@ impl Widget for ClipGrid {
             || self.dragged_now().is_some()
             || d.card
             || self.scene_card.is_some()
+            || self.tools.is_some()
             || d.banks != self.banks
             || d.pad_window != self.pad_window
             || d.can_capture != self.can_capture
@@ -1803,7 +1813,7 @@ impl Widget for ClipGrid {
             picker: self.picker.clone(),
             veil: self.veil,
             dragged: self.dragged_now(),
-            card: self.scene_card.is_some(),
+            card: self.scene_card.is_some() || self.tools.is_some(),
             banks: self.banks.clone(),
             pad_window: self.pad_window,
             can_capture: self.can_capture,
@@ -2245,11 +2255,17 @@ impl Widget for ClipGrid {
         if let Some(card) = &self.scene_card {
             card.paint(cx, r);
         }
+        if let Some(tools) = &self.tools {
+            tools.paint(cx, r);
+        }
     }
 
     fn targets(&self, r: Rect) -> Vec<Target> {
         if let Some(card) = &self.scene_card {
             return card.targets(r);
+        }
+        if let Some(tools) = &self.tools {
+            return tools.targets(r);
         }
         // The chord picker open: its parts, and anywhere else closes it.
         if let (Some(p), Some(g)) = (&self.picker, self.picker_geo(r)) {
@@ -2409,6 +2425,21 @@ impl Widget for ClipGrid {
             self.empty.clear();
             self.press.clear();
             return card.touch(phase, x, y, r);
+        }
+        // An audio clip's tools open: theirs, and one off them closes them.
+        if let Some(tools) = &self.tools {
+            self.grip.clear();
+            self.empty.clear();
+            self.press.clear();
+            return tools.touch(&mut self.tools_fingers, f, phase, x, y, r);
+        }
+        // A finger that landed while they were open, after they closed:
+        // still theirs, so it reaches nothing under them.
+        if self.tools_fingers.holds(f) {
+            if phase != Touch::Move {
+                self.tools_fingers.take(f);
+            }
+            return None;
         }
         // The chord picker open: its parts, and a touch off it closes it
         // with nothing changed.
@@ -3139,7 +3170,9 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
     if ringed && inner.h >= RING + 20 {
         let color = match cell.state {
             CellState::Recording => t.bad,
-            _ if cell.looped => base,
+            // In its track's colour, made to read on the cell's fill (a
+            // purple track's playing loop cell).
+            _ if cell.looped => t.readable(base, fill),
             _ => t.good,
         };
         ring(
@@ -3338,7 +3371,9 @@ fn paint_compact(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color, fill:
     if ringed {
         let color = match cell.state {
             CellState::Recording => t.bad,
-            _ if cell.looped => base,
+            // In its track's colour, made to read on the cell's fill (a
+            // purple track's playing loop cell).
+            _ if cell.looped => t.readable(base, fill),
             _ => t.good,
         };
         ring(

@@ -1208,6 +1208,10 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
         f.wave = *w;
         // A closed layer not on the stick yet (4c.3): the cell's amber dot.
         f.writing = v.unsaved[n];
+        // Its Clip tab (5d.4c, board 5b): how it follows the tempo, its
+        // copy, and its level as Gain.
+        f.tempo = loop_tempo_facts(v, n);
+        f.level = s.level;
     }
     info.in_use = v.loops.iter().filter(|s| s.phase != Phase::Empty).count();
     info.waiting = v.loops.iter().any(|s| s.phase == Phase::Armed);
@@ -1218,6 +1222,47 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
         .checked_div(m.capacity)
         .map_or(0, |p| p.min(100) as u8);
     info
+}
+
+/// How loop `n` follows the tempo, for its cell's Clip tab (5d.4c): its
+/// setting, the tempo it was made at (at its speed), whether it plays on a
+/// free clock's tempo, and where its copy at the tempo stands, as the
+/// Looper tab's Tempo chip says it ([`crate::looper_page::tempo_chip`]).
+fn loop_tempo_facts(
+    v: &crate::looping::LooperView,
+    n: usize,
+) -> mpfree_time_ui::view::LoopTempoFacts {
+    use mpfree_audiotracks::copying::CopyState;
+    use mpfree_looper::{Clock, Phase, TempoFollow};
+    use mpfree_seq::FollowTempo;
+    let s = &v.loops[n];
+    let mut f = mpfree_time_ui::view::LoopTempoFacts {
+        follow: match s.tempo.follow {
+            TempoFollow::Stretch => FollowTempo::Stretch,
+            TempoFollow::Repitch => FollowTempo::Repitch,
+        },
+        keep_pitch: s.tempo.keep_pitch,
+        ..Default::default()
+    };
+    if !matches!(s.phase, Phase::Playing | Phase::Overdubbing) || s.frames == 0 || s.ticks <= 0 {
+        return f;
+    }
+    let sped = (s.frames as f64 * 2f64.powi(-i32::from(s.rate))).round() as i64;
+    f.made_at = crate::looper_page::bpm_of(s.ticks, sped, v.rate);
+    f.frames = sped.max(0) as u64;
+    f.free = (s.clock == Clock::Free)
+        .then(|| v.free.map(|c| c.bpm))
+        .flatten();
+    f.copy = match s.tempo.follow {
+        TempoFollow::Repitch => CopyState::None,
+        TempoFollow::Stretch if s.printed => CopyState::Ready,
+        TempoFollow::Stretch => match v.copy_making {
+            Some((m, p)) if m == n => CopyState::Making(p),
+            _ if v.copy_no_room[n] => CopyState::Unmade,
+            _ => CopyState::Waiting,
+        },
+    };
+    f
 }
 
 /// What the Sample and Pads pages' hint depends on ([`Player::sample_after`]):
@@ -1313,6 +1358,12 @@ pub enum ToUi {
     /// Something the project keeps changed with the controls (a Synth tab
     /// option, the arp): the work is unsaved.
     Edited,
+    /// A take that carried on on the stick when the SD card went was made
+    /// whole there (its first part brought back from the card): the
+    /// project's copy of it has the zeros until the next save, so the work
+    /// is unsaved, and the card's spare copy of the part can go
+    /// ([`crate::card_takes::CardTakes::joined`]).
+    TakeJoined,
     /// A line shown in place of the hint for [`TELL_SECONDS`] (it was
     /// logged as a `Line` too): why something did nothing.
     Tell(String),
@@ -9282,6 +9333,23 @@ impl Player {
                     out.push(FromUi::LoopSnap(snap))
                 }
                 LoopAct::Side(side, keep) => out.push(FromUi::LoopSide(side, keep)),
+                // The Tempo chip (5d.4b, board 5a): Stretch and Repitch, a
+                // step UNDO takes back; the line says what it does now.
+                LoopAct::Tempo => {
+                    use mpfree_looper::TempoFollow;
+                    let t = self.looper.status.tempo;
+                    let follow = match t.follow {
+                        TempoFollow::Stretch => TempoFollow::Repitch,
+                        TempoFollow::Repitch => TempoFollow::Stretch,
+                    };
+                    out.push(FromUi::LoopCommand(mpfree_looper::Command::SetTempo(
+                        mpfree_looper::LoopTempo { follow, ..t },
+                    )));
+                    self.tell(&crate::looper_page::tempo_told(
+                        self.looper.selected,
+                        follow,
+                    ));
+                }
                 LoopAct::Ab(on) => out.push(FromUi::LoopAb(on)),
                 LoopAct::Move(a) => out.push(FromUi::LoopMove(a)),
                 LoopAct::PointView(open) => out.push(FromUi::LoopPointView(open)),
@@ -10107,12 +10175,24 @@ impl Player {
                     time_view::LINKED_LIST_HINT.to_string()
                 }
                 View::Arrange if self.time.list_view => time_view::LIST_HINT.to_string(),
+                // A song region's Edit card (phase 6.1): by its row.
+                View::Arrange if self.time.song_view && self.time_page.edit_card_open(&self.time) => {
+                    time_view::edit_card_hint(self.time_page.region_row).to_string()
+                }
                 // A song region's Tempo card (phase 5c.3).
                 View::Arrange if self.time.song_view && self.time_page.region_card_open(&self.time) => {
                     time_view::REGION_CARD_HINT.to_string()
                 }
                 View::Arrange if self.time.song_view => time_view::song_hint(&self.time).to_string(),
-                View::Arrange if self.time_page.clip_card => time_view::clip_card_hint(&self.time),
+                View::Arrange if self.time_page.clip_card => {
+                    // An audio clip's Slip and Reverse rows: their own (6.1);
+                    // its Tools, picked or open, theirs (6.1.3).
+                    let row = match self.time_page.clip_tools {
+                        Some(_) => time_view::AUDIO_TOOLS,
+                        None => self.ui.get::<OptionList>(time_view::CLIP_CARD).map_or(0, |l| l.selected),
+                    };
+                    time_view::clip_card_row_hint(&self.time, row)
+                }
                 // Add a part is faint while Rec song is on: this says why.
                 View::Arrange if self.time.song_rec => time_view::REC_SONG_CLIPS_HINT.to_string(),
                 // Perform: nothing on the grid drags (the touch review).
@@ -11599,6 +11679,7 @@ impl Player {
             shares: Cache::ALL.map(|c| b.share(c)),
             tracks: self.time.audio_copies.clone(),
             warps: self.sample.copy_counts(),
+            loops: crate::looping::loop_copies(&self.looper.loops),
         }
     }
 
@@ -12483,6 +12564,7 @@ impl Player {
                 | ToUi::ParamsMoved(_)
                 | ToUi::Macros(_)
                 | ToUi::Edited
+                | ToUi::TakeJoined
         ) {
             self.mark_unsaved();
         }
@@ -13246,6 +13328,10 @@ impl Player {
                 self.refresh_play();
             }
             ToUi::Edited => {}
+            ToUi::TakeJoined => {
+                let dos = self.card_takes.joined();
+                self.card_do(dos);
+            }
             // The engines an open replaced: freed here. The open is in:
             // nothing is unsaved (its own news in the next moments isn't
             // an edit).
@@ -14032,13 +14118,30 @@ impl Player {
                     widget: list.to_string(),
                     kind: EventKind::Step { index, delta },
                 };
-                if self.time_page.owns(&ev) {
+                // An audio clip's Slip (phase 6.1): SHIFT + - / + a ms, as
+                // SHIFT + its arrows.
+                let slip = list == time_view::CLIP_CARD
+                    && index == time_view::AUDIO_SLIP
+                    && self.status.shift
+                    && time_view::focused_audio(&self.time).is_some();
+                if slip {
+                    match time_view::card_action(&self.time, index, delta, true) {
+                        Ok(a) => self.outbox.push(FromUi::Time(a)),
+                        Err(why) if !why.is_empty() => self.tell(&why),
+                        Err(_) => {}
+                    }
+                } else if self.time_page.owns(&ev) {
                     // Add a part's Role, or the Chords tab's row.
                     if let Err(why) = self.time_page.compose(&ev, &self.time) {
                         self.tell(&why);
                     }
                     self.time_page.update(&mut self.ui, &self.time);
                     self.send_page_asks();
+                } else if self.time_page.page_tracks(&ev, &self.time) {
+                    // An audio clip's Tools › picked (6.1.3): its tools
+                    // open over the grid, or close.
+                    self.time_page.update(&mut self.ui, &self.time);
+                    self.refresh_hint();
                 } else if let Some(a) = time_view::action(&ev, &self.time) {
                     self.outbox.push(FromUi::Time(a));
                 } else if let Some(why) = time_view::why_not(&ev, &self.time) {
@@ -14214,16 +14317,26 @@ impl Player {
         }
         // A song region's Tempo card (phase 5c.3, board 4): the wheel
         // picks a row, - / + (or the wheel once pushed) change it, SHIFT
-        // a whole BPM on Made at; each change one region edit.
+        // a whole BPM on Made at; each change one region edit. Its Edit
+        // card (phase 6.1) the same way.
         if self.view == View::Arrange && self.time_page.region_card_open(&self.time) {
             match k {
                 RowKey::Pick(d) => {
                     self.time_page.pick_region_row(d);
                     self.time_page.update(&mut self.ui, &self.time);
+                    // The Edit card's hint line is its row's (6.1).
+                    self.refresh_hint();
                 }
                 RowKey::Step(d) => {
                     let row = self.time_page.region_row;
-                    match time_view::region_step(&self.time, row, d, self.status.shift) {
+                    // The Edit card's (phase 6.1): Slip a 16th, SHIFT 1
+                    // ms; Reverse On or Off.
+                    let step = if self.time_page.region_edit {
+                        time_view::edit_step(&self.time, row, d, self.status.shift)
+                    } else {
+                        time_view::region_step(&self.time, row, d, self.status.shift)
+                    };
+                    match step {
                         Ok(a) => self.outbox.push(FromUi::Time(a)),
                         Err(why) if !why.is_empty() => self.tell(&why),
                         Err(_) => {}
@@ -14301,6 +14414,10 @@ impl Player {
                 };
                 if let Some(a) = time_view::action(&ev, &self.time) {
                     self.outbox.push(FromUi::Time(a));
+                }
+                // An audio clip's Slip and Reverse have their own hint line.
+                if list == time_view::CLIP_CARD {
+                    self.refresh_hint();
                 }
             }
             (View::Pads, RowKey::Pick(d)) if self.perform.shown => {
@@ -20579,6 +20696,21 @@ impl Player {
                     }
                 }
             }
+            // SHIFT + its Edit card's arrows (phase 6.1): Slip a ms.
+            (time_view::SONG, EventKind::Step { index, delta })
+                if self.status.shift && mpfree_time_ui::song::edit_row(index).is_some() =>
+            {
+                let row = mpfree_time_ui::song::edit_row(index)?;
+                match time_view::edit_step(&self.time, row, delta, true) {
+                    Ok(a) => Some(FromUi::Time(a)),
+                    Err(why) => {
+                        if !why.is_empty() {
+                            self.tell(&why);
+                        }
+                        None
+                    }
+                }
+            }
             // SHIFT + a tap on a clip, a row's scene button, Stop all, Back
             // to song or a track's name: MIDI Learn waits for a control to
             // press it (sequencer S5, Jay's card of 18 Nov). SHIFT + a drag
@@ -20650,9 +20782,13 @@ impl Player {
             | (
                 time_view::RECORD | time_view::CLIP_CARD | time_view::CHORDS_CARD,
                 EventKind::Tab(_),
-            ) if self.time_page.page_tracks(&ev, &self.time) => {
-                // The grid's pager, the Record panel's tabs, and the Song
-                // view's zoom and its bars scrolled at an edge (6.4): the
+            )
+            | (time_view::CLIP_CARD, EventKind::Select(_) | EventKind::Step { .. })
+                if self.time_page.page_tracks(&ev, &self.time) =>
+            {
+                // The grid's pager, the Record panel's tabs, the Song
+                // view's zoom and its bars scrolled at an edge (6.4), and
+                // an audio clip's Tools › opening its tools (6.1.3): the
                 // page's own, nothing for the app but the hint line (and
                 // the Chords tab's ask to hear its row).
                 self.time_page.update(&mut self.ui, &self.time);
@@ -20724,6 +20860,14 @@ impl Player {
                 _,
             ) => {
                 let a = time_view::action(&ev, &self.time);
+                // A row of the clip card tapped: an audio clip's Slip and
+                // Reverse have their own hint line (6.1).
+                if matches!(
+                    (ev.widget.as_str(), &ev.kind),
+                    (time_view::CLIP_CARD, EventKind::Select(_))
+                ) {
+                    self.refresh_hint();
+                }
                 // A faint button or a setting at its end says why in place.
                 if a.is_none() {
                     if let Some(why) = time_view::why_not(&ev, &self.time) {
@@ -20771,6 +20915,16 @@ impl Player {
                         TimeAction::Audio(AudioAction::Move { region, to, .. }) => {
                             TimeAction::Audio(AudioAction::Move { region, to, fine })
                         }
+                        // The Edit card's slip drag (phase 6.1): SHIFT
+                        // moves the region instead, as it would.
+                        TimeAction::Audio(AudioAction::SlipDrag {
+                            region, steps, to, ..
+                        }) => TimeAction::Audio(AudioAction::SlipDrag {
+                            region,
+                            steps,
+                            to,
+                            fine,
+                        }),
                         // SHIFT + "+ Track": an audio track (board 1).
                         TimeAction::AddTrack if fine && plus => TimeAction::AddAudioTrack,
                         // SHIFT + a tap on a block adds it to what is
@@ -23725,6 +23879,7 @@ fn sample_made() -> crate::status_screen::Made {
             whose: vec!["Vocal".to_string()],
         },
         warps: (9, 1),
+        loops: (0, 0),
     }
 }
 
@@ -23953,6 +24108,14 @@ fn looper_screen(fonts: Fonts, picked: usize, jam: bool) -> Result<Player, Strin
     }
     if let Some(l) = v.layers[2].as_mut() {
         l.level = 10f32.powf(-6.0 / 20.0);
+    }
+    if !jam {
+        // Made at 92 and heard at 120: each loop with sound plays its copy
+        // at the tempo (the Tempo chip's "same pitch at 120", 5d.4b).
+        for l in v.loops.iter_mut().filter(|l| l.frames > 0) {
+            l.printed = true;
+        }
+        v.status.printed = v.status.frames > 0;
     }
     if picked > 1 {
         v.selected = picked;
@@ -27290,6 +27453,36 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         }
         Err(e) => eprintln!("clips-loops sample: {e}"),
     }
+    // A loop cell's Clip tab (audio tracks 5d.4c, board 5b): Vocal armed
+    // by its own arm, its row 2 cell Loop 1, 2 bars recorded at 120 BPM,
+    // played at 92 on Stretch from its copy.
+    match mpfree_time_ui::sample::loops_playing() {
+        Ok(s) => {
+            use mpfree_looper::Phase;
+            let mut p = quiet_player(fonts());
+            let mut v = crate::looping::LooperView::default();
+            let rate = v.rate as usize;
+            let l = &mut v.loops[0];
+            l.phase = Phase::Playing;
+            l.layers = 2;
+            l.level = 1.0;
+            l.ticks = 8 * i64::from(mpfree_transport::time::PPQ);
+            l.frames = 4 * rate;
+            l.printed = true;
+            v.ids[0] = 1;
+            p.apply(ToUi::Looper(Box::new(v)));
+            let mut st = s.state();
+            st.audio_focus = Some(3);
+            st.transport.bpm = 92.0;
+            p.apply(ToUi::Time(Box::new(st)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.clip_card = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-loop-card", p));
+        }
+        Err(e) => eprintln!("arrange-clips-loop-card sample: {e}"),
+    }
     // A 24-track project (up to 128, Jay 14 Nov): the grid follows the
     // armed track to its page, tracks 9-16 with Keys 2... armed, then the
     // last page.
@@ -27820,6 +28013,66 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         }
         Err(e) => eprintln!("arrange-song-region-tempo sample: {e}"),
     }
+    // A song region's Edit card (phase 6.1, boards 1b and 6a): the
+    // vocal's region slipped a beat later, its first beat hatched, its
+    // card open on Slip.
+    match mpfree_time_ui::sample::song_region_edit_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.region_edit = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-edit", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-edit sample: {e}"),
+    }
+    // Its run being consolidated (phase 6.1.3, board 1b): Consolidate's
+    // line says how far, 40 %.
+    match mpfree_time_ui::sample::song_region_consolidating_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.region_edit = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-consolidating", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-consolidating sample: {e}"),
+    }
+    // Commit stretch ready on its Edit card (phase 6.1.4, board 1b): the
+    // vocal's region on Stretch at 92 BPM, made at 120.
+    match mpfree_time_ui::sample::song_region_commit_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.region_edit = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-commit", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-commit sample: {e}"),
+    }
+    // Its stretch committed at 100 and the tempo moved to 92 (6.1.4): its
+    // Tempo card offers Stretch from the original.
+    match mpfree_time_ui::sample::song_region_committed_state() {
+        Ok(state) => {
+            let mut p = quiet_player(fonts());
+            p.apply(ToUi::Time(Box::new(state)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.region_card = p.time.region;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-song-region-original", p));
+        }
+        Err(e) => eprintln!("arrange-song-region-original sample: {e}"),
+    }
     // Blocks of audio clips on the guitar's lane (layout spec 4c, step
     // 2d, board E): Riff played twice, picked, and Outro, a once clip.
     match mpfree_time_ui::sample::song_audio_blocks_state() {
@@ -27892,6 +28145,43 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             };
             out.push(("arrange-clips-audio-cells", shown(&state, false)));
             out.push(("arrange-clips-audio-card", shown(&state, true)));
+            // Riff slipped a beat and played backwards, the card scrolled
+            // to its Slip row (phase 6.1, board 1a).
+            let mut slipped = state.clone();
+            if let Some(a) = slipped.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.slip = "+1 beat".into();
+                a.reverse = true;
+            }
+            let mut p = shown(&slipped, true);
+            if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+                l.selected = time_view::AUDIO_SLIP;
+            }
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-audio-slip", p));
+            // Riff's tools open over the grid from its card's Tools ›
+            // (phase 6.1.3, board 1a): a comp of three regions on Repitch,
+            // two made at 96, so Consolidate fits them to its 120.
+            let mut comp = state.clone();
+            if let Some(a) = comp.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.tempo = (mpfree_seq::FollowTempo::Repitch, false);
+                a.tempos = vec![120.0, 96.0, 96.0];
+                a.no_reverse = Some("Consolidate it first (Tools)".into());
+            }
+            let mut p = shown(&comp, true);
+            if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+                l.selected = time_view::AUDIO_TOOLS;
+            }
+            p.time_page.clip_tools = Some((guitar, 0));
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-audio-tools", p));
             let mut stretch = state.clone();
             let riff = |st: &mut time_view::TimeState| {
                 st.tracks[guitar].slots[0]
@@ -39237,6 +39527,7 @@ mod tests {
                 tag: String::new(),
                 src: 0,
                 frames: 88_200.0,
+                reverse: false,
                 gain: 2.0,
                 fade_in: 441,
                 fade_out: 0,
@@ -39412,6 +39703,158 @@ mod tests {
         assert_eq!(song(&mut p, mpfree_ui::EventKind::Tab(REGION_CLOSE)), None);
         assert!(!p.time_page.region_card_open(&p.time));
         assert_eq!(row(&p), None);
+        assert_eq!(hint(&p), time_view::song_hint(&p.time));
+    }
+
+    /// Phase 6.1 (boards 1b and 6a): the region's Edit button opens its
+    /// Edit card, the hint line says what Slip does, - / + slip a 16th
+    /// (SHIFT a ms, the card's ‹ too), the wheel picks Reverse and +
+    /// turns it On; a drag on the region slips it by whole 16ths, and
+    /// with SHIFT moves the region as SHIFT + drag would.
+    /// Phase 6.1 (board 1a): an audio clip's card picked on Slip or
+    /// Reverse, by the wheel or a tap, has their hint line; - / + step a
+    /// 16th, SHIFT + - / + a ms, as SHIFT + the arrows.
+    #[test]
+    fn an_audio_clips_slip_and_reverse_rows_have_their_hint_and_shift_slips_a_ms() {
+        use crate::app::RowKey;
+        let st = mpfree_time_ui::sample::clips_audio_state().unwrap();
+        let guitar = st.audio[1].row;
+        let mut p = quiet_player(Fonts::embedded());
+        p.apply(ToUi::Time(Box::new(st)));
+        p.apply(ToUi::Show(View::Arrange));
+        p.time_page.first_track = mpfree_time_ui::widgets::GRID_COLS;
+        p.time_page.clip_card = true;
+        p.time_page.update(&mut p.ui, &p.time);
+        p.refresh_hint();
+        assert_eq!(time_view::focused_audio(&p.time).map(|f| f.0), Some(guitar));
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let row = |p: &Player| {
+            p.ui.get::<OptionList>(time_view::CLIP_CARD)
+                .unwrap()
+                .selected
+        };
+        assert_eq!(hint(&p), time_view::AUDIO_CARD_HINT);
+        // The wheel down to Slip: its hint line.
+        let to = time_view::AUDIO_SLIP as i32 - row(&p) as i32;
+        p.apply(ToUi::Rows(RowKey::Pick(to)));
+        assert_eq!(row(&p), time_view::AUDIO_SLIP);
+        assert_eq!(hint(&p), time_view::AUDIO_EDIT_HINT);
+        p.take_actions();
+        let slip = |steps, fine| {
+            FromUi::Time(TimeAction::AudioClip {
+                track: guitar,
+                slot: 0,
+                row: time_view::AUDIO_SLIP as u8,
+                set: time_view::AudioSet::Slip { steps, fine },
+            })
+        };
+        p.apply(ToUi::Rows(RowKey::Step(1)));
+        assert_eq!(p.take_actions(), [slip(1, false)]);
+        p.status.shift = true;
+        p.apply(ToUi::Rows(RowKey::Step(-1)));
+        assert_eq!(p.take_actions(), [slip(-1, true)]);
+        p.status.shift = false;
+        // Reverse keeps it; Tempo's own comes back above them.
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        assert_eq!(hint(&p), time_view::AUDIO_EDIT_HINT);
+        p.take_actions();
+        p.apply(ToUi::Rows(RowKey::Pick(-3)));
+        assert_eq!(hint(&p), time_view::AUDIO_CARD_HINT);
+        // A tap on the Slip row (the list picks it, then says so): its
+        // hint again.
+        p.take_actions();
+        if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+            l.selected = time_view::AUDIO_SLIP;
+        }
+        p.on_event(mpfree_ui::UiEvent {
+            widget: time_view::CLIP_CARD.to_string(),
+            kind: mpfree_ui::EventKind::Select(time_view::AUDIO_SLIP),
+        });
+        assert_eq!(hint(&p), time_view::AUDIO_EDIT_HINT);
+    }
+
+    #[test]
+    fn a_song_regions_edit_card_slips_reverses_and_a_drag_slips() {
+        use crate::app::RowKey;
+        use mpfree_time_ui::song::{
+            SongLanes, EDIT_CARD, EDIT_CONSOLIDATE, EDIT_ROW, REGION_CLOSE, SLIP_ROW,
+        };
+        let mut p = sample_player(Fonts::embedded());
+        let st = mpfree_time_ui::sample::song_region_edit_state().unwrap();
+        let r = st.region.unwrap();
+        let start = st.audio[0].blocks[r.index].start;
+        p.apply(ToUi::Time(Box::new(st)));
+        p.apply(ToUi::Show(View::Arrange));
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let song = |p: &mut Player, kind| {
+            p.on_event(mpfree_ui::UiEvent {
+                widget: time_view::SONG.to_string(),
+                kind,
+            })
+        };
+        let card = |p: &Player| {
+            p.ui.get::<SongLanes>(time_view::SONG)
+                .and_then(|l| l.tempo_card.as_ref().map(|c| (c.kind, c.row)))
+        };
+        let audio = |a| FromUi::Time(TimeAction::Audio(a));
+        let slip = |steps, fine| {
+            audio(AudioAction::Slip {
+                region: r,
+                steps,
+                fine,
+            })
+        };
+        assert_eq!(song(&mut p, mpfree_ui::EventKind::Tab(EDIT_CARD)), None);
+        assert!(p.time_page.edit_card_open(&p.time));
+        assert_eq!(card(&p), Some((mpfree_time_ui::song::CardKind::Edit, 0)));
+        assert_eq!(hint(&p), time_view::SLIP_HINT);
+        p.take_actions();
+        p.apply(ToUi::Rows(RowKey::Step(1)));
+        assert_eq!(p.take_actions(), [slip(1, false)]);
+        p.status.shift = true;
+        p.apply(ToUi::Rows(RowKey::Step(-1)));
+        assert_eq!(p.take_actions(), [slip(-1, true)]);
+        let less = mpfree_ui::EventKind::Step {
+            index: EDIT_ROW,
+            delta: -1,
+        };
+        assert_eq!(song(&mut p, less), Some(slip(-1, true)));
+        p.status.shift = false;
+        // The wheel picks Reverse: its hint, and + turns it On.
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        assert_eq!(card(&p), Some((mpfree_time_ui::song::CardKind::Edit, 1)));
+        assert_eq!(hint(&p), time_view::REVERSE_HINT);
+        p.apply(ToUi::Rows(RowKey::Step(1)));
+        assert_eq!(p.take_actions(), [audio(AudioAction::Reverse(r))]);
+        // Consolidate (phase 6.1.3): a tap on it joins the region's run.
+        assert_eq!(
+            song(&mut p, mpfree_ui::EventKind::Tab(EDIT_CONSOLIDATE)),
+            Some(audio(AudioAction::Consolidate(r)))
+        );
+        // A drag on the region, a beat: a slip of 4 16ths; with SHIFT
+        // the region moved there, off the grid.
+        let drag = mpfree_ui::EventKind::Place {
+            index: r.track * mpfree_time_ui::song::REGION_SLOTS + r.index,
+            row: SLIP_ROW,
+            at: 960,
+        };
+        let slip_drag = |fine| {
+            Some(audio(AudioAction::SlipDrag {
+                region: r,
+                steps: 4,
+                to: start + 960,
+                fine,
+            }))
+        };
+        assert_eq!(song(&mut p, drag.clone()), slip_drag(false));
+        p.status.shift = true;
+        assert_eq!(song(&mut p, drag), slip_drag(true));
+        p.status.shift = false;
+        // A tap off it closes it, and the hint line is the Song view's.
+        assert_eq!(song(&mut p, mpfree_ui::EventKind::Tab(REGION_CLOSE)), None);
+        assert!(!p.time_page.region_card_open(&p.time));
+        assert_eq!(card(&p), None);
         assert_eq!(hint(&p), time_view::song_hint(&p.time));
     }
 
@@ -41954,6 +42397,7 @@ mod tests {
                     muted: false,
                     bars: Some(1),
                     after: mpfree_looper::After::Play,
+                    tempo: mpfree_looper::LoopTempo::default(),
                     starts: mpfree_looper::Starts::Bar,
                     fade_old: 1.0,
                     speed: 0,
@@ -42000,6 +42444,8 @@ mod tests {
                     bpm: 0.0,
                     follow: Default::default(),
                     keep_pitch: false,
+                    slip: 0.0,
+                    reverse: false,
                 }],
             }],
             takes: vec![mpfree_audiotracks::save::TakeFile {
@@ -42017,6 +42463,7 @@ mod tests {
                 path: None,
                 audio: take.clone(),
                 varied: false,
+                stretched: None,
             }],
         };
         let c = Collected {

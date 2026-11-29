@@ -19,8 +19,13 @@
 //! on on the stick when that card went gets its first part back from it,
 //! into its file on the stick (B2c's join, the owner's choice of
 //! 2026-11-25: nothing is written to the card for it). For saving, after
-//! the card's own recovery, which may have moved the part into its
-//! `Recordings`, where it is looked for too.
+//! the card's own recovery, which leaves such a part where it is (it is
+//! no cut-off take: the take's hole record on the stick names this card),
+//! and removes a part whose take is whole on the stick already (its
+//! `.joined` record), as it does right after each join while the card is
+//! open for saving ([`CardTakes::joined`]). So the card never keeps a
+//! second, cut-off copy of a take in its `Recordings` (found in CI,
+//! 2026-11-29).
 //!
 //! The card is asked for once the stick's own recovery is done, if the
 //! stick has the write window. An answer that may change (the window
@@ -43,7 +48,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use mpfree_audiotracks::files::{recover_into, Recovered};
+use mpfree_audiotracks::files::{forget_joined, recover_card, spare_line, Recovered};
 use mpfree_stream::storage::{make_marker, read_marker, CardMark};
 
 /// The card's own folder, at its top: the one place on it MPFree saves
@@ -87,8 +92,9 @@ pub enum Do {
     Mark(CardMark),
     /// The card `mark` names is in: the audio tracks' takes that carried
     /// on on the stick when it went get their first parts back from it,
-    /// looked for in `places` (its work folder and its `Recordings`) as
-    /// well as where each take's record says.
+    /// looked for in `places` (its work folder, and its `Recordings`,
+    /// where an earlier MPFree's recovery may have put one) as well as
+    /// where each take's record says.
     Join {
         mark: CardMark,
         places: Vec<PathBuf>,
@@ -117,8 +123,9 @@ enum State {
     /// read or made), on a thread; the card's volume serial, as its window
     /// said it, and its `MPFree` folder.
     Recovering(Recovering, Option<u32>, PathBuf),
-    /// Takes record into the card's work folder.
-    On,
+    /// Takes record into the card's work folder `work`, on the card
+    /// `mark` names.
+    On { work: PathBuf, mark: CardMark },
 }
 
 /// Where the takes record: the stick, or the card's `MPFree` folder.
@@ -132,6 +139,10 @@ pub struct CardTakes {
     /// A card opened read-only: its marker being read, then its volume
     /// serial and the folders a take's part may be in, for [`Do::Join`].
     marking: Option<(Marking, Option<u32>, Vec<PathBuf>)>,
+    /// Spare parts being removed from the card's work folder after a join
+    /// ([`CardTakes::joined`]), and whether another join came meanwhile.
+    forgetting: Option<Receiver<std::io::Result<usize>>>,
+    forget_again: bool,
 }
 
 impl Default for CardTakes {
@@ -148,6 +159,8 @@ impl CardTakes {
             stick: None,
             on,
             marking: None,
+            forgetting: None,
+            forget_again: false,
         }
     }
 
@@ -178,26 +191,33 @@ impl CardTakes {
         if !self.on {
             return Vec::new();
         }
-        if write.is_none() && !matches!(self.state, State::Recovering(..) | State::On) {
+        if write.is_none() && !matches!(self.state, State::Recovering(..) | State::On { .. }) {
             // Read-only: which card it is, for the takes waiting for
             // their first part from it.
             self.read_marker(folder, serial);
         }
         match (&self.state, write) {
-            (State::Recovering(..) | State::On, _) => Vec::new(),
+            (State::Recovering(..) | State::On { .. }, _) => Vec::new(),
             // Not until the stick's own folder is set up: it comes first.
             (_, Some(_)) if self.stick.is_none() => Vec::new(),
             (_, Some(folder)) => {
                 let mpfree = folder.to_path_buf();
                 let work = folder.join(WORK);
                 let keep = folder.join(KEEP);
+                let stick = self.stick.clone();
                 let (tx, rx) = std::sync::mpsc::channel();
                 let spawned = std::thread::Builder::new()
                     .name("card-recover".into())
                     .spawn(move || {
                         let r = make_marker(&mpfree).and_then(|id| {
                             std::fs::create_dir_all(&work)?;
-                            Ok((recover_into(&work, &keep)?, id))
+                            // A window that didn't say the serial: zeros,
+                            // as for a card not known.
+                            let mark = CardMark {
+                                id,
+                                serial: serial.unwrap_or(0),
+                            };
+                            Ok((recover_card(&work, &keep, stick.as_deref(), mark)?, id))
                         });
                         let _ = tx.send((work, r));
                     });
@@ -269,7 +289,8 @@ impl CardTakes {
     /// on the stick again.
     pub fn closed(&mut self) -> Vec<Do> {
         self.marking = None;
-        if !matches!(self.state, State::Recovering(..) | State::On) {
+        self.forget_again = false;
+        if !matches!(self.state, State::Recovering(..) | State::On { .. }) {
             return Vec::new();
         }
         self.state = State::Off;
@@ -298,6 +319,63 @@ impl CardTakes {
     pub fn tick(&mut self, now: Instant) -> Vec<Do> {
         let mut out = self.marked();
         out.extend(self.tick_state(now));
+        out.extend(self.forgot());
+        out
+    }
+
+    /// A take that carried on on the stick was made whole there (its part
+    /// brought back from the card): while the card is open for saving, the
+    /// card's spare copy of that part goes from its work folder now, on a
+    /// thread, rather than at its next opening. A read-only card keeps it
+    /// until then (nothing is written there).
+    pub fn joined(&mut self) -> Vec<Do> {
+        let (State::On { work, mark }, Some(stick)) = (&self.state, &self.stick) else {
+            return Vec::new();
+        };
+        if self.forgetting.is_some() {
+            self.forget_again = true;
+            return Vec::new();
+        }
+        let (work, mark, stick) = (work.clone(), *mark, stick.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("card-forget".into())
+            .spawn(move || {
+                let _ = tx.send(forget_joined(&work, &stick, mark));
+            });
+        match spawned {
+            Ok(_) => {
+                self.forgetting = Some(rx);
+                Vec::new()
+            }
+            Err(e) => vec![Do::Say(format!(
+                "audio tracks: the SD card keeps a take's spare first part until it next opens ({e})"
+            ))],
+        }
+    }
+
+    /// The spare parts' removal, once it ends; another started if a join
+    /// came meanwhile.
+    fn forgot(&mut self) -> Vec<Do> {
+        let Some(rx) = &self.forgetting else {
+            return Vec::new();
+        };
+        let got = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return Vec::new(),
+            Err(TryRecvError::Disconnected) => None,
+            Ok(r) => Some(r),
+        };
+        self.forgetting = None;
+        let mut out = match got {
+            Some(Ok(0)) | None => Vec::new(),
+            Some(Ok(n)) => vec![Do::Say(format!("{} (on the SD card)", spare_line(n)))],
+            Some(Err(e)) => vec![Do::Say(format!(
+                "audio tracks: a take's spare first part stays in the SD card's work folder until it next opens ({e})"
+            ))],
+        };
+        if std::mem::take(&mut self.forget_again) {
+            out.extend(self.joined());
+        }
         out
     }
 
@@ -364,8 +442,9 @@ impl CardTakes {
                         serial: serial.unwrap_or(0),
                     };
                     let mut out: Vec<Do> = found
-                        .lines
+                        .notes
                         .iter()
+                        .chain(&found.lines)
                         .map(|l| Do::Say(format!("{l} (on the SD card)")))
                         .collect();
                     if !found.lines.is_empty() {
@@ -385,8 +464,8 @@ impl CardTakes {
                         "audio tracks: each take is saved to a file as it records, on the SD card, in {}",
                         work.display()
                     )));
-                    out.push(Do::RecordTo(work));
-                    self.state = State::On;
+                    out.push(Do::RecordTo(work.clone()));
+                    self.state = State::On { work, mark };
                     out
                 }
             },
@@ -396,7 +475,7 @@ impl CardTakes {
 
     /// Whether the card is in use for the takes (it isn't put away).
     pub fn holds(&self) -> bool {
-        matches!(self.state, State::Recovering(..) | State::On)
+        matches!(self.state, State::Recovering(..) | State::On { .. }) || self.forgetting.is_some()
     }
 }
 
@@ -510,6 +589,125 @@ mod tests {
             .iter()
             .any(|d| matches!(d, Do::Say(l) if l.ends_with("(on the SD card)"))));
         assert!(dos.iter().any(|d| matches!(d, Do::Tell(_))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A take's part on the card: its recording file and checkpoint in
+    /// the card's work folder, with a record on the stick naming the card
+    /// (`.wav.hole` while the take waits for it, `.wav.joined` once whole),
+    /// and the take's own file beside a hole record. Gives the stem.
+    fn part(work: &Path, stick: &Path, n: u8, mark: CardMark, record: &str) -> String {
+        use mpfree_stream::rec::{stem, Hole, RecFormat, RecId};
+        let id = RecId([n; 16]);
+        let s = stem("Take", &id);
+        std::fs::create_dir_all(work).unwrap();
+        std::fs::create_dir_all(stick).unwrap();
+        let rec = work.join(format!("{s}.wav.recording"));
+        std::fs::write(&rec, [0u8; 8192]).unwrap();
+        std::fs::write(work.join(format!("{s}.wav.checkpoint")), [0u8; 8192]).unwrap();
+        let h = Hole {
+            id,
+            frames: 16,
+            fmt: RecFormat {
+                float: true,
+                channels: 2,
+                rate: 48_000,
+            },
+            crc: 0,
+            card: mark.id,
+            serial: mark.serial,
+            from: rec,
+        };
+        std::fs::write(stick.join(format!("{s}.wav.{record}")), h.encode().unwrap()).unwrap();
+        if record == "hole" {
+            std::fs::write(stick.join(format!("{s}.wav")), [0u8; 4096]).unwrap();
+        }
+        s
+    }
+
+    /// The card opened for saving after an Eject (found in CI, 2026-11-29):
+    /// the parts of takes that carried on on the stick are no cut-off takes.
+    /// One still waited for stays where it is, for the join; one whose take
+    /// is whole already goes from the card's work folder, as does one made
+    /// whole later while the card is open; nothing lands in its Recordings
+    /// and nothing is told.
+    #[test]
+    fn the_parts_of_takes_that_carried_on_are_no_cut_off_takes_on_the_card() {
+        let root = scratch("parts");
+        let (stick, mpfree) = (root.join("stick-work"), root.join("card/MPFree"));
+        let work = mpfree.join(WORK);
+        std::fs::create_dir_all(&mpfree).unwrap();
+        let id = mpfree_stream::storage::make_marker(&mpfree).unwrap();
+        let mark = CardMark {
+            id,
+            serial: 0x5EC0_1A2B,
+        };
+        let waits = part(&work, &stick, 1, mark, "hole");
+        let whole = part(&work, &stick, 2, mark, "joined");
+        let mut c = CardTakes::new(true);
+        c.stick_ready(stick.clone(), true);
+        c.opened(&mpfree, Some(&mpfree), None, Some(mark.serial));
+        let dos = until_recovered(&mut c);
+        assert!(!dos.iter().any(|d| matches!(d, Do::Tell(_))), "{dos:?}");
+        assert!(
+            dos.iter().any(|d| matches!(d, Do::Found(f)
+                if f.lines.is_empty() && f.reports.is_empty() && f.found.is_empty())),
+            "{dos:?}"
+        );
+        let said: Vec<&str> = dos
+            .iter()
+            .filter_map(|d| match d {
+                Do::Say(l) => Some(l.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(said.iter().any(|l| l.contains("1 take whole on the USB stick no longer needs its first part")), "{said:?}");
+        assert!(
+            said.iter()
+                .any(|l| l
+                    .contains("1 take that carried on on the USB stick has its first part here")),
+            "{said:?}"
+        );
+        assert!(work.join(format!("{waits}.wav.recording")).is_file());
+        assert!(work.join(format!("{waits}.wav.checkpoint")).is_file());
+        assert!(!work.join(format!("{whole}.wav.recording")).exists());
+        assert!(!work.join(format!("{whole}.wav.checkpoint")).exists());
+        assert!(!stick.join(format!("{whole}.wav.joined")).exists());
+        assert_eq!(std::fs::read_dir(mpfree.join(KEEP)).unwrap().count(), 0);
+        // The waiting take is made whole (its record renamed, as the join
+        // does): its spare part goes now, while the card is open.
+        std::fs::rename(
+            stick.join(format!("{waits}.wav.hole")),
+            stick.join(format!("{waits}.wav.joined")),
+        )
+        .unwrap();
+        assert!(c.joined().is_empty());
+        assert!(c.holds());
+        let t0 = Instant::now();
+        let said = loop {
+            let dos = c.tick(Instant::now());
+            if !dos.is_empty() {
+                break dos;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(10), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(
+            matches!(said.as_slice(), [Do::Say(l)] if l.contains("1 take whole on the USB stick")),
+            "{said:?}"
+        );
+        assert!(!work.join(format!("{waits}.wav.recording")).exists());
+        assert!(!stick.join(format!("{waits}.wav.joined")).exists());
+        assert!(
+            stick.join(format!("{waits}.wav")).is_file(),
+            "the take stays"
+        );
+        // Closed, or read-only: nothing is removed after a join.
+        c.closed();
+        let later = part(&work, &stick, 3, mark, "joined");
+        assert!(c.joined().is_empty());
+        assert!(c.tick(Instant::now()).is_empty());
+        assert!(work.join(format!("{later}.wav.recording")).is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -48,7 +48,7 @@ impl Loop {
     /// Whether undoing or redoing `a` can bring back `slot`'s layer.
     pub(crate) fn brings_back(&self, a: &Act, slot: usize) -> bool {
         match a.kind {
-            Kind::Edit | Kind::Snap | Kind::Bars => false,
+            Kind::Edit | Kind::Snap | Kind::Bars | Kind::Tempo => false,
             Kind::Overdub | Kind::Delete | Kind::Added => a.slot as usize == slot,
             Kind::Merge | Kind::Fit => {
                 let kept = &self.shapes[a.index as usize];
@@ -199,7 +199,11 @@ impl Loop {
             }
             _ if self.capture.is_some() => true,
             // Everything waits for a bounce (Clear stops it) and a load
-            // (Clear calls it off).
+            // (Clear calls it off); but a tempo step's Undo or Redo, which
+            // changes no audio, needn't wait for a bounce.
+            Queued::Loop(c) if self.bouncing && !self.loading && self.tempo_step(c) => {
+                self.fading() || self.clearing || self.xf > 0 || self.swapping
+            }
             _ if self.bouncing || self.loading => true,
             // A layer copying in: Undo calls it off; the rest waits, as it
             // does while one of the loop's layers is copied out.
@@ -291,8 +295,17 @@ impl Loop {
         }
         let rel = rem_ticks(tick - self.origin as f64, self.len_ticks as f64);
         self.pos = (rel / self.len_ticks as f64 * len).min(len - 1e-6);
+        if !playing || self.gain == 0.0 {
+            // Silent: a print waiting for the loop point can come in now.
+            self.p_wrap = false;
+        }
         if !playing {
             return;
+        }
+        // On time: the loop came round to its loop point (forwards, a
+        // frame or so on), so the print waiting for it plays from here.
+        if self.p_wrap && self.pos < was && len - (was - self.pos) <= 4.0 {
+            self.p_wrap = false;
         }
         // Fade old: the loop came round (forwards, a frame or so on, not a
         // jump) while overdubbing.
@@ -312,6 +325,8 @@ impl Loop {
                 d -= len;
             }
             if d.abs() > 4.0 {
+                // A jump crossfades anyway: a print waiting comes in.
+                self.p_wrap = false;
                 self.jump = FADE;
                 self.jump_pos = (was + 1.0) % len;
                 if self.p_frames > 0 {

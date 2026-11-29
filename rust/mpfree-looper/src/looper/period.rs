@@ -142,7 +142,11 @@ impl Looper {
             let pr = &mut prints[k];
             // A print waiting takes over once the one playing has faded
             // out (and the last one taken out has been collected).
-            if pr.next.is_some() && (l.print_on == 0.0 || pr.now.is_none()) && pr.old.is_none() {
+            if pr.next.is_some()
+                && !l.p_wrap
+                && (l.print_on == 0.0 || pr.now.is_none())
+                && pr.old.is_none()
+            {
                 pr.old = pr.now.take();
                 pr.now = pr.next.take().flatten();
                 l.take_print(pr.now.as_ref());

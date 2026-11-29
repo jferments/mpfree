@@ -125,6 +125,10 @@ pub struct CopyKey {
     /// The stretch's settings ([`settings_id`]) and version.
     pub settings: u64,
     pub version: u32,
+    /// Made from its recording played backwards (phase 6.1,
+    /// [`Region::reverse`]): `src` and the frames either side are in the
+    /// recording reversed.
+    pub reverse: bool,
 }
 
 impl CopyKey {
@@ -177,6 +181,7 @@ impl CopyKey {
             ends,
             settings: settings_id(&settings(rate)),
             version: mpfree_stretch::VERSION,
+            reverse: r.reverse,
         })
     }
 
@@ -240,6 +245,7 @@ impl CopyKey {
             ends: Ends::Edges,
             settings: settings_id(&settings(rate)),
             version: mpfree_stretch::VERSION,
+            reverse: r.reverse,
         })
     }
 
@@ -338,7 +344,8 @@ pub fn pad_frames(rate: u32) -> usize {
 /// a recording `frames` long, goes round as made: its recording ends
 /// where it does, so its copy is wrapped ([`Ends::Wrapped`]).
 pub fn wraps(r: &Region, frames: usize, rate: u32) -> bool {
-    r.src >= 0 && r.src + r.src_len(0, rate) == frames as i64
+    let (first, end) = r.rec_range(frames);
+    r.src >= first && r.src + r.src_len(0, rate) == end
 }
 
 /// How the copy for region `i` of a clip's `regions` (its pass `len`
@@ -1381,6 +1388,17 @@ impl CopySpec {
         }
     }
 
+    /// The copy for `key`'s frame where its region starts ([`Copy::lead`])
+    /// at a steady tempo: the stretch windows before it, stretched; none
+    /// for a wrapped copy. (Over a tempo change the map's speed at its
+    /// start sets it instead.)
+    pub fn lead(key: &CopyKey) -> i64 {
+        match key.ends {
+            Ends::Edges => (pad_frames(key.rate) as f64 * (1.0 / key.speed())).round() as i64,
+            Ends::Wrapped => 0,
+        }
+    }
+
     /// What the job holds at most, in bytes, for the scheduler's promise.
     pub fn need(key: &CopyKey, channels: u8) -> u64 {
         let input = match key.ends {
@@ -1425,7 +1443,7 @@ impl CopySpec {
             Ends::Edges => {
                 let pad = pad_frames(key.rate) as f64;
                 let total = self.audio.len() / ch;
-                let lead = (pad * k).round();
+                let lead = Self::lead(&key) as f64;
                 // The region's start (its frame and fraction) lands on
                 // output frame `lead` and its fraction, and its recording
                 // runs on from there at the tempo's speed.

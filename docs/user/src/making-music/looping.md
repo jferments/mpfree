@@ -16,7 +16,7 @@ The looper is part of the song, not a separate machine running beside it:
 
 - **It starts and ends on bar lines.** Press Record and the loop waits for the next bar line, then records. You always get at least a beat to get ready: press it in the last beat before a bar line and it waits for the bar after, and the loop's ring counts down the beats in the last bar ("3 beats to REC"). It records until you press Record again, when it ends on the next bar line. Press **STOP** instead and it stops at once and keeps what you played: the loop runs on to the next bar line, silent after the stop (if you press STOP just after a bar line, within a sixteenth note, it ends on that bar line instead). With a set length (**First pass**, below) it ends by itself after that many bars. So the loop is always a whole number of bars, and always in time with your patterns.
 - **It follows the song's position.** Stop and start the transport and the loop picks up exactly where the song is. It is silent while the transport is stopped, and its playhead stops too, at the place the song will start from again (press STOP twice and it goes back to the start of the loop, with the song).
-- **The tempo is the song's tempo.** Change the tempo and a playing loop follows it and keeps its pitch. MPFree re-makes the loop at the new tempo in the background, which takes a fraction of a second; until it is ready, the loop plays faster or slower, like tape. Overdub over a loop at its new tempo and MPFree first fits the loop to that tempo, so the new layer lines up. The fit is its own step: UNDO takes back the overdub, then the fit.
+- **The tempo is the song's tempo.** Change the tempo and a playing loop follows it and keeps its pitch (or, with its **Tempo** set to Repitch on its header, plays faster and higher like tape). MPFree re-makes the loop at the new tempo in the background (a copy of it at that tempo), which takes a fraction of a second; until it is ready, the loop plays faster or slower, like tape, and the copy comes in at the loop's start, so its pitch never moves in the middle of a pass. Press Overdub while a ready copy waits for the loop's start and it comes in at once, so the overdub can fit to it. Overdub over a loop at its new tempo and MPFree first fits the loop to that tempo, so the new layer lines up. The fit is its own step: UNDO takes back the overdub, then the fit. The copies count in the memory MPFree sets aside for the audio it makes from your recordings, and System status' **Clear copies** lets go of a muted loop's copy until you hear it again ([when something goes wrong](../reference/when-something-goes-wrong.md)).
 - **There are no clicks.** A new loop keeps a moment of what you played just before it started and just after it closed (about half a second in all). At the loop point its end fades into what you played just before its start, so it joins as you played it, and the **seam fade** Q-Link ([below](#the-q-links)) sets how long that fade is, from a hard cut to the longest fade; nothing is written into your recording, so you can change it any time. Every start, stop, punch in and out, mute and undo is faded in a few milliseconds.
 - **Or it keeps its own time.** Set an empty loop's **Sync** to **Free** and it plays on when the song stops, records with the song stopped, and keeps its place and tempo whatever the song does: see [Free loops](#free-loops).
 
@@ -86,6 +86,7 @@ Over the loops: whether the song is stopped or playing and its tempo (and, while
 Under the loops, the picked loop has the whole width. Its header has its colour and name, where it lives on the Clips grid with its length and layers ("Vocal · row 2 · 4 bars · 6 layers"), and:
 
 - **Listen**: with the music stopped, plays the loop on its own, round and round from its start, so you can hear it without starting the song. It lights up and says **Stop** while it plays; tap it again, or press PLAY, to stop. While the music plays it is faint, since you hear the loop with everything else then. A [free loop](#free-loops) plays with the song stopped anyway, so it has **Stop free** and **Play free** for the free loops here instead.
+- **Tempo**, after its length: how the loop follows the song's tempo, and what that does now. **Stretch** (what a new loop starts on) keeps its pitch from a copy made at the new tempo: it says "copy 40 %" while the copy is made, then "same pitch at 92". **Repitch** plays it faster and higher, or slower and lower, like tape: "4.6 semitones down at 92". At the tempo you recorded it, it says nothing more. Tap it to switch between the two; the bottom line says what the one you picked does, and UNDO switches it back. If MPFree has no room left for the copy it says "no room for its copy" and the loop plays like tape ([when something goes wrong](../reference/when-something-goes-wrong.md)).
 - **Send**: what to do with the loop (below).
 - **Clear** (outlined in red): deletes the whole loop, like holding its ring. UNDO brings it back.
 
@@ -320,7 +321,7 @@ With the **data wheel**: pick a layer, push the wheel to pick it up, turn it to 
 
 ### The undo history
 
-Tap the history chips between Undo and Redo to open a list of everything you did to the picked loop, oldest first, in the lanes' place: Start (the first pass), then each overdub, deleted layer, edit and merge. The step you are on is outlined, and steps you undid are faint below it. Tap any step to go back (or forward) to just after it. Drag to scroll the list. Tap the chips again to close it; picking another loop closes it too.
+Tap the history chips between Undo and Redo to open a list of everything you did to the picked loop, oldest first, in the lanes' place: Start (the first pass), then each overdub, deleted layer, edit and merge, and each change of its Tempo ("Tempo · Repitch"). The step you are on is outlined, and steps you undid are faint below it. Tap any step to go back (or forward) to just after it. Drag to scroll the list. Tap the chips again to close it; picking another loop closes it too.
 
 {{shot: looper-history | The undo history open in the lanes' place on a loop with two overdubs.}}
 
@@ -439,6 +440,26 @@ A project opens with nothing launched, as its clips do: tap a loop's cell, or it
 5. Press **REC** again: the loop closes on the next bar line and plays in that cell, straight on, through the track.
 
 With a loop's cell picked, **REC** and **OVERDUB** add a layer to it ("REC → Vox loop · overdub"). One loop records at a time: REC on another armed cell while a loop's first pass records closes that loop on the bar line and starts the new one, and the chip says so first, in amber ("REC → Bass · row 2 · closes Vocal's loop"). With all eight loops in cells, REC into an empty cell is refused ("REC: 8 loops · clear one"): clear a loop on the Looper tab first. With song mode on, REC records takes on the song instead of a loop (see [Recording audio tracks](audio-tracks.md)).
+
+### A loop's cell on the Clip tab
+
+Arm the loop's audio track and its cell shows on the **Clip** tab beside the grid, with what the loop does at another tempo. Its rows are the loop's own, so the Looper tab shows the same:
+
+| Row | What it does |
+| --- | --- |
+| **Length** | The loop's length in bars, faint: change it on the Looper tab with **½** and **× 2**. |
+| **Tempo** | **Stretch** (what a new loop starts on) keeps its pitch at another tempo, from a copy MPFree makes in the background. **Repitch** plays it faster and higher, or slower and lower, like tape. A loop has no Off: it is as long as its bars. |
+| **Until ready** | Only with **Stretch** (otherwise "—"): what the loop does while its copy for a new tempo is made. **on time** (the default) plays it like tape, on the bars, and takes the copy at the loop's start. **keep pitch** takes the copy the moment it is ready, and a launch of its cell at another tempo waits for the copy (below). |
+| **Mode**, **Launch**, **Follow**, **After** | As for any clip. |
+| **Gain** | The loop's level, from off to +6 dB, the same level as its ring's on the Looper tab. |
+
+A change of Tempo or Until ready on a loop that plays is a step of its undo history ("Tempo · Repitch"): **UNDO** takes it back. The bottom line says what the setting you picked does.
+
+Under the rows, the card says the tempo you recorded the loop at and what its Tempo does with it now: "Recorded at 120 BPM" over "Stretch: the same pitch at 92" or "Repitch: 4.6 semitones down". While its copy is made it says "Making its copy: 40 %" over what it plays meanwhile, with a line filling under it; "No room for its copy" means MPFree has no room left for it, and the loop plays like tape ([when something goes wrong](../reference/when-something-goes-wrong.md)).
+
+{{shot: arrange-clips-loop-card | Vocal's Loop 1 on the Clip tab: recorded at 120 BPM, playing at 92 on Stretch, at its own pitch from its copy.}}
+
+On **keep pitch**, a loop's cell you launch at a tempo other than the one you recorded it at waits for its copy, so it never starts off pitch. MPFree makes that copy first, before anything else. If it isn't ready by the launch line, the launch moves to the next line and the cell says **waits copy** (amber); if it still isn't ready after two lines, the launch is cancelled and the cell says **not ready** (red): tap it to try again. Tapping the cell while it waits or after says why on the bottom line. On **on time**, or on **Repitch**, a loop's cell starts on its line as it always has.
 
 ### A loop recorded with no cell
 

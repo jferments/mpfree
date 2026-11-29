@@ -1267,6 +1267,70 @@ pub fn song_region_tempo_state() -> Result<TimeState, String> {
     Ok(state)
 }
 
+/// A song region's Edit card (phase 6.1, boards 1b and 6a), from
+/// [`song_audio_state`]: the vocal's picked region slipped a beat later,
+/// so its first beat is before its recording's start, silent and hatched.
+/// The app opens the card on it, its Slip row picked.
+pub fn song_region_edit_state() -> Result<TimeState, String> {
+    let mut state = song_audio_state()?;
+    let r = state.region.ok_or("region edit sample: no region picked")?;
+    let b = state.audio[0]
+        .blocks
+        .get_mut(r.index)
+        .ok_or("region edit sample: the region is gone")?;
+    let per_tick = b.frames / (b.end - b.start).max(1) as f64;
+    b.src = b.src.min(0) - (f64::from(mpfree_transport::time::PPQ) * per_tick).round() as i64;
+    b.slip = "+1 beat".into();
+    Ok(state)
+}
+
+/// A song region's Edit card while its run is consolidated (phase 6.1.3,
+/// board 1b), from [`song_region_edit_state`]: Consolidate's line says
+/// how far it has got, 40 %, a line filling under it.
+pub fn song_region_consolidating_state() -> Result<TimeState, String> {
+    let mut state = song_region_edit_state()?;
+    let r = state
+        .region
+        .ok_or("consolidating sample: no region picked")?;
+    let (from, to) = crate::view::consolidate_span(&state.audio[0], r.index)
+        .ok_or("consolidating sample: the region is gone")?;
+    state.consolidating = Some(crate::view::RunNow {
+        track: r.track,
+        from,
+        to,
+        progress: 0.4,
+    });
+    Ok(state)
+}
+
+/// A song region's Edit card with Commit stretch ready (phase 6.1.4,
+/// board 1b), from [`song_region_tempo_state`]: the vocal's region on
+/// Stretch at 92 BPM, made at 120, so Commit stretch would keep it
+/// stretched to 92 as a new recording. The app opens the card on it.
+pub fn song_region_commit_state() -> Result<TimeState, String> {
+    song_region_tempo_state()
+}
+
+/// A song region's Tempo card once its stretch is committed and the tempo
+/// moved (phase 6.1.4, board 1b), from [`song_region_tempo_state`]: the
+/// vocal's region plays a take committed at 100 BPM from its original made
+/// at 120, the song now at 92, so From its length gives way to Stretch
+/// from the original. The app opens the card on it.
+pub fn song_region_committed_state() -> Result<TimeState, String> {
+    let mut state = song_region_tempo_state()?;
+    let r = state.region.ok_or("committed sample: no region picked")?;
+    let b = state.audio[0]
+        .blocks
+        .get_mut(r.index)
+        .ok_or("committed sample: the region is gone")?;
+    b.bpm = 100.0;
+    b.committed = Some(crate::song::Committed {
+        bpm: 120.0,
+        original: true,
+    });
+    Ok(state)
+}
+
 /// The Song view with blocks of audio clips (phase 2, step 2d, layout
 /// spec 4c, board E), from [`song_audio_state`]: on Guitar's lane after
 /// its recording, Riff (its first two bars as a clip, played twice from
@@ -1291,6 +1355,7 @@ pub fn song_audio_blocks_state() -> Result<TimeState, String> {
         take: r.take,
         src: r.src,
         frames: per_bar * bars as f64,
+        reverse: r.reverse,
     };
     let mut placements = state.placements.to_vec();
     let riff = placements.len();

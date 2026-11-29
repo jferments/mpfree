@@ -192,6 +192,9 @@ pub struct Made {
     pub tracks: AudioCopies,
     /// The sampler's Warps: copies kept, and copies on their way.
     pub warps: (usize, usize),
+    /// The looper's tempo copies (5d.4): loops playing one, and of those
+    /// the ones heard (not off or muted).
+    pub loops: (usize, usize),
 }
 
 impl Made {
@@ -398,10 +401,9 @@ pub fn made_audio(m: &Made) -> MadeAudio {
         share(
             "Looper: tempo copies",
             held(Cache::Looper),
-            if held(Cache::Looper) == 0 {
-                "none".to_string()
-            } else {
-                String::new()
+            match m.loops {
+                (0, _) if held(Cache::Looper) == 0 => "none".to_string(),
+                (n, heard) => format!("{} · {heard} playing", count(n, "loop", "loops")),
             },
             Tone::Accent2,
         ),
@@ -416,10 +418,15 @@ pub fn made_audio(m: &Made) -> MadeAudio {
     }
     // What is being made now: every cache's, and whose.
     let making: u64 = m.shares.iter().map(|s| s.1).sum();
-    let jobs = t.making + m.warps.1;
+    // The looper makes one at a time.
+    let looping = usize::from(m.shares[Cache::Looper as usize].1 > 0);
+    let jobs = t.making + m.warps.1 + looping;
     let mut whose = t.whose.clone();
     if m.warps.1 > 0 {
         whose.push(count(m.warps.1, "pad", "pads"));
+    }
+    if looping > 0 {
+        whose.push("a loop".to_string());
     }
     let now = match jobs {
         0 => "nothing".to_string(),
@@ -1438,6 +1445,7 @@ mod tests {
         let mut shares = [(0, 0); 4];
         shares[Cache::Tracks as usize] = (54_000_000, 6_000_000);
         shares[Cache::Warps as usize] = (22_000_000, 3_000_000);
+        shares[Cache::Looper as usize] = (4_000_000, 0);
         let made = Made {
             total: 200_000_000,
             shares,
@@ -1448,6 +1456,7 @@ mod tests {
                 whose: vec!["Vocal".into()],
             },
             warps: (9, 1),
+            loops: (2, 1),
         };
         let r = Readings {
             ram_pct: Some(41.0),
@@ -1460,9 +1469,9 @@ mod tests {
             ..Place::default()
         };
         let v = view(&Board::new(), &Watch::default(), &r, &mut place, t);
-        assert_eq!(v.systems[1].line, "41 % used · 1.1 GB free · copies 85 MB");
+        assert_eq!(v.systems[1].line, "41 % used · 1.1 GB free · copies 89 MB");
         let m = v.made.expect("Memory's card");
-        assert_eq!((m.used.as_str(), m.of.as_str()), ("85 MB", "of 200 MB"));
+        assert_eq!((m.used.as_str(), m.of.as_str()), ("89 MB", "of 200 MB"));
         let lines: Vec<(&str, &str, &str)> = m
             .shares
             .iter()
@@ -1477,11 +1486,19 @@ mod tests {
                     "12 copies · 3 playing"
                 ),
                 ("Sampler: Warps", "22 MB", "9 regions"),
-                ("Looper: tempo copies", "0 MB", "none"),
+                ("Looper: tempo copies", "4 MB", "2 loops · 1 playing"),
                 ("Being made now", "9 MB", "2 jobs: Vocal, 1 pad"),
             ]
         );
         assert!((m.shares[0].part - 0.27).abs() < 1e-6);
+        // A loop's copy under way is a job too.
+        let mut making = made.clone();
+        making.shares[Cache::Looper as usize].1 = 1_000_000;
+        let now = made_audio(&making).shares.pop().unwrap();
+        assert_eq!(
+            (now.size.as_str(), now.note.as_str()),
+            ("10 MB", "3 jobs: Vocal, 1 pad, a loop")
+        );
         // Nothing made: no words on Memory's line, each share none.
         let empty = Made {
             total: 200_000_000,

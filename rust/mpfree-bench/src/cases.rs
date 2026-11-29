@@ -5407,6 +5407,7 @@ fn audio_clips(rate: u32) -> Case {
             path: None,
             audio,
             varied: false,
+            stretched: None,
         };
         assert!(a.load_take(f).is_ok(), "a take loads");
     }
@@ -5426,6 +5427,7 @@ fn audio_clips(rate: u32) -> Case {
                 bpm: 0.0,
                 follow: Default::default(),
                 keep_pitch: false,
+                reverse: false,
             };
             let later = i64::from(rate) / 3;
             [

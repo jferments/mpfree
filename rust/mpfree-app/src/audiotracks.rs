@@ -56,31 +56,84 @@
 //! (phase 3b).
 
 use mpfree_audiotracks::copying::{ClipWant, CopyState};
-use mpfree_audiotracks::host::{AudioHost, CueAudio, ImportRefused, TakeWave, MAX_COLUMNS};
+use mpfree_audiotracks::host::{
+    AudioHost, CueAudio, ImportRefused, RenderFailure, RenderOutcome, RenderRefused, TakeWave,
+    MAX_COLUMNS,
+};
 use mpfree_audiotracks::save::{Saved, TrackFile};
 use mpfree_audiotracks::streaming::StreamConfig;
 use mpfree_audiotracks::{
     Answer, Change, ClipPlay, ClipRegion, Command, FollowTempo, Input, LoopPlay, LoopPlayer,
-    Monitor, Plays, RecordingId, Region, Retime, RetimeRefused, SongStep, TakeInfo, MAX_CHANGES,
-    MAX_CLIP_REGIONS, MAX_REGIONS, MAX_TAKES, MAX_TRACKS, PEAK_BLOCK,
+    Monitor, Plays, RecordingId, Region, Retime, RetimeRefused, Slip, SongStep, TakeInfo,
+    MAX_CHANGES, MAX_CLIP_REGIONS, MAX_REGIONS, MAX_TAKES, MAX_TRACKS, PEAK_BLOCK,
 };
 use mpfree_play::{AudioAnswer, AudioPlays};
 use mpfree_seq::{RecId, TrackId};
 use mpfree_stretch::sched::Priority;
 use mpfree_time_ui::song::{
-    audio_blocks, input_chip, take_lanes, AudioLane, ClipBlock, ClipPiece, MixFrom, MONITORS,
+    audio_blocks, input_chip, take_lanes, AudioLane, ClipBlock, ClipPiece, Committed, MixFrom,
+    MONITORS,
 };
 use mpfree_time_ui::view::{
-    audio_color, track_color, AudioAction, RegionId, StretchNow, TimeState, TransportInfo,
+    audio_color, track_color, AudioAction, RegionId, RunNow, StretchNow, TimeState, TransportInfo,
 };
 use mpfree_time_ui::widgets::CELL_WAVE;
 use mpfree_transport::{Block, TempoMap, Tick};
 use mpfree_ui::qlink::QLinkCard;
 
 use crate::mixing::MixHost;
-use crate::time::{AudioNeed, CopyNeed, CueKey};
+use crate::time::{AudioNeed, CopyNeed, CueKey, LoopNeed};
 use crate::PERIOD;
 use mpfree_fx::ids::mixer as mx;
+
+/// A run of engine track `track`'s song regions being consolidated
+/// (phase 6.1.3, [`AudioAction::Consolidate`]): song ticks `from..to`, and
+/// its bars in words for the line when it is done ("bars 5–12"). Or an
+/// audio clip's regions (`clip`, its Tools' Consolidate), on its ticks.
+/// With `stretch`, it is a region's stretch being committed instead
+/// (phase 6.1.4, Commit stretch): the host renders one at a time.
+struct Consolidating {
+    track: usize,
+    from: Tick,
+    to: Tick,
+    bars: String,
+    clip: Option<ClipRun>,
+    stretch: bool,
+}
+
+/// An audio clip being consolidated (phase 6.1.3, its Tools): its cell
+/// (project track by its lasting id), its lasting id (its cell shows the
+/// progress), its name, its audio as it was rendered from, its length,
+/// and how its one region will follow the tempo.
+/// For Commit stretch (phase 6.1.4), `made` is its region on the new
+/// recording to come (its `rec` set once it is in).
+struct ClipRun {
+    track: TrackId,
+    slot: usize,
+    id: u32,
+    name: String,
+    was: mpfree_seq::AudioClip,
+    length: Tick,
+    follow: mpfree_seq::FollowTempo,
+    keep_pitch: bool,
+    made: Option<mpfree_seq::ClipRegion>,
+}
+
+/// An audio clip consolidated (phase 6.1.3), for the app to put in its
+/// cell ([`TrackHost::take_clip_made`]): `now`, one region on the new
+/// recording `rec`, in place of `was`, as one edit UNDO takes back, only
+/// if the clip in cell `slot` of the project track `track` (by its
+/// lasting id) is still `was`; else `rec` is forgotten.
+/// `committed` says it is Commit stretch's (phase 6.1.4).
+pub struct ClipMade {
+    pub track: TrackId,
+    pub slot: usize,
+    pub name: String,
+    pub was: mpfree_seq::AudioClip,
+    pub now: mpfree_seq::AudioClip,
+    pub rec: RecId,
+    pub committed: bool,
+}
 
 /// Put in a cell under way ([`TrackHost::bring_to_cell`]): the sound
 /// copying in as a take of its own, for a clip in project track `track`.
@@ -288,6 +341,7 @@ const NO_CLIP_REGION: ClipRegion = ClipRegion {
     follow: FollowTempo::Off,
     keep_pitch: false,
     bpm: 0.0,
+    reverse: false,
 };
 
 /// A clip region's Follow tempo in the engine's words.
@@ -333,6 +387,8 @@ fn clip_region_of(r: &Region, rec: RecId, made_at: f64) -> mpfree_seq::ClipRegio
         },
         keep_pitch: r.keep_pitch && !none,
         bpm: if r.bpm == made_at { 0.0 } else { r.bpm },
+        slip: r.slip,
+        reverse: r.reverse,
     }
 }
 
@@ -390,6 +446,7 @@ fn clip_region_in(r: &mpfree_seq::ClipRegion) -> ClipRegion {
         follow: follow_in(r.follow),
         keep_pitch: r.keep_pitch,
         bpm: r.bpm,
+        reverse: r.reverse,
     }
 }
 
@@ -471,6 +528,9 @@ struct Waiting {
 struct CopyWaiting {
     key: CueKey,
     keys: Vec<mpfree_audiotracks::copies::CopyKey>,
+    /// The loops whose copies it needs too, by lasting id (5d.4d): the
+    /// looper says when each is ready ([`TrackHost::copy_answers`]).
+    loops: Vec<u128>,
     told: Option<bool>,
 }
 
@@ -556,6 +616,13 @@ pub struct TrackHost {
     pending: Option<Saved>,
     /// A line for the log from the open.
     note: Option<String>,
+    /// A run of song regions being consolidated (phase 6.1.3), and the
+    /// percent its progress last showed ([`TrackHost::take_render_line`]).
+    consolidating: Option<Consolidating>,
+    shown_pct: u8,
+    /// A clip consolidated, until the app puts it in its cell
+    /// ([`TrackHost::take_clip_made`]).
+    clip_made: Option<ClipMade>,
     /// What the open couldn't put back, for the screen
     /// ([`TrackHost::take_left_out`]).
     left_out: Option<String>,
@@ -672,6 +739,9 @@ impl TrackHost {
             clearing: false,
             pending: None,
             note: None,
+            consolidating: None,
+            shown_pct: 0,
+            clip_made: None,
             left_out: None,
             meter: [0.0; MAX_TRACKS],
             meter_shown: [0.0; MAX_TRACKS],
@@ -910,6 +980,16 @@ impl TrackHost {
         self.slots = slots;
         self.place = [None; MAX_TRACKS];
         self.changed = true;
+        self.tell_ids();
+    }
+
+    /// The host told which project track each engine track plays, so a
+    /// render's reads can name it (phase 6.1.3: Consolidate reads its
+    /// track). Does not allocate.
+    fn tell_ids(&mut self) {
+        for (s, id) in self.slots.0.iter().enumerate() {
+            self.host.set_track_id(s, id.0);
+        }
     }
 
     /// Each period, before [`TrackHost::period`]: the audio tracks of the
@@ -967,6 +1047,7 @@ impl TrackHost {
                     self.changed = true;
                 }
             }
+            self.tell_ids();
         }
         for s in 0..MAX_TRACKS {
             let quiet = self.slots.0[s].is_given()
@@ -1040,23 +1121,41 @@ impl TrackHost {
     /// the tempo at its line, and the keys each cue needs are kept to tell
     /// the engine when they are ready ([`TrackHost::copy_answers`]). A
     /// region whose copy has no key (its take not here, or past the speeds
-    /// a copy is made at) needs nothing.
-    pub fn hold_copies(&mut self, needs: &[CopyNeed], project: &mpfree_seq::Project) {
+    /// a copy is made at) needs nothing. A cue launching a loop's cell
+    /// needs its loop's copy too (`loops`, 5d.4d), which the looper makes;
+    /// one answer covers both.
+    pub fn hold_copies(
+        &mut self,
+        needs: &[CopyNeed],
+        loops: &[LoopNeed],
+        project: &mpfree_seq::Project,
+    ) {
         let mut wants: Vec<ClipWant> = Vec::new();
         let mut waits: Vec<CopyWaiting> = Vec::new();
         let mut seen: Vec<(CueKey, usize, usize)> = Vec::new();
+        let wait_for = |waits: &mut Vec<CopyWaiting>, key: CueKey| match waits
+            .iter()
+            .position(|w| w.key == key)
+        {
+            Some(i) => i,
+            None => {
+                waits.push(CopyWaiting {
+                    key,
+                    keys: Vec::new(),
+                    loops: Vec::new(),
+                    told: None,
+                });
+                waits.len() - 1
+            }
+        };
+        for l in loops {
+            let w = wait_for(&mut waits, l.cue);
+            if !waits[w].loops.contains(&l.id) {
+                waits[w].loops.push(l.id);
+            }
+        }
         for n in needs {
-            let w = match waits.iter().position(|w| w.key == n.cue) {
-                Some(i) => i,
-                None => {
-                    waits.push(CopyWaiting {
-                        key: n.cue,
-                        keys: Vec::new(),
-                        told: None,
-                    });
-                    waits.len() - 1
-                }
-            };
+            let w = wait_for(&mut waits, n.cue);
             if seen.contains(&(n.cue, n.track, n.slot)) {
                 continue;
             }
@@ -1094,7 +1193,7 @@ impl TrackHost {
             w.told = self
                 .copy_waits
                 .iter()
-                .find(|o| o.key == w.key && o.keys == w.keys)
+                .find(|o| o.key == w.key && o.keys == w.keys && o.loops == w.loops)
                 .and_then(|o| o.told);
         }
         self.copy_waits = waits;
@@ -1103,11 +1202,17 @@ impl TrackHost {
 
     /// Whether the copies each cue waiting for them needs are ready, for
     /// the time engine (`TimeHost::copies_ready`), told when it changes:
-    /// call it every look.
-    pub fn copy_answers(&mut self, mut f: impl FnMut(CueKey, bool)) {
+    /// call it every look. `loop_ready` says whether a loop's copy is
+    /// (by its lasting id; the looper's `LoopHost::loop_ready`, 5d.4d).
+    pub fn copy_answers(
+        &mut self,
+        loop_ready: impl Fn(u128) -> bool,
+        mut f: impl FnMut(CueKey, bool),
+    ) {
         let tracks = &self.host.tracks;
         for w in &mut self.copy_waits {
-            let ready = w.keys.iter().all(|k| tracks.has_copy(k));
+            let ready = w.keys.iter().all(|k| tracks.has_copy(k))
+                && w.loops.iter().all(|&id| loop_ready(id));
             if w.told != Some(ready) {
                 w.told = Some(ready);
                 f(w.key, ready);
@@ -2208,6 +2313,352 @@ impl TrackHost {
         self.note.take()
     }
 
+    /// While a run is consolidated (phase 6.1.3): the Song view (or the
+    /// clip's tools) shown again as its progress moves a percent, and once
+    /// it is done, the line saying what came of it. A clip's is put in its
+    /// cell first ([`TrackHost::take_clip_made`]), which says. A project
+    /// opening stops it with no line.
+    pub fn take_render_line(&mut self) -> Option<String> {
+        self.consolidating.as_ref()?;
+        let outcome = match self.host.render_outcome() {
+            Some(o) => o,
+            None if self.host.rendering() => {
+                let pct = (100.0 * self.host.render_progress().unwrap_or(0.0)) as u8;
+                if pct != self.shown_pct {
+                    self.shown_pct = pct;
+                    self.changed = true;
+                }
+                return None;
+            }
+            None => {
+                self.consolidating = None;
+                self.changed = true;
+                return None;
+            }
+        };
+        let c = self.consolidating.take()?;
+        self.changed = true;
+        let who = match &c.clip {
+            Some(k) => k.name.clone(),
+            None => self.who(c.track),
+        };
+        let line = match outcome {
+            RenderOutcome::Consolidated { song: true, .. } => format!(
+                "{who}: {} consolidated, one region on one recording (Undo takes it back)",
+                c.bars
+            ),
+            // A clip's: its one region on the new recording, for the app
+            // to put in its cell.
+            RenderOutcome::Consolidated {
+                song: false,
+                take,
+                rec,
+            } => {
+                let k = c.clip?;
+                let frames = self.host.tracks.take(take).map_or(0, |t| t.frames as i64);
+                let mut r = mpfree_seq::ClipRegion::new(0, k.length, RecId(rec.0), 0);
+                r.follow = k.follow;
+                r.keep_pitch = k.keep_pitch;
+                let now = mpfree_seq::AudioClip {
+                    regions: vec![r],
+                    bpm: k.was.bpm,
+                    gain: k.was.gain,
+                    last_frame: frames.max(1),
+                };
+                self.clip_made = Some(ClipMade {
+                    track: k.track,
+                    slot: k.slot,
+                    name: k.name,
+                    was: k.was,
+                    now,
+                    rec: RecId(rec.0),
+                    committed: false,
+                });
+                return None;
+            }
+            // Commit stretch's (6.1.4): on the song the region plays the
+            // new recording already; a clip's goes in its cell.
+            RenderOutcome::Stretched {
+                song: true, take, ..
+            } => {
+                let bpm = self.host.tracks.take(take).map_or(0.0, |t| t.bpm);
+                format!(
+                    "{who}: {} kept stretched to {} BPM, a new recording (Undo takes it back)",
+                    c.bars,
+                    mpfree_time_ui::view::tempo_short(bpm)
+                )
+            }
+            RenderOutcome::Stretched {
+                song: false,
+                take,
+                rec,
+            } => {
+                let k = c.clip?;
+                let frames = self.host.tracks.take(take).map_or(0, |t| t.frames as i64);
+                let r = mpfree_seq::ClipRegion {
+                    rec: RecId(rec.0),
+                    ..k.made?
+                };
+                let now = mpfree_seq::AudioClip {
+                    regions: vec![r],
+                    bpm: k.was.bpm,
+                    gain: k.was.gain,
+                    last_frame: frames.max(1),
+                };
+                self.clip_made = Some(ClipMade {
+                    track: k.track,
+                    slot: k.slot,
+                    name: k.name,
+                    was: k.was,
+                    now,
+                    rec: RecId(rec.0),
+                    committed: true,
+                });
+                return None;
+            }
+            RenderOutcome::Changed(d) if c.stretch => {
+                format!(
+                    "{who}: its stretch not committed: {}",
+                    d.changed_words(&who)
+                )
+            }
+            RenderOutcome::Failed(f) if c.stretch => {
+                format!("{who}: its stretch not committed: {}", failure_words(f))
+            }
+            RenderOutcome::Cancelled if c.stretch => format!("{who}: committing stopped"),
+            RenderOutcome::Changed(d) => {
+                format!("{who}: not consolidated: {}", d.changed_words(&who))
+            }
+            RenderOutcome::Failed(f) => {
+                format!("{who}: not consolidated: {}", failure_words(f))
+            }
+            RenderOutcome::Cancelled => format!("{who}: consolidating stopped"),
+            RenderOutcome::Committed { .. } => return None,
+        };
+        Some(line)
+    }
+
+    /// An audio clip consolidated (phase 6.1.3), once: for the app to put
+    /// in its cell, or to forget its recording if the clip changed.
+    pub fn take_clip_made(&mut self) -> Option<ClipMade> {
+        self.clip_made.take()
+    }
+
+    /// An audio clip's Tools' Consolidate (phase 6.1.3, board 1a): clip
+    /// `slot` of project track `track` in `project` rendered as one
+    /// recording, a moment, with its regions' gains, fades, slip and
+    /// reverse: at its own tempo when they follow the tempo (those made at
+    /// another fitted to it), else as it plays at `bpm`, the tempo now.
+    /// Once its take is in, [`TrackHost::take_clip_made`] has its clip of
+    /// one region. The line for the log, or why not. Allocates: for the
+    /// screen.
+    pub fn consolidate_clip(
+        &mut self,
+        project: &mpfree_seq::Project,
+        track: usize,
+        slot: usize,
+        bpm: f64,
+    ) -> Result<String, String> {
+        let t = project.tracks.get(track).ok_or("that track is gone")?;
+        let c = project
+            .clip(track, slot)
+            .filter(|c| c.audio.is_some())
+            .ok_or("that cell holds no audio clip")?;
+        let a = c.audio.as_ref().ok_or("that cell holds no audio clip")?;
+        let name = c.name.clone();
+        if self.host.rendering() {
+            return Err(format!(
+                "{name}: another render is under way: one at a time"
+            ));
+        }
+        let engine = self
+            .slots
+            .slot_of(t.id)
+            .ok_or_else(|| format!("{name}: its track isn't ready yet"))?;
+        let regions: Vec<ClipRegion> = a.regions.iter().map(clip_region_in).collect();
+        let follows = a
+            .regions
+            .iter()
+            .any(|r| r.follow != mpfree_seq::FollowTempo::Off);
+        let at = if follows { a.bpm } else { bpm };
+        let mut h = Fnv::new();
+        for r in &a.regions {
+            h.add(r.start as u64);
+            h.add(r.end as u64);
+            h.add(r.rec.0 as u64);
+            h.add((r.rec.0 >> 64) as u64);
+            h.add(r.src as u64);
+        }
+        let (job, desc) = self
+            .host
+            .consolidate_clip(engine, &regions, c.length, at, a.last_frame, c.id.0, h.0)
+            .map_err(|why| format!("{name}: can't consolidate: {}", why.words()))?;
+        let made = job.made;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.host
+            .consolidate(job, desc, secs)
+            .map_err(|why| format!("{name}: can't consolidate: {}", refused_words(why)))?;
+        let n = a.regions.len();
+        let line = match n {
+            1 => format!("{name}: consolidating, a moment"),
+            n => format!("{name}: consolidating its {n} regions, a moment"),
+        };
+        self.consolidating = Some(Consolidating {
+            track: engine,
+            from: 0,
+            to: c.length,
+            bars: String::new(),
+            clip: Some(ClipRun {
+                track: t.id,
+                slot,
+                id: c.id.0,
+                name,
+                was: a.clone(),
+                length: c.length,
+                follow: follow_out(made.follow),
+                keep_pitch: made.keep_pitch,
+                made: None,
+            }),
+            stretch: false,
+        });
+        self.shown_pct = 0;
+        self.changed = true;
+        Ok(line)
+    }
+
+    /// An audio clip's Tools' Commit stretch (phase 6.1.4): clip `slot` of
+    /// project track `track` in `project`, of one region on Stretch,
+    /// rendered as it plays at `bpm`, the tempo now, a moment: a new
+    /// recording made at that tempo, which its region then plays from the
+    /// same place, sounding the same. Once its take is in,
+    /// [`TrackHost::take_clip_made`] has its clip. The line for the log,
+    /// or why not. Allocates: for the screen.
+    pub fn commit_clip(
+        &mut self,
+        project: &mpfree_seq::Project,
+        track: usize,
+        slot: usize,
+        bpm: f64,
+    ) -> Result<String, String> {
+        let t = project.tracks.get(track).ok_or("that track is gone")?;
+        let c = project
+            .clip(track, slot)
+            .filter(|c| c.audio.is_some())
+            .ok_or("that cell holds no audio clip")?;
+        let a = c.audio.as_ref().ok_or("that cell holds no audio clip")?;
+        let name = c.name.clone();
+        let [one] = a.regions.as_slice() else {
+            return Err(format!("{name}: consolidate it first (Tools)"));
+        };
+        if self.host.rendering() {
+            return Err(format!(
+                "{name}: another render is under way: one at a time"
+            ));
+        }
+        let engine = self
+            .slots
+            .slot_of(t.id)
+            .ok_or_else(|| format!("{name}: its track isn't ready yet"))?;
+        let regions = [clip_region_in(one)];
+        let mut h = Fnv::new();
+        h.add(one.start as u64);
+        h.add(one.end as u64);
+        h.add(one.rec.0 as u64);
+        h.add((one.rec.0 >> 64) as u64);
+        h.add(one.src as u64);
+        let (job, desc) = self
+            .host
+            .clip_stretch_job(engine, &regions, c.length, a.last_frame, bpm, c.id.0, h.0)
+            .map_err(|why| format!("{name}: can't commit its stretch: {}", why.words()))?;
+        // Its region to come, on the new recording: where the copy has the
+        // clip's start, made at `bpm`; its slip kept in the new frames, so
+        // Stretch from the original brings it back.
+        let m = job.made;
+        let made = mpfree_seq::ClipRegion {
+            src: m.src,
+            phase: m.phase,
+            bpm: m.bpm,
+            slip: one.slip / job.stretched.speed,
+            reverse: false,
+            ..*one
+        };
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.host
+            .commit_stretch(job, desc, secs)
+            .map_err(|why| format!("{name}: can't commit its stretch: {}", refused_words(why)))?;
+        let line = format!(
+            "{name}: keeping it stretched to {} BPM, a moment",
+            mpfree_time_ui::view::tempo_short(bpm)
+        );
+        self.consolidating = Some(Consolidating {
+            track: engine,
+            from: 0,
+            to: c.length,
+            bars: String::new(),
+            clip: Some(ClipRun {
+                track: t.id,
+                slot,
+                id: c.id.0,
+                name,
+                was: a.clone(),
+                length: c.length,
+                follow: one.follow,
+                keep_pitch: one.keep_pitch,
+                made: Some(made),
+            }),
+            stretch: true,
+        });
+        self.shown_pct = 0;
+        self.changed = true;
+        Ok(line)
+    }
+
+    /// An audio clip's Tools' Stretch from the original (phase 6.1.4):
+    /// clip `a`, of one region on a take Commit stretch made, put back on
+    /// the original recording with the stretch, from the same audio
+    /// ([`mpfree_audiotracks::Stretched::back`]), at the original's
+    /// made-at tempo (0, its recording's, where that is the original's
+    /// own) and direction, its ring as far into the original as it rang
+    /// into the committed take. Refused, nothing changed, for a clip of
+    /// several regions, one played backwards (its frames are the committed
+    /// take's turned round), or one whose original isn't here.
+    pub fn unstretch_clip(&self, a: &mut mpfree_seq::AudioClip) -> Result<f64, &'static str> {
+        let tr = &self.host.tracks;
+        let [r] = a.regions.as_mut_slice() else {
+            return Err("consolidate it first (Tools)");
+        };
+        if r.reverse {
+            return Err("it plays backwards: turn Reverse off first");
+        }
+        let st = tr
+            .take_of(RecordingId(r.rec.0))
+            .and_then(|id| tr.take(id))
+            .and_then(|t| t.stretched)
+            .ok_or("its stretch isn't committed")?;
+        let orig = tr
+            .take_of(st.from)
+            .and_then(|id| tr.take(id))
+            .filter(|t| !t.recording)
+            .ok_or("its original recording isn't here")?;
+        let (src, phase, slip) = st.back(r.src, r.phase, r.slip);
+        r.rec = RecId(st.from.0);
+        r.src = src;
+        r.phase = phase;
+        r.slip = slip;
+        r.reverse = st.reverse;
+        r.bpm = if !orig.varied && orig.bpm == st.bpm {
+            0.0
+        } else {
+            st.bpm
+        };
+        a.last_frame = st.original(a.last_frame as f64).round() as i64;
+        Ok(st.bpm)
+    }
+
     /// What the open couldn't put back (takes or tracks with no room), a
     /// few words for the screen, once: the project isn't saved over.
     pub fn take_left_out(&mut self) -> Option<String> {
@@ -2484,6 +2935,9 @@ impl TrackHost {
                     // card's line).
                     for (b, r) in blocks.iter_mut().zip(tr.regions(t)) {
                         b.copy = self.host.song_copy_state(r, map);
+                        // Its take playing from its file (6.1.2): its Edit
+                        // card says Reverse can't turn it.
+                        b.on_file = !tr.in_memory(r.take);
                     }
                     blocks
                 },
@@ -2497,6 +2951,19 @@ impl TrackHost {
             })
             .collect();
         st.waves = self.waves.clone();
+        let run_now = |stretch: bool| {
+            self.consolidating
+                .as_ref()
+                .filter(|c| c.clip.is_none() && c.stretch == stretch)
+                .map(|c| RunNow {
+                    track: c.track,
+                    from: c.from,
+                    to: c.to,
+                    progress: self.host.render_progress().unwrap_or(0.9),
+                })
+        };
+        st.consolidating = run_now(false);
+        st.committing = run_now(true);
         st.audio_panel = self.panel;
         st.audio_takes = self.takes_open;
         st.audio_free = (!st.audio.is_empty()).then(|| {
@@ -2670,6 +3137,55 @@ impl TrackHost {
                     })
                     .collect();
                 info.copy = self.clip_copy_state(c, bpm);
+                // Its Slip and Reverse rows (6.1): the reading, and why
+                // Reverse can't turn it (several regions, or a take
+                // playing from its file).
+                info.slip = self.clip_slip_words(a, bpm).unwrap_or_default();
+                info.reverse = a.regions.first().is_some_and(|r| r.reverse);
+                info.no_reverse = if a.regions.len() != 1 {
+                    Some("Consolidate it first (Tools)".to_string())
+                } else {
+                    let on_file = a
+                        .regions
+                        .first()
+                        .and_then(|r| self.played(r))
+                        .is_some_and(|r| !tr.in_memory(r.take));
+                    on_file.then(|| REVERSE_ON_FILE.to_string())
+                };
+                // Its Tools' Consolidate (6.1.3): whether a take it plays
+                // is on its file, and how far it has got while it runs.
+                info.on_file = a
+                    .regions
+                    .iter()
+                    .filter_map(|r| self.played(r))
+                    .any(|r| !tr.in_memory(r.take));
+                let running = |stretch: bool| {
+                    self.consolidating
+                        .as_ref()
+                        .filter(|k| k.stretch == stretch)
+                        .and_then(|k| k.clip.as_ref())
+                        .filter(|k| k.id == c.id.0)
+                        .map(|_| self.host.render_progress().unwrap_or(0.9))
+                };
+                info.consolidating = running(false);
+                // Its Tools' Commit stretch and Stretch from the original
+                // (6.1.4): how far while it runs, and its one region's take
+                // a committed stretch.
+                info.committing = running(true);
+                info.committed = match a.regions.as_slice() {
+                    [r] => tr
+                        .take_of(RecordingId(r.rec.0))
+                        .and_then(|id| tr.take(id))
+                        .and_then(|t| t.stretched)
+                        .map(|s| Committed {
+                            bpm: s.bpm,
+                            original: tr
+                                .take_of(s.from)
+                                .and_then(|id| tr.take(id))
+                                .is_some_and(|t| !t.recording),
+                        }),
+                    _ => None,
+                };
                 // Playing on Stretch: as made, Repitch for want of its
                 // copy, or drifting on Keep pitch (phase 5c.2).
                 let now = at.map(|s| tr.on_stretch(s, c.id.0)).unwrap_or_default();
@@ -2822,6 +3338,7 @@ impl TrackHost {
                         // Its recording's frames under it: along the song,
                         // or following the tempo at its own.
                         frames: er.src_pos(map, from, to, self.rate) - f64::from(r.phase),
+                        reverse: r.reverse,
                     })
                 })
                 .collect();
@@ -2858,7 +3375,73 @@ impl TrackHost {
             follow: follow_in(r.follow),
             keep_pitch: r.keep_pitch,
             bpm: if r.bpm == 0.0 { made_at } else { r.bpm },
+            slip: r.slip,
+            reverse: r.reverse,
         })
+    }
+
+    /// Slip clip `a`'s audio by `by` (phase 6.1, the clip card's Slip
+    /// row): every region the same musical amount, each through its own
+    /// mapping, at the tempo its audio was made at when it follows the
+    /// tempo, else at `bpm`, the tempo playing (a clip plays at the tempo
+    /// now). Their places, lengths and fades stay. False, nothing
+    /// changed, when a region's take isn't here.
+    pub fn slip_clip(&self, a: &mut mpfree_seq::AudioClip, by: Slip, bpm: f64) -> bool {
+        let Some(map) = TempoMap::constant(bpm) else {
+            return false;
+        };
+        let Some(d) = a
+            .regions
+            .iter()
+            .map(|r| {
+                let d = self.played(r)?.slip_frames(by, &map, self.rate);
+                d.is_finite().then_some(d)
+            })
+            .collect::<Option<Vec<f64>>>()
+        else {
+            return false;
+        };
+        for (r, d) in a.regions.iter_mut().zip(d) {
+            r.slip_by(d);
+        }
+        true
+    }
+
+    /// Play clip `a` backwards, or forwards again (phase 6.1, the clip
+    /// card's Reverse row), at `bpm`, the tempo playing: its one region
+    /// turned about its frames at that tempo, and its ring, past its end,
+    /// as long as it was. Refused, nothing changed, for a clip of several
+    /// regions (which can't reverse as one), a take that isn't here, or
+    /// one playing from its file.
+    pub fn reverse_clip(
+        &self,
+        a: &mut mpfree_seq::AudioClip,
+        bpm: f64,
+    ) -> Result<(), &'static str> {
+        if a.regions.len() != 1 {
+            return Err("Consolidate it first (Tools)");
+        }
+        let map = TempoMap::constant(bpm).ok_or("MPFree doesn't play at that tempo")?;
+        let er = self
+            .played(&a.regions[0])
+            .ok_or("its recording isn't here")?;
+        if !self.host.tracks.in_memory(er.take) {
+            return Err(REVERSE_ON_FILE);
+        }
+        let n = er.span(&map, self.rate);
+        let r = &mut a.regions[0];
+        let ring = a.last_frame - (r.src + n);
+        r.reverse_about(n);
+        a.last_frame = r.src + n + ring;
+        Ok(())
+    }
+
+    /// Clip `a`'s Slip row at `bpm`, the tempo playing: its first
+    /// region's reading, as its regions slip together ("+1 beat",
+    /// "–3/16", "+12 ms", "0").
+    pub fn clip_slip_words(&self, a: &mpfree_seq::AudioClip, bpm: f64) -> Option<String> {
+        let map = TempoMap::constant(bpm)?;
+        Some(self.played(a.regions.first()?)?.slip_words(&map, self.rate))
     }
 
     /// An audio clip's small wave over one pass of `length` clip ticks
@@ -2889,6 +3472,9 @@ impl TrackHost {
                 let per_tick = er.per_tick(self.rate).unwrap_or(per_tick);
                 let f0 = r.src as f64 + (a0 - r.start as f64) * per_tick;
                 let f1 = r.src as f64 + (a1 - r.start as f64) * per_tick;
+                // Played backwards (phase 6.1): its frames `f0..f1` are its
+                // take's `-f1..-f0`.
+                let (f0, f1) = if r.reverse { (-f1, -f0) } else { (f0, f1) };
                 let fpc = w.frames_per_column.max(1) as f64;
                 let (k0, k1) = (
                     (f0.max(0.0) / fpc) as usize,
@@ -3118,6 +3704,178 @@ impl TrackHost {
                 format!(
                     "{}: region's tempo {said} (Undo takes it back)",
                     self.who(r.track)
+                )
+            }
+            // Slip (phase 6.1): a step of the region edits', its ticks
+            // through the region's own mapping on the map the edit will
+            // see; the line says where it is then.
+            AudioAction::Slip {
+                region: r,
+                steps,
+                fine,
+            } => {
+                let mut reg = region(tr, r)?;
+                let by = if fine {
+                    Slip::Ms(f64::from(steps))
+                } else {
+                    Slip::Ticks(i64::from(steps) * GRID)
+                };
+                let map = *tr.tempo_map();
+                let d = reg.slip_frames(by, &map, self.rate);
+                if steps == 0 || !d.is_finite() || d == 0.0 {
+                    return Err("nothing to slip".into());
+                }
+                self.send(Command::Slip {
+                    track: r.track,
+                    at: reg.start,
+                    by,
+                })?;
+                reg.slip_by(d);
+                format!(
+                    "{}: Slip {} (Undo takes it back)",
+                    self.who(r.track),
+                    reg.slip_words(&map, self.rate)
+                )
+            }
+            // A drag along the region with its Edit card's Slip row picked
+            // (phase 6.1, board 6a): a slip by whole 16ths, or with SHIFT
+            // the region moved, off the grid, as SHIFT + drag moves it.
+            AudioAction::SlipDrag {
+                region,
+                steps,
+                to,
+                fine,
+            } => {
+                let a = if fine {
+                    AudioAction::Move {
+                        region,
+                        to,
+                        fine: true,
+                    }
+                } else {
+                    AudioAction::Slip {
+                        region,
+                        steps,
+                        fine: false,
+                    }
+                };
+                return self.action(a, t, line_open);
+            }
+            // Reverse (phase 6.1): a step of the region edits', at once,
+            // as it reads its take backwards from memory.
+            AudioAction::Reverse(r) => {
+                let reg = region(tr, r)?;
+                if !tr.in_memory(reg.take) {
+                    return Err(REVERSE_ON_FILE.into());
+                }
+                self.send(Command::Reverse {
+                    track: r.track,
+                    at: reg.start,
+                })?;
+                let now = if reg.reverse { "Off" } else { "On" };
+                format!("{}: Reverse {now} (Undo takes it back)", self.who(r.track))
+            }
+            // Consolidate (phase 6.1.3, board 1b): the region and every
+            // region touching it rendered as one recording, a moment; its
+            // region goes in where the run was as one region edit
+            // ([`TrackHost::take_render_line`] says when).
+            AudioAction::Consolidate(r) => {
+                region(tr, r)?;
+                if self.host.rendering() {
+                    return Err("another render is under way: one at a time".into());
+                }
+                let (from, to) = run_span(tr.regions(r.track), r.index);
+                let (job, desc) = self
+                    .host
+                    .consolidate_run(r.track, from, to)
+                    .map_err(|why| {
+                        format!("{}: can't consolidate: {}", self.who(r.track), why.words())
+                    })?;
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                self.host.consolidate(job, desc, at).map_err(|why| {
+                    format!(
+                        "{}: can't consolidate: {}",
+                        self.who(r.track),
+                        refused_words(why)
+                    )
+                })?;
+                let bars = bars_words(from, to, self.time_sig);
+                let line = format!("{}: consolidating {bars}, a moment", self.who(r.track));
+                self.consolidating = Some(Consolidating {
+                    track: r.track,
+                    from,
+                    to,
+                    bars,
+                    clip: None,
+                    stretch: false,
+                });
+                self.shown_pct = 0;
+                self.changed = true;
+                line
+            }
+            // Commit stretch (phase 6.1.4, board 1b): the region on Stretch
+            // rendered as it plays at the tempo now, a moment; it plays the
+            // new recording as one region edit
+            // ([`TrackHost::take_render_line`] says when).
+            AudioAction::CommitStretch(r) => {
+                let reg = region(tr, r)?;
+                if self.host.rendering() {
+                    return Err("another render is under way: one at a time".into());
+                }
+                let who = self.who(r.track);
+                let (job, desc) = self
+                    .host
+                    .stretch_job(r.track, reg.start)
+                    .map_err(|why| format!("{who}: can't commit its stretch: {}", why.words()))?;
+                let bpm = job.made.bpm;
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                self.host.commit_stretch(job, desc, at).map_err(|why| {
+                    format!("{who}: can't commit its stretch: {}", refused_words(why))
+                })?;
+                let bars = bars_words(reg.start, reg.end, self.time_sig);
+                let line = format!(
+                    "{who}: keeping {bars} stretched to {} BPM, a moment",
+                    mpfree_time_ui::view::tempo_short(bpm)
+                );
+                self.consolidating = Some(Consolidating {
+                    track: r.track,
+                    from: reg.start,
+                    to: reg.end,
+                    bars,
+                    clip: None,
+                    stretch: true,
+                });
+                self.shown_pct = 0;
+                self.changed = true;
+                line
+            }
+            // Stretch from the original (phase 6.1.4): the region on a
+            // committed stretch back on its original with the stretch, at
+            // once, one region edit.
+            AudioAction::Unstretch(r) => {
+                let reg = region(tr, r)?;
+                if reg.reverse {
+                    return Err("it plays backwards: turn Reverse off first".into());
+                }
+                let st = tr
+                    .take(reg.take)
+                    .and_then(|t| t.stretched)
+                    .ok_or("its stretch isn't committed")?;
+                if tr.take_of(st.from).is_none() {
+                    return Err("its original recording isn't here".into());
+                }
+                self.send(Command::Unstretch {
+                    track: r.track,
+                    at: reg.start,
+                })?;
+                format!(
+                    "{}: back on its original, made at {} BPM, with the stretch (Undo takes it back)",
+                    self.who(r.track),
+                    mpfree_time_ui::view::tempo_short(st.bpm)
                 )
             }
             AudioAction::Fades(r) => {
@@ -3814,10 +4572,72 @@ pub fn audio_knobs(st: &TimeState) -> Option<AudioKnobs> {
     })
 }
 
+/// Why Reverse is refused for a take playing from its file (phase 6.1):
+/// it is read backwards only from memory.
+const REVERSE_ON_FILE: &str = "Reverse needs its take in memory, and it plays from its file";
+
 /// The rate the cards turn frames into milliseconds at (the app's).
 const RATE_FOR_TEXT: f64 = crate::RATE as f64;
 
 /// Region `r` as the tracks have it now.
+/// The run Consolidate joins from region `index` (phase 6.1.3, as the
+/// Edit card says, `view::consolidate_run`): it and every region touching
+/// it, end to start, as song ticks.
+fn run_span(regions: &[Region], index: usize) -> (Tick, Tick) {
+    let (mut first, mut last) = (index, index);
+    while first > 0 && regions[first - 1].end == regions[first].start {
+        first -= 1;
+    }
+    while last + 1 < regions.len() && regions[last].end == regions[last + 1].start {
+        last += 1;
+    }
+    (regions[first].start, regions[last].end)
+}
+
+/// Song ticks `from..to` as bars: "bar 5", "bars 5–12".
+fn bars_words(from: Tick, to: Tick, meter: mpfree_transport::time::Meter) -> String {
+    let bar = meter.bar_ticks().max(1);
+    let (a, z) = (
+        from.div_euclid(bar) + 1,
+        (to - 1).max(from).div_euclid(bar) + 1,
+    );
+    if a == z {
+        format!("bar {a}")
+    } else {
+        format!("bars {a}\u{2013}{z}")
+    }
+}
+
+/// Why a render didn't start, in a musician's words.
+fn refused_words(why: RenderRefused) -> String {
+    match why {
+        RenderRefused::Busy => "another render is under way".into(),
+        RenderRefused::NoWorker => "MPFree's background worker isn't running".into(),
+        RenderRefused::Recording => "a take it plays is still recording".into(),
+        RenderRefused::OnFile => "a take it plays is on its file".into(),
+        RenderRefused::NotHere => "a take it plays isn't here".into(),
+        RenderRefused::Changed(_) => "it changed as it started; try again".into(),
+        RenderRefused::Reads => "its track isn't ready yet".into(),
+        RenderRefused::Bad(w) => w.into(),
+        RenderRefused::NotOnWorker | RenderRefused::Part => "it can't be rendered here".into(),
+    }
+}
+
+/// Why a render made nothing, in a musician's words.
+fn failure_words(f: RenderFailure) -> &'static str {
+    match f {
+        RenderFailure::NoWorkFolder => "recording to files is off, so there's nowhere to write it",
+        RenderFailure::Full => "the drive is full",
+        RenderFailure::Write => "its file couldn't be written",
+        RenderFailure::NoMemory => "there was no memory to make it",
+        RenderFailure::Read => "a take it plays couldn't be read",
+        RenderFailure::NoRoom => "there's no room for another take",
+        RenderFailure::NothingPlaysIt => "nothing plays it any more",
+        RenderFailure::Tempo => "the song's tempo changed while it was made",
+        RenderFailure::Stretch => "its stretch couldn't be made",
+    }
+}
+
 fn region(
     tr: &mpfree_audiotracks::AudioTracks,
     r: RegionId,
@@ -4607,9 +5427,9 @@ mod tests {
             region: 0,
             bpm: 90.0,
         };
-        r.h.hold_copies(&[need], &r.project);
+        r.h.hold_copies(&[need], &[], &r.project);
         let mut told = Vec::new();
-        r.h.copy_answers(|k, ok| told.push((k, ok)));
+        r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
         assert_eq!(told, vec![(key, false)], "not ready yet");
         r.command(T::TempoNow(90.0));
         let t0 = Instant::now();
@@ -4617,10 +5437,10 @@ mod tests {
             let c = r.h.host.copy_counts();
             assert!(t0.elapsed() < Duration::from_secs(30), "{c:?}");
             r.period();
-            r.h.copy_answers(|k, ok| told.push((k, ok)));
+            r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
             std::thread::sleep(Duration::from_micros(200));
         }
-        r.h.copy_answers(|k, ok| told.push((k, ok)));
+        r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
         assert_eq!(
             told,
             vec![(key, false), (key, true)],
@@ -4629,8 +5449,8 @@ mod tests {
         let v: Vec<_> = r.h.host.tracks.copies().collect();
         assert_eq!(f64::from_bits(v[0].key.tempo), 90.0);
         // Its cue gone, nothing more is said of it.
-        r.h.hold_copies(&[], &r.project);
-        r.h.copy_answers(|k, ok| told.push((k, ok)));
+        r.h.hold_copies(&[], &[], &r.project);
+        r.h.copy_answers(|_| true, |k, ok| told.push((k, ok)));
         assert_eq!(told.len(), 2);
     }
 
@@ -5354,6 +6174,384 @@ mod tests {
         assert_eq!(r.h.host.tracks.regions(0)[0], first);
     }
 
+    /// Slip (phase 6.1): a region edit by 16ths or, SHIFT held, by ms,
+    /// the line saying where it is then, each step one Undo; a clip's
+    /// slip moves its regions the same musical amount, each by its own
+    /// mapping.
+    #[test]
+    fn a_slip_is_a_region_edit_and_a_clips_regions_slip_the_same_musical_amount() {
+        let mut r = Rig::with(3);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        let reg = RegionId { track: 0, index: 0 };
+        let first = r.h.host.tracks.regions(0)[0];
+        let slip = |r: &mut Rig, steps, fine| {
+            let a = AudioAction::Slip {
+                region: reg,
+                steps,
+                fine,
+            };
+            let line = r.h.action(a, &r.info(), true);
+            r.periods(2);
+            line
+        };
+        // Four 16ths later: a beat, 22 050 frames at 120 BPM; the region
+        // stays where it was.
+        assert_eq!(
+            slip(&mut r, 4, false).unwrap(),
+            "Vocal: Slip +1 beat (Undo takes it back)"
+        );
+        let now = r.h.host.tracks.regions(0)[0];
+        assert_eq!(
+            (now.start, now.end, now.src, now.slip),
+            (first.start, first.end, first.src - 22_050, 22_050.0)
+        );
+        assert_eq!(
+            slip(&mut r, -12, true).unwrap(),
+            "Vocal: Slip +488 ms (Undo takes it back)"
+        );
+        assert!(slip(&mut r, 0, false).is_err(), "nothing to slip");
+        for _ in 0..2 {
+            r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+            r.periods(2);
+        }
+        assert_eq!(r.h.host.tracks.regions(0)[0], first);
+        // The Edit card's drag (6.1 screens): a slip by its 16ths, and
+        // with SHIFT the region moved as a drag moves it.
+        let drag = |r: &mut Rig, fine| {
+            let a = AudioAction::SlipDrag {
+                region: reg,
+                steps: 4,
+                to: first.start + 960 + 7,
+                fine,
+            };
+            let line = r.h.action(a, &r.info(), true);
+            r.periods(2);
+            line
+        };
+        assert_eq!(
+            drag(&mut r, false).unwrap(),
+            "Vocal: Slip +1 beat (Undo takes it back)"
+        );
+        let now = r.h.host.tracks.regions(0)[0];
+        assert_eq!((now.start, now.src), (first.start, first.src - 22_050));
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert!(drag(&mut r, true).unwrap().contains("region moved to"));
+        let now = r.h.host.tracks.regions(0)[0];
+        assert_eq!((now.start, now.src), (first.start + 967, first.src));
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert_eq!(r.h.host.tracks.regions(0)[0], first);
+
+        // A clip of the take made at 120 BPM (its take's) and at 90, both
+        // on Repitch: a beat is 22 050 frames of one, 29 400 of the other.
+        let k = r.h.host.tracks.takes().next().expect("a take");
+        let rec = RecId(k.rec.0);
+        let mut a = mpfree_seq::AudioClip::of(rec, 0, k.frames as i64, 3840, 120.0);
+        a.regions[0].end = 1920;
+        let mut second = mpfree_seq::ClipRegion::new(1920, 3840, rec, 1000);
+        second.bpm = 90.0;
+        a.regions.push(second);
+        a.set_follow(mpfree_seq::FollowTempo::Repitch, false);
+        assert!(r.h.slip_clip(&mut a, Slip::Ticks(960), 100.0));
+        let (x, y) = (a.regions[0], a.regions[1]);
+        assert_eq!((x.src, x.slip), (-22_050, 22_050.0));
+        assert_eq!((y.src, y.slip), (1000 - 29_400, 29_400.0));
+        assert_eq!((x.start, x.end, y.start, y.end), (0, 1920, 1920, 3840));
+        assert_eq!(r.h.clip_slip_words(&a, 100.0).as_deref(), Some("+1 beat"));
+        // Off, a beat is the tempo playing's: 29 400 frames at 90 BPM.
+        a.set_follow(mpfree_seq::FollowTempo::Off, false);
+        assert!(r.h.slip_clip(&mut a, Slip::Ticks(-960), 90.0));
+        assert_eq!((a.regions[0].slip, a.regions[1].slip), (-7_350.0, 0.0));
+        assert_eq!(
+            r.h.clip_slip_words(&a, 90.0).as_deref(),
+            Some("\u{2013}1/16")
+        );
+        // A region whose take isn't here: nothing changes.
+        a.regions[1].rec = RecId(12_345);
+        let gone = a.clone();
+        assert!(!r.h.slip_clip(&mut a, Slip::Ms(5.0), 90.0));
+        assert_eq!(a, gone);
+    }
+
+    /// Reverse (phase 6.1): a region edit, at once, the line saying it is
+    /// On or Off, one Undo taking it back; a clip of one region turns
+    /// round with its ring, and back exactly; a clip of several is
+    /// refused.
+    #[test]
+    fn a_reverse_is_a_region_edit_and_a_one_region_clip_turns_round() {
+        let mut r = Rig::with(3);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        let reg = RegionId { track: 0, index: 0 };
+        let first = r.h.host.tracks.regions(0)[0];
+        let reverse = |r: &mut Rig| {
+            let line = r.h.action(AudioAction::Reverse(reg), &r.info(), true);
+            r.periods(2);
+            line.unwrap()
+        };
+        assert_eq!(reverse(&mut r), "Vocal: Reverse On (Undo takes it back)");
+        let now = r.h.host.tracks.regions(0)[0];
+        assert!(now.reverse);
+        assert_eq!((now.start, now.end), (first.start, first.end));
+        assert_eq!(reverse(&mut r), "Vocal: Reverse Off (Undo takes it back)");
+        assert_eq!(r.h.host.tracks.regions(0)[0], first);
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert!(r.h.host.tracks.regions(0)[0].reverse);
+
+        // A clip of the take: its one region turned round at the tempo
+        // playing, its ring as long, and back exactly.
+        let k = r.h.host.tracks.takes().next().expect("a take");
+        let rec = RecId(k.rec.0);
+        let mut a = mpfree_seq::AudioClip::of(rec, 0, k.frames as i64, 3840, 120.0);
+        a.regions[0].end = 1920;
+        a.last_frame = 30_000;
+        let before = a.clone();
+        assert_eq!(r.h.reverse_clip(&mut a, 120.0), Ok(()));
+        // Half a bar at 120 BPM is 44 100 frames at 44.1 kHz.
+        let x = a.regions[0];
+        assert!(x.reverse);
+        assert_eq!((x.src, a.last_frame), (-44_100, -44_100 + 30_000));
+        assert_eq!(r.h.reverse_clip(&mut a, 120.0), Ok(()));
+        assert_eq!(a, before);
+        a.regions
+            .push(mpfree_seq::ClipRegion::new(1920, 3840, rec, 1000));
+        assert_eq!(
+            r.h.reverse_clip(&mut a, 120.0),
+            Err("Consolidate it first (Tools)")
+        );
+        a.regions.truncate(1);
+        a.regions[0].rec = RecId(12_345);
+        assert!(r.h.reverse_clip(&mut a, 120.0).is_err());
+    }
+
+    /// Phase 6.1.3: the Edit card's Consolidate. The region and the one
+    /// touching it (Split in two) render as one recording, a moment, the
+    /// Song view showing how far; then one region plays where they were,
+    /// a line says so, and one UNDO brings the two back.
+    #[test]
+    fn a_song_run_consolidates_into_one_region_and_one_undo_brings_it_back() {
+        let dir =
+            std::env::temp_dir().join(format!("mpfree-th-consolidate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = Rig::with(1);
+        r.h.record_to(dir.clone());
+        r.periods(2);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 2 * 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.live = false;
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        // Split at bar 2: a run of two regions of one take.
+        r.command(T::Locate(3840));
+        r.periods(2);
+        let reg = RegionId { track: 0, index: 0 };
+        r.h.action(AudioAction::Split(reg), &r.info(), true)
+            .unwrap();
+        r.periods(2);
+        let two = r.h.host.tracks.regions(0).to_vec();
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert_eq!(run_span(&two, 1), (two[0].start, two[1].end));
+        let st = r.state();
+        let (words, why) = mpfree_time_ui::view::consolidate_words(&st, reg);
+        assert_eq!(
+            (words.as_str(), why),
+            ("Bars 1\u{2013}2: take 1's 2 regions as one region", None)
+        );
+        // Started: the Song view shows how far it has got.
+        let line = r.h.action(AudioAction::Consolidate(reg), &r.info(), true);
+        assert_eq!(
+            line.unwrap(),
+            "Vocal: consolidating bars 1\u{2013}2, a moment"
+        );
+        assert_eq!(
+            r.h.action(AudioAction::Consolidate(reg), &r.info(), true)
+                .unwrap_err(),
+            "another render is under way: one at a time"
+        );
+        let now = r.state().consolidating.expect("consolidating");
+        assert_eq!((now.track, now.from, now.to), (0, two[0].start, two[1].end));
+        let t0 = Instant::now();
+        let mut seen = 0.0f32;
+        let line = loop {
+            assert!(t0.elapsed() < Duration::from_secs(60), "never done");
+            r.period();
+            if let Some(n) = r.state().consolidating {
+                seen = seen.max(n.progress);
+            }
+            if let Some(line) = r.h.take_render_line() {
+                break line;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        };
+        assert!(seen > 0.0, "its progress showed");
+        assert_eq!(
+            line,
+            "Vocal: bars 1\u{2013}2 consolidated, one region on one recording (Undo takes it back)"
+        );
+        assert_eq!(r.state().consolidating, None);
+        r.periods(2);
+        let one = r.h.host.tracks.regions(0).to_vec();
+        assert_eq!(one.len(), 1, "{one:?}");
+        assert_eq!((one[0].start, one[0].end), (two[0].start, two[1].end));
+        assert_ne!(one[0].take, two[0].take, "a recording of its own");
+        assert_eq!(r.h.take_render_line(), None, "said once");
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert_eq!(r.h.host.tracks.regions(0).to_vec(), two);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Phase 6.1.4: the Edit card's Commit stretch. A region on Stretch at
+    /// 100 BPM, made at 120, renders as it plays, a moment, the Edit card
+    /// showing how far; then it plays a new recording made at 100, a line
+    /// says so, and its block says it is committed. With the tempo moved to
+    /// 92 its Tempo card offers Stretch from the original, which puts the
+    /// region back as it was; one UNDO takes back each.
+    #[test]
+    fn a_song_regions_stretch_commits_and_comes_back_from_the_original() {
+        use mpfree_time_ui::view::{commit_words, region_card};
+        let dir = std::env::temp_dir().join(format!("mpfree-th-commit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = Rig::with(1);
+        r.h.record_to(dir.clone());
+        r.periods(2);
+        r.h.action(AudioAction::Arm { track: 0, on: true }, &r.info(), true)
+            .unwrap();
+        r.live = true;
+        r.command(T::Record);
+        while r.t.position() < 2 * 3840 {
+            r.period();
+        }
+        r.command(T::Stop);
+        r.live = false;
+        r.periods(10);
+        let p = r.project.tracks.iter().position(|t| t.is_audio()).unwrap();
+        r.project.tracks[p].name = "Vocal".into();
+        r.periods(CHECK_EVERY as usize);
+        let reg = RegionId { track: 0, index: 0 };
+        let follow = AudioAction::Follow {
+            region: reg,
+            follow: FollowTempo::Stretch,
+            keep_pitch: false,
+        };
+        r.h.action(follow, &r.info(), true).unwrap();
+        r.command(T::TempoNow(100.0));
+        r.periods(2);
+        let before = r.h.host.tracks.regions(0)[0];
+        assert_eq!((before.follow, before.bpm), (FollowTempo::Stretch, 120.0));
+        let st = r.state();
+        assert_eq!(
+            commit_words(&st, reg),
+            (
+                "Keep it stretched to 100 BPM as a new recording".to_string(),
+                None
+            )
+        );
+        // Started: the Edit card shows how far it has got.
+        let line = r.h.action(AudioAction::CommitStretch(reg), &r.info(), true);
+        assert_eq!(
+            line.unwrap(),
+            "Vocal: keeping bars 1\u{2013}2 stretched to 100 BPM, a moment"
+        );
+        assert_eq!(
+            r.h.action(AudioAction::CommitStretch(reg), &r.info(), true)
+                .unwrap_err(),
+            "another render is under way: one at a time"
+        );
+        let st = r.state();
+        let now = st.committing.expect("committing");
+        assert_eq!((now.track, now.from, now.to), (0, before.start, before.end));
+        assert_eq!(st.consolidating, None);
+        let t0 = Instant::now();
+        let line = loop {
+            assert!(t0.elapsed() < Duration::from_secs(60), "never done");
+            r.period();
+            if let Some(line) = r.h.take_render_line() {
+                break line;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        };
+        assert_eq!(
+            line,
+            "Vocal: bars 1\u{2013}2 kept stretched to 100 BPM, a new recording (Undo takes it back)"
+        );
+        assert_eq!(r.state().committing, None);
+        r.periods(2);
+        let committed = r.h.host.tracks.regions(0)[0];
+        assert_ne!(committed.take, before.take, "a recording of its own");
+        assert_eq!(
+            (
+                committed.start,
+                committed.end,
+                committed.follow,
+                committed.bpm
+            ),
+            (before.start, before.end, FollowTempo::Stretch, 100.0)
+        );
+        let st = r.state();
+        assert_eq!(
+            st.audio[0].blocks[0].committed,
+            Some(Committed {
+                bpm: 120.0,
+                original: true
+            })
+        );
+        assert!(!region_card(&st, reg, 0).unwrap().original);
+        // The tempo moved: Stretch from the original, the region as it was.
+        r.command(T::TempoNow(92.0));
+        r.periods(2);
+        let card = region_card(&r.state(), reg, 0).unwrap();
+        assert!(card.original && card.from_ok);
+        assert_eq!(
+            r.h.action(AudioAction::Unstretch(reg), &r.info(), true)
+                .unwrap(),
+            "Vocal: back on its original, made at 120 BPM, with the stretch (Undo takes it back)"
+        );
+        r.periods(2);
+        assert_eq!(r.h.host.tracks.regions(0)[0], before);
+        // One UNDO each.
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert_eq!(r.h.host.tracks.regions(0)[0], committed);
+        r.h.action(AudioAction::Undo, &r.info(), true).unwrap();
+        r.periods(2);
+        assert_eq!(r.h.host.tracks.regions(0)[0], before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_q_links_turn_level_pan_gain_and_fades_and_the_cards_say_them() {
         let mut r = Rig::with(3);
@@ -5971,6 +7169,8 @@ mod tests {
                     bpm: 0.0,
                     follow: Default::default(),
                     keep_pitch: false,
+                    slip: 0.0,
+                    reverse: false,
                 }],
             }],
             takes: vec![TakeFile {
@@ -5988,6 +7188,7 @@ mod tests {
                 path: Some(path.clone()),
                 audio: Vec::new(),
                 varied: false,
+                stretched: None,
             }],
         };
         r.h.clear();

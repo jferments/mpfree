@@ -87,6 +87,7 @@ fn a_render_descriptions_fingerprint_is_fixed_and_every_part_changes_it() {
     each(&|c| c.source = Source::Mix);
     each(&|c| c.source = Source::Clip(9));
     each(&|c| c.source = Source::Loop(9));
+    each(&|c| c.source = Source::Regions(9));
     each(&|c| {
         c.source = Source::Recording {
             rec: REC,
@@ -627,6 +628,7 @@ fn tone_take(frames: usize) -> TakeFile {
         pass: 0,
         bpm: 240.0,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,

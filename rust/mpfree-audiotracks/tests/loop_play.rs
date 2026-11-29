@@ -58,6 +58,7 @@ fn ones(frames: usize) -> TakeFile {
         path: None,
         audio: vec![1.0; 2 * frames],
         varied: false,
+        stretched: None,
     }
 }
 
@@ -75,6 +76,7 @@ const REGION: [ClipRegion; 1] = [ClipRegion {
     bpm: 0.0,
     follow: mpfree_audiotracks::FollowTempo::Off,
     keep_pitch: false,
+    reverse: false,
 }];
 
 fn take_clip(origin: i64) -> Plays<'static> {

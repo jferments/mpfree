@@ -24,7 +24,7 @@ use std::cell::Cell;
 
 use mpfree_audiotracks::save::TakeFile;
 use mpfree_audiotracks::{
-    AudioTracks, Command as A, FollowTempo, Input, Monitor, Piece, Retime, CHUNK, MAX_TRACKS,
+    AudioTracks, Command as A, FollowTempo, Input, Monitor, Piece, Retime, Slip, CHUNK, MAX_TRACKS,
 };
 use mpfree_transport::{Block, Command as T, Transport};
 
@@ -132,6 +132,20 @@ fn commands_and_periods_never_allocate() {
                         follow: FollowTempo::Stretch,
                         keep_pitch: true,
                     },
+                    // Slip (phase 6.1): a beat later, and a few ms back.
+                    A::Slip {
+                        track: 0,
+                        at: 5000,
+                        by: Slip::Ticks(960),
+                    },
+                    A::Slip {
+                        track: 1,
+                        at: 500,
+                        by: Slip::Ms(-3.5),
+                    },
+                    // Reverse (phase 6.1): read backwards from memory.
+                    A::Reverse { track: 0, at: 5000 },
+                    A::Reverse { track: 1, at: 500 },
                 ],
                 vec![T::PlayStart],
             ),
@@ -219,6 +233,7 @@ fn commands_and_periods_never_allocate() {
             file: String::new(),
             audio: vec![0.25; 30_000],
             varied: false,
+            stretched: None,
         });
         // Whatever load_take gives back is kept here, so it is not freed
         // while watching.
@@ -778,6 +793,7 @@ fn clips_never_allocate() {
                 bpm: 0.0,
                 follow: Default::default(),
                 keep_pitch: false,
+                reverse: false,
             };
             [
                 r,
@@ -822,6 +838,7 @@ fn clips_never_allocate() {
                 path: None,
                 audio,
                 varied: false,
+                stretched: None,
             };
             assert!(a.load_take(f).is_ok());
         }
@@ -958,6 +975,7 @@ fn loops_through_the_track_player_never_allocate() {
         bpm: 0.0,
         follow: Default::default(),
         keep_pitch: false,
+        reverse: false,
     }];
     let what = |k: u8, origin: f64| match k {
         0 => Plays::Clip(ClipPlay {
@@ -999,6 +1017,7 @@ fn loops_through_the_track_player_never_allocate() {
             path: None,
             audio,
             varied: false,
+            stretched: None,
         };
         assert!(a.load_take(f).is_ok());
         let input = vec![0.0f32; 2 * period];
@@ -1129,6 +1148,7 @@ fn copies_made_and_played(keep_pitch: bool) {
         pass: 0,
         bpm: 120.0,
         varied: false,
+        stretched: None,
         anchor: 0.0,
         frames,
         channels: 1,
@@ -1170,6 +1190,7 @@ fn copies_made_and_played(keep_pitch: bool) {
         follow: FollowTempo::Stretch,
         keep_pitch: false,
         bpm: 0.0,
+        reverse: false,
     };
     h.clip_copies(vec![ClipWant {
         regions: [clip; MAX_CLIP_REGIONS],
@@ -1305,6 +1326,7 @@ fn a_clip_switching_copies_at_tempo_points_never_allocates() {
             follow: FollowTempo::Stretch,
             keep_pitch,
             bpm: 0.0,
+            reverse: false,
         }];
         let clip = ClipPlay {
             regions: &regions,
@@ -1326,6 +1348,7 @@ fn a_clip_switching_copies_at_tempo_points_never_allocates() {
                 pass: 0,
                 bpm: 120.0,
                 varied: false,
+                stretched: None,
                 anchor: 0.0,
                 frames,
                 channels: 1,
@@ -1539,6 +1562,203 @@ fn a_render_through_the_host_hardly_allocates() {
         "{outcome:?}"
     );
     calls += run(&mut h, true);
+    drop(h);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(calls <= 4, "{calls} allocations on the audio thread");
+}
+
+/// Consolidate (phase 6.1.3) on the audio thread: starting it, the run
+/// rendered a few periods' worth a period, the take coming in and the
+/// region put where the run was, as for a 6.0.3 render.
+#[test]
+fn a_consolidated_run_hardly_allocates() {
+    use mpfree_audiotracks::files::WriterConfig;
+    use mpfree_audiotracks::host::{AudioHost, RenderOutcome};
+    use mpfree_stretch::sched::{Config, Sched};
+    const RATE: u32 = 22_050;
+    const BAR: u64 = 22_050; // 240 BPM
+    const P: usize = 256;
+    let dir = std::env::temp_dir().join(format!("mpfree-na-consolidate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Sched::manual(Config::default());
+    let mut h = AudioHost::new(RATE, 40);
+    h.copies_on(s.clone());
+    assert!(h.record_to(dir.clone(), WriterConfig::default()).is_ok());
+    h.set_track_id(0, 9);
+    let mut t = Transport::new(RATE, 240.0).unwrap();
+    let mut b = Block::new();
+    let input: Vec<f32> = (0..2 * P)
+        .map(|j| ((j * 31) % 97) as f32 / 97.0 - 0.5)
+        .collect();
+    let mut out = vec![0.0f32; 2 * P];
+    h.command(A::Arm(0, true));
+    t.command(100, T::Record);
+    t.command(100 + 2 * BAR, T::Stop);
+    let mut run = |h: &mut AudioHost, watched: bool| -> usize {
+        t.process(P as u32, &mut b);
+        let map = *t.tempo_map();
+        CALLS.with(|c| c.set(0));
+        watch(watched);
+        h.period(&b, &map, &input, &mut out);
+        watch(false);
+        CALLS.with(Cell::get)
+    };
+    for _ in 0..(3 * BAR).div_ceil(P as u64) {
+        run(&mut h, false);
+    }
+    h.command(A::Arm(0, false));
+    let t0 = std::time::Instant::now();
+    while h.tracks.takes().any(|k| k.recording) {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60));
+        run(&mut h, false);
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    run(&mut h, false);
+    let r = h.tracks.regions(0)[0];
+    let (job, desc) = h.consolidate_run(0, r.start, r.end).unwrap();
+    let mut calls = 0;
+    CALLS.with(|c| c.set(0));
+    watch(true);
+    let started = h.consolidate(job, desc, 0);
+    watch(false);
+    calls += CALLS.with(Cell::get);
+    assert!(started.is_ok());
+    let outcome = loop {
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(60),
+            "no outcome"
+        );
+        calls += run(&mut h, true);
+        CALLS.with(|c| c.set(0));
+        watch(true);
+        let o = h.render_outcome();
+        watch(false);
+        calls += CALLS.with(Cell::get);
+        if let Some(o) = o {
+            break o;
+        }
+        s.step();
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    };
+    assert!(
+        matches!(outcome, RenderOutcome::Consolidated { song: true, .. }),
+        "{outcome:?}"
+    );
+    calls += run(&mut h, true);
+    assert_eq!(h.tracks.regions(0).len(), 1);
+    assert_ne!(
+        h.tracks.regions(0)[0].take,
+        r.take,
+        "the run's region is the render's"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(calls <= 4, "{calls} allocations on the audio thread");
+}
+
+/// Commit stretch (phase 6.1.4) on the audio thread: starting it, the
+/// copy's source read, the take coming in and the region put in its
+/// place; then Stretch from the original, as a command.
+#[test]
+fn a_committed_stretch_and_stretch_from_the_original_hardly_allocate() {
+    use mpfree_audiotracks::files::WriterConfig;
+    use mpfree_audiotracks::host::{AudioHost, RenderOutcome};
+    use mpfree_audiotracks::FollowTempo;
+    use mpfree_stretch::sched::{Config, Sched};
+    const RATE: u32 = 22_050;
+    const BAR: u64 = 22_050; // 240 BPM
+    const P: usize = 256;
+    let dir = std::env::temp_dir().join(format!("mpfree-na-stretch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Sched::manual(Config::default());
+    let mut h = AudioHost::new(RATE, 40);
+    h.copies_on(s.clone());
+    assert!(h.record_to(dir.clone(), WriterConfig::default()).is_ok());
+    h.set_track_id(0, 9);
+    let mut t = Transport::new(RATE, 240.0).unwrap();
+    let mut b = Block::new();
+    let input: Vec<f32> = (0..2 * P)
+        .map(|j| ((j * 31) % 97) as f32 / 97.0 - 0.5)
+        .collect();
+    let mut out = vec![0.0f32; 2 * P];
+    h.command(A::Arm(0, true));
+    t.command(100, T::Record);
+    t.command(100 + 2 * BAR, T::Stop);
+    let mut run = |h: &mut AudioHost, t: &mut Transport, watched: bool| -> usize {
+        t.process(P as u32, &mut b);
+        let map = *t.tempo_map();
+        CALLS.with(|c| c.set(0));
+        watch(watched);
+        h.period(&b, &map, &input, &mut out);
+        watch(false);
+        CALLS.with(Cell::get)
+    };
+    for _ in 0..(3 * BAR).div_ceil(P as u64) {
+        run(&mut h, &mut t, false);
+    }
+    h.command(A::Arm(0, false));
+    let t0 = std::time::Instant::now();
+    while h.tracks.takes().any(|k| k.recording) {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60));
+        run(&mut h, &mut t, false);
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    let r = h.tracks.regions(0)[0];
+    h.command(A::SetFollow {
+        track: 0,
+        at: r.start,
+        follow: FollowTempo::Stretch,
+        keep_pitch: false,
+    });
+    assert!(t.command(0, T::SetTempo(200.0)));
+    while h.copy_memory().1 == 0 {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60));
+        run(&mut h, &mut t, false);
+        s.step();
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    let (job, desc) = h.stretch_job(0, r.start).unwrap();
+    let mut calls = 0;
+    CALLS.with(|c| c.set(0));
+    watch(true);
+    let started = h.commit_stretch(job, desc, 0);
+    watch(false);
+    calls += CALLS.with(Cell::get);
+    assert!(started.is_ok());
+    let outcome = loop {
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(60),
+            "no outcome"
+        );
+        calls += run(&mut h, &mut t, true);
+        CALLS.with(|c| c.set(0));
+        watch(true);
+        let o = h.render_outcome();
+        watch(false);
+        calls += CALLS.with(Cell::get);
+        if let Some(o) = o {
+            break o;
+        }
+        s.step();
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    };
+    assert!(
+        matches!(outcome, RenderOutcome::Stretched { song: true, .. }),
+        "{outcome:?}"
+    );
+    calls += run(&mut h, &mut t, true);
+    let committed = h.tracks.regions(0)[0];
+    assert_ne!(committed.take, r.take, "the region plays the render");
+    CALLS.with(|c| c.set(0));
+    watch(true);
+    h.command(A::Unstretch {
+        track: 0,
+        at: r.start,
+    });
+    watch(false);
+    calls += CALLS.with(Cell::get);
+    calls += run(&mut h, &mut t, true);
+    assert_eq!(h.tracks.regions(0)[0].take, r.take, "back on the original");
     drop(h);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(calls <= 4, "{calls} allocations on the audio thread");
