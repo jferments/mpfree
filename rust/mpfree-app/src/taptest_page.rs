@@ -432,6 +432,12 @@ impl TouchPage for TapTestView {
         TapTestView::tick(self);
     }
 
+    /// The glance part's status: still for its half second, then the
+    /// answers.
+    fn waiting(&self) -> bool {
+        matches!(self.stage, Stage::GlanceShowing(..))
+    }
+
     fn set_event_time(&mut self, time_us: u64) {
         TapTestView::set_event_time(self, time_us);
     }
@@ -852,10 +858,6 @@ impl Widget for TapTestView {
         }
         None
     }
-
-    fn animating(&self) -> bool {
-        matches!(self.stage, Stage::GlanceShowing(..))
-    }
 }
 
 #[cfg(test)]
@@ -967,7 +969,9 @@ mod tests {
         assert_eq!(p.stage, Stage::GlanceReady(3, 0));
         tap_button(&mut p, Button::Show, 3);
         assert!(matches!(p.stage, Stage::GlanceShowing(3, 0, _)));
-        assert!(p.animating());
+        // Ticked while it shows, but not redrawn: nothing on it moves.
+        assert!(TouchPage::waiting(&p));
+        assert!(!p.animating());
         // A tap while it shows does nothing.
         p.touch(4, Touch::Down, 640, 400, SCREEN);
         p.touch(4, Touch::Up, 640, 400, SCREEN);

@@ -17575,6 +17575,26 @@ impl Player {
         }
     }
 
+    /// As [`Self::with_touch_page`], without drawing the page again: only
+    /// for what it does not draw (a timer's tick).
+    fn with_touch_page_quiet<R>(&mut self, f: impl FnOnce(&mut dyn TouchPage) -> R) -> Option<R> {
+        match self.touch_page? {
+            "touchlab" => self
+                .ui
+                .get_mut_quiet::<TouchLabView>("touchlab")
+                .map(|p| f(p)),
+            "calibrate" => self
+                .ui
+                .get_mut_quiet::<CalibrateView>("calibrate")
+                .map(|p| f(p)),
+            "taptest" => self
+                .ui
+                .get_mut_quiet::<TapTestView>("taptest")
+                .map(|p| f(p)),
+            _ => None,
+        }
+    }
+
     /// Close the touch page if one is open (a step in progress is logged).
     fn close_touch_page(&mut self) {
         if self.touch_page.is_none() {
@@ -21041,8 +21061,19 @@ impl Player {
                 g.fade(dt);
             }
         }
-        if self.touch_page_ref().is_some_and(|p| p.animating()) {
+        let (animating, waiting) = self
+            .touch_page_ref()
+            .map_or((false, false), |p| (p.animating(), p.waiting()));
+        if animating {
             self.with_touch_page(|p| p.tick());
+            self.print_touch_page_lines();
+        } else if waiting {
+            // A timer with nothing moving: ticked without a redraw, and
+            // drawn again once, when the timer ends.
+            self.with_touch_page_quiet(|p| p.tick());
+            if !self.touch_page_ref().is_some_and(|p| p.waiting()) {
+                self.with_touch_page(|_| ());
+            }
             self.print_touch_page_lines();
         }
         if self.view == View::Touch
@@ -39729,6 +39760,37 @@ mod tests {
             p.touch(2, Touch::Down, tab1.x + 20, tab1.y + 20),
             Some(FromUi::Tab(1))
         );
+    }
+
+    /// The glance part's status stays still for its half second: the app
+    /// ticks the page without drawing it again, and draws it once when the
+    /// answers come.
+    #[test]
+    fn the_tap_tests_glance_is_drawn_again_only_when_its_answers_come() {
+        let mut p = sample_taptest("taptest-glance", Fonts::embedded());
+        let waiting = |p: &Player| {
+            p.ui.get::<TapTestView>("taptest")
+                .is_some_and(TouchPage::waiting)
+        };
+        assert!(waiting(&p), "the status shows");
+        let (w, h) = p.ui.size();
+        let mut canvas = SoftCanvas::new(w, h);
+        p.ui.paint(&mut canvas);
+        for _ in 0..10 {
+            p.tick(0.033);
+            assert!(!p.ui.needs_paint(), "drawn again while the status shows");
+        }
+        // Half a second on (the sample's clock stopped at 1 s): the answers,
+        // drawn once.
+        if let Some(t) = p.ui.get_mut_quiet::<TapTestView>("taptest") {
+            t.freeze_clock(1_000_000 + 500_000);
+        }
+        p.tick(0.033);
+        assert!(!waiting(&p), "the answers ask");
+        assert!(p.ui.needs_paint(), "the answers are drawn");
+        p.ui.paint(&mut canvas);
+        p.tick(0.033);
+        assert!(!p.ui.needs_paint(), "and then the page is still");
     }
 
     #[test]

@@ -344,8 +344,15 @@ pub trait TouchPage: Widget {
     fn has_lines(&self) -> bool;
     /// Journal lines queued since the last call.
     fn take_lines(&mut self) -> Vec<String>;
-    /// Advance timers; call every frame while `animating`.
+    /// Advance timers; call every frame while `animating` or `waiting`.
     fn tick(&mut self) {}
+    /// True while a timer runs with nothing moving on screen (the tap
+    /// test's status, up for half a second): the page is ticked every frame
+    /// but drawn again only once the timer ends, so it does not redraw
+    /// while idle.
+    fn waiting(&self) -> bool {
+        false
+    }
     /// The kernel's timestamp of the finger event about to come.
     fn set_event_time(&mut self, _time_us: u64) {}
 }
