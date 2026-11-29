@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! Projects/Night drive/
-//!   project.txt            "mpfree-project 1", then key = value lines (its lasting id among them)
+//!   project.txt            "mpfree-project 1", its check, then key = value lines (its lasting id among them)
 //!   parts/<owner>.txt      one text file per engine (transport, sampler, synth, mixer ...)
 //!   samples/<hash>.<ext>   every sound the project uses, copied in, named by content
 //!   versions/<id>/         earlier saves: their project.txt and parts/
@@ -16,11 +16,18 @@
 //!   engine's) is kept when the project is saved again
 //!   ([`Snapshot::keep_unknown`]).
 //! - **Whole or nothing.** A save writes the new parts to a hidden
-//!   folder, syncs them, moves the old `parts/` into `versions/`, renames
-//!   the new one into place and then replaces `project.txt` (written to a
-//!   `.part` file and renamed). If power goes in between, opening the
+//!   folder, syncs them with `project.txt`'s new text beside them (a
+//!   `.part` file), moves the old `parts/` into `versions/`, renames the
+//!   new one into place and then the new `project.txt`. If power goes in between, opening the
 //!   project finishes or undoes the save ([`Library::open_project`]): it
 //!   never opens half of one.
+//! - **Each save checks** (the SD card plan's B3c): project.txt's second
+//!   line, `check = <32 hex digits>`, is a hash of the rest of it and of
+//!   every part's bytes. A save whose check fails (a card pulled or the
+//!   power cut while exFAT was writing) isn't opened: the newest earlier
+//!   save that checks opens instead, and says so
+//!   ([`Library::open_project_checked`]). A project.txt with no check
+//!   line (a build from before checks) opens as it is.
 //! - **Samples are copied in** and named by a 128-bit hash of their bytes
 //!   and their length, so the same sound is stored once and a project
 //!   never misses a sample because a drive is gone. Two different sounds
@@ -49,7 +56,7 @@
 //!   doesn't have yet is written whole before any part is, so a part never
 //!   names a sound that isn't there; one it has already is left as it is.
 
-use crate::{name::valid_name, Library, Loc, Place, PROJECT_FILE};
+use crate::{name::valid_name, Library, Loc, Place, CARD_FOLDER, PROJECT_FILE};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -84,6 +91,13 @@ pub const AUTOSAVE_KEY: &str = "autosave";
 
 pub(crate) const PARTS: &str = "parts";
 const NEW_PARTS: &str = ".parts-new";
+/// The parts a save on the SD card has copied into `versions/` and is
+/// letting go of: renamed so in place, never moved to another folder
+/// there ([`Library::save_project_with`]).
+const OLD_PARTS: &str = ".parts-old";
+/// The SD card's projects folder, inside its [`CARD_FOLDER`]: `MPFree /
+/// Projects` (the SD card plan's B3).
+pub const CARD_PROJECTS: &str = "Projects";
 /// The start of a sound's name in a project's samples folder while a save
 /// writes it ([`write_samples`]).
 const INCOMING: &str = ".incoming-";
@@ -95,6 +109,19 @@ const TAKES_PART: &str = "audiotracks.txt";
 /// recordings by their files (`mpfree_looper::save`, audio tracks phase
 /// 4c.6).
 const LOOPS_PART: &str = "looper.txt";
+/// project.txt's second line's key: the save's check (B3c).
+const CHECK_KEY: &str = "check";
+/// [`Library::open_version`]'s id for the last save, read as it is
+/// even when it doesn't check (screen 5b's Earlier saves lists it). No
+/// earlier save has it: theirs never start with a dot.
+pub const LAST_SAVE: &str = ".last";
+/// The stick's work folder holding a copy of each SD card project's
+/// last save, its `project.txt` and parts (not its sounds), by its id
+/// (B3c): `.work/card-projects/<id>/`.
+pub const CARD_COPIES: &str = "card-projects";
+/// What a check's hash starts with, so a later way of checking can't be
+/// mistaken for this one.
+const CHECK_FORMAT: &[u8] = b"mpfree-check 1\n";
 
 /// An engine's piece of a project.
 pub trait Part {
@@ -140,6 +167,12 @@ pub struct NewSample {
     /// there is this sound and is not written again.
     pub file: String,
     pub data: Arc<dyn SampleData>,
+    /// The file it is copied from ([`NewSample::file`]).
+    pub from: Option<PathBuf>,
+    /// It may wait ([`NewSample::may_wait`]): when its file can't be
+    /// opened, the save goes on without it and names it in
+    /// [`Saved::waiting`].
+    pub may_wait: bool,
 }
 
 impl NewSample {
@@ -147,14 +180,29 @@ impl NewSample {
         NewSample {
             file: file.into(),
             data,
+            from: None,
+            may_wait: false,
         }
+    }
+
+    /// The SD card plan's screen 4b: a project on the card saved on the
+    /// stick while the card is out. A take whose file is on the card can't
+    /// be read then: the save goes on without it (it is copied in at a
+    /// later save, once the same card is back) instead of failing. Only a
+    /// sound copied from a file ([`NewSample::file`]) can wait; one that
+    /// opens is copied as any other, and a failure while copying still
+    /// fails the save.
+    pub fn may_wait(mut self) -> NewSample {
+        self.may_wait = self.from.is_some();
+        self
     }
 
     /// A sound already in a file (an audio track's take in its
     /// [`Library::work_dir`]), copied in whole with the save as any other
     /// (the project keeps its own copy). A link is not followed.
     pub fn file(file: impl Into<String>, path: PathBuf) -> NewSample {
-        NewSample::new(
+        let from = path.clone();
+        let mut s = NewSample::new(
             file,
             Arc::new(move |w: &mut dyn Write| {
                 let mut f = OpenOptions::new()
@@ -163,7 +211,9 @@ impl NewSample {
                     .open(&path)?;
                 io::copy(&mut f, w).map(|_| ())
             }),
-        )
+        );
+        s.from = Some(from);
+        s
     }
 }
 
@@ -314,6 +364,8 @@ impl Meta {
                     m.id = if valid_id(&v) { v } else { String::new() };
                 }
                 "folder" => m.folder = v.to_string(),
+                // Each save writes its own ([`project_text`]).
+                CHECK_KEY => {}
                 _ => m.extra.push((k.to_string(), v.to_string())),
             }
         }
@@ -370,6 +422,13 @@ pub struct Saved {
     /// Audio track takes moved to the Trash, as neither this save nor an
     /// earlier one still kept names them.
     pub cleared: usize,
+    /// Sounds that waited ([`NewSample::may_wait`]): their files couldn't
+    /// be opened (on the SD card, which is out), so this save hasn't got
+    /// them yet.
+    pub waiting: Vec<String>,
+    /// A save on the SD card whose copy on the stick (its `project.txt`
+    /// and parts, B3c) couldn't be made: why. The save itself landed.
+    pub no_stick_copy: Option<String>,
 }
 
 /// A whole project as text: its meta and its parts by owner.
@@ -421,6 +480,120 @@ impl Snapshot {
         }
         failed
     }
+}
+
+/// A project opened ([`Library::open_project_checked`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    pub snap: Snapshot,
+    /// Its last save didn't check, so this earlier one opened.
+    pub fell_back: Option<FellBack>,
+}
+
+/// An open that fell back to an earlier save (the SD card plan's screen
+/// 5b): the last save didn't check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FellBack {
+    /// When the last save was made, if its project.txt still says.
+    pub last: Option<u64>,
+    /// The earlier save that opened: its id in `versions/` (empty for
+    /// the stick's copy) and when it was made.
+    pub version: String,
+    pub saved: u64,
+    /// What opened is the stick's copy of an SD card project's last good
+    /// save (B3c), newer than any earlier save on the card that checks.
+    pub from_stick: bool,
+}
+
+/// Whether a save's project.txt and parts are the ones it wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveCheck {
+    Checks,
+    /// A project.txt with no check line: a build from before checks.
+    NoCheck,
+    /// Not the save written: project.txt isn't whole, or a part changed,
+    /// went or came.
+    DoesntCheck,
+}
+
+/// A save's check: a hash of project.txt's lines after the check line
+/// and of each part, by owner, with its length.
+fn check_hash<'a>(rest: &str, parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
+    let mut h = Hasher::new();
+    h.update(CHECK_FORMAT);
+    h.update(rest.as_bytes());
+    for (owner, bytes) in parts {
+        h.update(owner.as_bytes());
+        h.update(format!("\n{}\n", bytes.len()).as_bytes());
+        h.update(bytes);
+    }
+    h.hex()
+}
+
+/// project.txt as a save writes it: `meta`'s text with its check, the
+/// second line, for `parts` (as written: one file an owner, the last
+/// text given for it).
+pub(crate) fn project_text(meta: &Meta, parts: &[(String, String)]) -> String {
+    let text = meta.to_text();
+    let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+    let by_owner: std::collections::BTreeMap<&str, &[u8]> = parts
+        .iter()
+        .map(|(o, t)| (o.as_str(), t.as_bytes()))
+        .collect();
+    let check = check_hash(rest, by_owner.into_iter());
+    format!("{first}\n{CHECK_KEY} = {check}\n{rest}")
+}
+
+/// Whether project.txt's `text` and the parts in `parts_dir` check.
+fn save_checks(text: &[u8], parts_dir: &Path) -> SaveCheck {
+    let Ok(text) = std::str::from_utf8(text) else {
+        return SaveCheck::DoesntCheck;
+    };
+    let Some((first, after)) = text.split_once('\n') else {
+        return SaveCheck::DoesntCheck;
+    };
+    if first.trim() != FORMAT {
+        return SaveCheck::DoesntCheck;
+    }
+    let (line, rest) = after.split_once('\n').unwrap_or((after, ""));
+    let Some(want) = line
+        .split_once('=')
+        .filter(|(k, _)| k.trim() == CHECK_KEY)
+        .map(|(_, v)| v.trim())
+    else {
+        return SaveCheck::NoCheck;
+    };
+    let Ok(parts) = part_bytes(parts_dir) else {
+        return SaveCheck::DoesntCheck;
+    };
+    let got = check_hash(rest, parts.iter().map(|(o, b)| (o.as_str(), b.as_slice())));
+    if got == want {
+        SaveCheck::Checks
+    } else {
+        SaveCheck::DoesntCheck
+    }
+}
+
+/// The part files in `parts_dir`, by owner, as bytes. Anything there by a
+/// part's name that isn't a file of a part's size is an error.
+fn part_bytes(parts_dir: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let mut parts = Vec::new();
+    for e in fs::read_dir(parts_dir)? {
+        let e = e?;
+        let Some(name) = e.file_name().into_string().ok() else {
+            continue;
+        };
+        let Some(owner) = name.strip_suffix(".txt").filter(|o| valid_owner(o)) else {
+            continue;
+        };
+        let m = fs::symlink_metadata(e.path())?;
+        if !m.is_file() || m.len() > MAX_PART as u64 {
+            return Err(bad(io::ErrorKind::InvalidData, format!("part {name}")));
+        }
+        parts.push((owner.to_string(), fs::read(e.path())?));
+    }
+    parts.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(parts)
 }
 
 /// An earlier save.
@@ -543,13 +716,34 @@ impl Library {
     }
 
     pub(crate) fn project_dir(&self, project: &Loc) -> io::Result<PathBuf> {
-        if project.place != Place::Projects || project.names().len() != 1 {
+        if !Library::is_project_loc(project) {
             return Err(bad(
                 io::ErrorKind::InvalidInput,
-                "a project is a folder at the top of Projects",
+                "a project is a folder at the top of Projects, or of the SD card's MPFree / Projects",
             ));
         }
         self.path(project)
+    }
+
+    /// The SD card's projects folder: `MPFree / Projects` on the card (the
+    /// SD card plan's B3).
+    pub fn card_projects() -> Loc {
+        Loc::top(Place::Card)
+            .join(CARD_FOLDER)
+            .and_then(|l| l.join(CARD_PROJECTS))
+            .expect("valid names")
+    }
+
+    /// Whether `loc` names a project's folder: one at the top of
+    /// Projects, or at the top of the SD card's `MPFree / Projects`.
+    pub fn is_project_loc(loc: &Loc) -> bool {
+        match loc.place {
+            Place::Projects => loc.names().len() == 1,
+            Place::Card => {
+                loc.names().len() == 3 && loc.names()[..2] == [CARD_FOLDER, CARD_PROJECTS]
+            }
+            _ => false,
+        }
     }
 
     /// A name for a new project that needs no typing:
@@ -557,21 +751,23 @@ impl Library {
     pub fn new_project_name(&self, now_utc: u64) -> String {
         let (y, mo, d, h, mi) = civil(now_utc);
         let base = format!("Project {y:04}-{mo:02}-{d:02} {h:02}.{mi:02}");
-        crate::unique_folder_name(&base, |n| {
-            Loc::top(Place::Projects)
-                .join(n)
-                .is_ok_and(|l| self.exists(&l))
-        })
+        crate::unique_folder_name(&base, |n| self.project_name_taken(n))
     }
 
     /// A name for a new project beside project `name`, kept as it was:
     /// `Night drive 2`, or ` 3` ... if taken.
     pub fn copy_project_name(&self, name: &str) -> String {
-        crate::unique_folder_name(name, |n| {
-            Loc::top(Place::Projects)
-                .join(n)
-                .is_ok_and(|l| self.exists(&l))
-        })
+        crate::unique_folder_name(name, |n| self.project_name_taken(n))
+    }
+
+    /// Whether a project folder called `name` is in the stick's Projects
+    /// or, while the card is in, the card's MPFree / Projects: Projects
+    /// lists both (the SD card plan's screen 5a), so a new name is free on
+    /// both.
+    fn project_name_taken(&self, name: &str) -> bool {
+        [Loc::top(Place::Projects), Library::card_projects()]
+            .iter()
+            .any(|top| top.join(name).is_ok_and(|l| self.exists(&l)))
     }
 
     /// The project autosave writes to: `Projects/Autosave` when it is not
@@ -657,6 +853,17 @@ impl Library {
         keep: usize,
         samples: &[NewSample],
     ) -> io::Result<Saved> {
+        // On the SD card, only while it is open for saving, in its own
+        // MPFree / Projects (made the first time).
+        let on_card = project.place == Place::Card;
+        if on_card {
+            self.check_writable(project)?;
+            let top = self.path(&Library::card_projects())?;
+            if !real_dir(&top) {
+                fs::create_dir(&top)?;
+                sync_dir(top.parent().expect("in MPFree"))?;
+            }
+        }
         let dir = self.project_dir(project)?;
         for s in samples {
             if !valid_name(&s.file) {
@@ -697,7 +904,7 @@ impl Library {
         // parts in a hidden folder: all written first, then made durable
         // together (one flush, not one per file), and only then the sounds
         // renamed into place, so a sound's name never holds half a file.
-        let incoming = write_samples(&dir.join(SAMPLES), samples)?;
+        let (incoming, waiting) = write_samples(&dir.join(SAMPLES), samples)?;
         let new = dir.join(NEW_PARTS);
         let written = (|| {
             if real_dir(&new) {
@@ -720,25 +927,52 @@ impl Library {
             return Err(e);
         }
         place_samples(&dir.join(SAMPLES), &incoming)?;
+        // 1b. project.txt for the new parts, beside them and whole, so a
+        // save cut off once they are in is finished by the next open
+        // (recover: it goes in if it checks against the parts in place).
+        let part = dir.join(format!("{PROJECT_FILE}.part"));
+        write_synced(&part, project_text(&meta, &snap.parts).as_bytes())?;
         // 2. The old save into versions/, with its project.txt.
         let parts = dir.join(PARTS);
         if real_dir(&parts) {
             let id = format!("{}-{}", snap.meta.saved, std::process::id());
             let id = crate::unique_folder_name(&id, |n| dir.join(VERSIONS).join(n).exists());
             let v = dir.join(VERSIONS).join(&id);
-            fs::create_dir(&v)?;
-            if let Ok(old) = fs::read(dir.join(PROJECT_FILE)) {
-                write_synced(&v.join(PROJECT_FILE), &old)?;
+            if on_card {
+                // On the SD card nothing moves to another folder until
+                // Akai's kernel's exFAT move is checked: the old parts are
+                // copied whole into a hidden folder in versions/, synced,
+                // and that renamed to its id (a shorter name, so exFAT
+                // renames it in place); then the old parts are renamed
+                // aside in place, and go once the new are in (recover
+                // finishes a save cut off anywhere here).
+                let tmp = dir.join(VERSIONS).join(format!(".{id}.part"));
+                fs::create_dir(&tmp)?;
+                if let Ok(old) = fs::read(dir.join(PROJECT_FILE)) {
+                    write_synced(&tmp.join(PROJECT_FILE), &old)?;
+                }
+                crate::copy_tree(&parts, &tmp.join(PARTS), 0)?;
+                sync_dir(&tmp)?;
+                fs::rename(&tmp, &v)?;
+                sync_dir(&dir.join(VERSIONS))?;
+                fs::rename(&parts, dir.join(OLD_PARTS))?;
+            } else {
+                fs::create_dir(&v)?;
+                if let Ok(old) = fs::read(dir.join(PROJECT_FILE)) {
+                    write_synced(&v.join(PROJECT_FILE), &old)?;
+                }
+                sync_dir(&v)?;
+                fs::rename(&parts, v.join(PARTS))?;
+                sync_dir(&dir.join(VERSIONS))?;
             }
-            sync_dir(&v)?;
-            fs::rename(&parts, v.join(PARTS))?;
-            sync_dir(&dir.join(VERSIONS))?;
         }
         // 3. The new parts into place, then project.txt.
         fs::rename(&new, &parts)?;
         sync_dir(&dir)?;
-        let part = dir.join(format!("{PROJECT_FILE}.part"));
-        write_synced(&part, meta.to_text().as_bytes())?;
+        if real_dir(&dir.join(OLD_PARTS)) {
+            crate::remove_tree(&dir.join(OLD_PARTS), 0)?;
+            sync_dir(&dir)?;
+        }
         fs::rename(&part, dir.join(PROJECT_FILE))?;
         sync_dir(&dir)?;
         let let_go = self.prune_versions(&dir, keep);
@@ -746,7 +980,91 @@ impl Library {
         if !meta.is_autosave() {
             saved.cleared = self.clear_takes(project, &dir, let_go);
         }
+        saved.waiting = waiting;
+        if on_card && !meta.is_autosave() {
+            // B3c: the save's small files kept on the stick too, for an
+            // open whose save on the card doesn't check. The save stands
+            // either way; the browser says when the copy wasn't made.
+            saved.no_stick_copy = self
+                .keep_card_copy(&dir, &saved.id)
+                .err()
+                .map(|e| e.to_string());
+        }
         Ok(saved)
+    }
+
+    /// A copy of the card project in `dir`'s last save (its project.txt
+    /// and parts) on the stick, in [`CARD_COPIES`] under its id: made whole
+    /// beside, synced, then put in place of the one before.
+    fn keep_card_copy(&self, dir: &Path, id: &str) -> io::Result<()> {
+        if !valid_id(id) {
+            return Ok(());
+        }
+        let top = self.work_dir(CARD_COPIES)?;
+        let (tmp, old, at) = (
+            top.join(format!(".{id}.part")),
+            top.join(format!(".{id}.old")),
+            top.join(id),
+        );
+        for p in [&tmp, &old] {
+            if real_dir(p) {
+                crate::remove_tree(p, 0)?;
+            }
+        }
+        fs::create_dir(&tmp)?;
+        write_synced(&tmp.join(PROJECT_FILE), &fs::read(dir.join(PROJECT_FILE))?)?;
+        crate::copy_tree(&dir.join(PARTS), &tmp.join(PARTS), 0)?;
+        sync_dir(&tmp)?;
+        if real_dir(&at) {
+            fs::rename(&at, &old)?;
+        }
+        fs::rename(&tmp, &at)?;
+        sync_dir(&top)?;
+        if real_dir(&old) {
+            crate::remove_tree(&old, 0)?;
+        }
+        Ok(())
+    }
+
+    /// Removes a card project's copy on the stick (B3c): the project
+    /// was deleted for good. A copy that can't be removed stays, unused.
+    pub(crate) fn drop_card_copy(&self, id: &str) {
+        let top = self.root().join(crate::WORK).join(CARD_COPIES);
+        if valid_id(id) && real_dir(&top.join(id)) {
+            let _ = crate::remove_tree(&top.join(id), 0);
+            let _ = sync_dir(&top);
+        }
+    }
+
+    /// The stick's copy of a card project's last save (B3c), if it
+    /// checks: found by the project's id when its project.txt still says
+    /// it, else by the folder it was saved in. With when it was made.
+    fn card_copy(&self, id: Option<&str>, folder: &str) -> Option<(Snapshot, u64)> {
+        let top = self.root().join(crate::WORK).join(CARD_COPIES);
+        let dirs: Vec<PathBuf> = match id.filter(|i| valid_id(i)) {
+            Some(id) => vec![top.join(id)],
+            None => fs::read_dir(&top)
+                .ok()?
+                .filter_map(Result::ok)
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .map(|e| e.path())
+                .collect(),
+        };
+        dirs.into_iter()
+            .filter(|d| real_dir(d))
+            .filter_map(|d| {
+                let t = fs::read(d.join(PROJECT_FILE)).ok()?;
+                if save_checks(&t, &d.join(PARTS)) != SaveCheck::Checks {
+                    return None;
+                }
+                let snap = snapshot_of(t, &d.join(PARTS)).ok()?;
+                (id.is_some() || snap.meta.folder == folder).then_some(snap)
+            })
+            .max_by_key(|s| s.meta.saved)
+            .map(|s| {
+                let saved = s.meta.saved;
+                (s, saved)
+            })
     }
 
     /// Moves to the Trash each of `takes` (take files an earlier save let
@@ -820,7 +1138,12 @@ impl Library {
             .map(|m| m.id)
             .filter(|id| valid_id(id))
             .or_else(|| Some(meta.id.clone()).filter(|id| valid_id(id)));
-        let copy_of = kept.as_deref().and_then(|id| self.home_of(id, &folder));
+        let top = project
+            .parent()
+            .unwrap_or_else(|| Loc::top(Place::Projects));
+        let copy_of = kept
+            .as_deref()
+            .and_then(|id| self.home_of(&top, id, &folder));
         let id = match kept {
             Some(id) if copy_of.is_none() => id,
             _ => new_id(),
@@ -830,15 +1153,16 @@ impl Library {
         Saved {
             id,
             copy_of,
-            cleared: 0,
+            ..Saved::default()
         }
     }
 
-    /// The project in Projects, other than `except`, that has `id` and is
-    /// still in the folder it was saved in ([`Meta::folder`]), if there is
-    /// one. Reads each project's project.txt.
-    fn home_of(&self, id: &str, except: &str) -> Option<String> {
-        let top = self.path(&Loc::top(Place::Projects)).ok()?;
+    /// The project in `top` (Projects, or the SD card's MPFree /
+    /// Projects), other than `except`, that has `id` and is still in the
+    /// folder it was saved in ([`Meta::folder`]), if there is one. Reads
+    /// each project's project.txt.
+    fn home_of(&self, top: &Loc, id: &str, except: &str) -> Option<String> {
+        let top = self.path(top).ok()?;
         let mut found: Vec<String> = fs::read_dir(top)
             .ok()?
             .filter_map(Result::ok)
@@ -860,6 +1184,37 @@ impl Library {
     /// in yet go in; new parts half written go away.
     fn recover(&self, dir: &Path) -> io::Result<()> {
         let (parts, new) = (dir.join(PARTS), dir.join(NEW_PARTS));
+        // A save on the SD card cut off after its old parts were copied
+        // into versions/ and renamed aside: the new parts were whole, so
+        // they go in, and then the old go. With no new parts (never so
+        // far), the old are put back.
+        let old = dir.join(OLD_PARTS);
+        if real_dir(&old) {
+            if !real_dir(&parts) {
+                if real_dir(&new) {
+                    fs::rename(&new, &parts)?;
+                } else {
+                    fs::rename(&old, &parts)?;
+                }
+                sync_dir(dir)?;
+            }
+            if real_dir(&old) {
+                crate::remove_tree(&old, 0)?;
+                sync_dir(dir)?;
+            }
+        }
+        // A copy into versions/ on the card cut off before it was named.
+        if let Ok(rd) = fs::read_dir(dir.join(VERSIONS)) {
+            for e in rd.filter_map(Result::ok) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.')
+                    && name.ends_with(".part")
+                    && e.file_type().is_ok_and(|t| t.is_dir())
+                {
+                    crate::remove_tree(&e.path(), 0)?;
+                }
+            }
+        }
         if real_dir(&new) {
             if real_dir(&parts) {
                 // Cut off before step 2 finished: the old save stands.
@@ -870,7 +1225,18 @@ impl Library {
             }
             sync_dir(dir)?;
         }
-        let _ = fs::remove_file(dir.join(format!("{PROJECT_FILE}.part")));
+        // project.txt for the parts now in place, written before the cut:
+        // in, if it checks against them (that save's parts got in whole);
+        // else it goes, and the last save stands.
+        let part = dir.join(format!("{PROJECT_FILE}.part"));
+        if fs::symlink_metadata(&part).is_ok_and(|m| m.is_file()) {
+            if fs::read(&part).is_ok_and(|t| save_checks(&t, &parts) == SaveCheck::Checks) {
+                fs::rename(&part, dir.join(PROJECT_FILE))?;
+                sync_dir(dir)?;
+            } else {
+                let _ = fs::remove_file(&part);
+            }
+        }
         // Sounds a cut-off save wrote but never named (write_samples):
         // files only, never a link.
         if let Ok(rd) = fs::read_dir(dir.join(SAMPLES)) {
@@ -917,6 +1283,9 @@ impl Library {
                     .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                     .filter_map(|e| {
                         let id = e.file_name().into_string().ok()?;
+                        if id.starts_with('.') {
+                            return None;
+                        }
                         let saved = fs::read_to_string(e.path().join(PROJECT_FILE))
                             .ok()
                             .and_then(|t| Meta::parse(&t).ok())
@@ -940,8 +1309,28 @@ impl Library {
         Ok(self.read_versions(&self.project_dir(project)?))
     }
 
-    /// Opens a project (finishing a save that was cut off first).
+    /// Opens a project (finishing a save that was cut off first): its
+    /// last save, or, when that doesn't check, the newest earlier save
+    /// that does ([`Library::open_project_checked`]).
     pub fn open_project(&self, project: &Loc) -> io::Result<Snapshot> {
+        self.open_project_checked(project).map(|o| o.snap)
+    }
+
+    /// Opens a project (finishing a save that was cut off first) and says
+    /// whether its last save opened (the SD card plan's screen 5b).
+    ///
+    /// The last save opens if it checks, or has no check (a build from
+    /// before checks saved it). If it doesn't check, the newest earlier
+    /// save that does opens instead, and nothing is deleted: the next
+    /// save keeps the one that didn't check as an earlier save. If none
+    /// does, nothing opens.
+    ///
+    /// A project on an SD card open read only is read as it is: nothing
+    /// is finished on a card that can't be written, and a save cut off
+    /// after its old parts went aside is read from its new parts (whole
+    /// by then) with its new project.txt, so it opens as the save that
+    /// was being made.
+    pub fn open_project_checked(&self, project: &Loc) -> io::Result<Opened> {
         let dir = self.project_dir(project)?;
         if !real_dir(&dir) {
             return Err(bad(
@@ -949,14 +1338,100 @@ impl Library {
                 format!("no project {}", project.name()),
             ));
         }
-        self.recover(&dir)?;
-        read_snapshot(&dir)
+        let (text, parts) = self.last_save(project, &dir)?;
+        let text = match text {
+            Ok(t) if save_checks(&t, &parts) != SaveCheck::DoesntCheck => {
+                return Ok(Opened {
+                    snap: snapshot_of(t, &parts)?,
+                    fell_back: None,
+                })
+            }
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let last_meta = text
+            .and_then(|t| String::from_utf8(t).ok())
+            .and_then(|t| Meta::parse(&t).ok());
+        let last = last_meta.as_ref().map(|m| m.saved).filter(|&s| s > 0);
+        let earlier = self.read_versions(&dir).into_iter().find_map(|v| {
+            let at = dir.join(VERSIONS).join(&v.id);
+            let t = fs::read(at.join(PROJECT_FILE)).ok()?;
+            if save_checks(&t, &at.join(PARTS)) == SaveCheck::DoesntCheck {
+                return None;
+            }
+            Some((snapshot_of(t, &at.join(PARTS)).ok()?, v))
+        });
+        // A card project: the stick's copy of its last good save (B3c),
+        // if it is newer than the newest earlier save that checks.
+        if project.place == Place::Card {
+            let id = last_meta.as_ref().map(|m| m.id.as_str());
+            if let Some((snap, saved)) = self.card_copy(id, project.name()) {
+                if earlier.as_ref().is_none_or(|(_, v)| saved > v.saved) {
+                    return Ok(Opened {
+                        snap,
+                        fell_back: Some(FellBack {
+                            last,
+                            version: String::new(),
+                            saved,
+                            from_stick: true,
+                        }),
+                    });
+                }
+            }
+        }
+        if let Some((snap, v)) = earlier {
+            return Ok(Opened {
+                snap,
+                fell_back: Some(FellBack {
+                    last,
+                    version: v.id,
+                    saved: v.saved,
+                    from_stick: false,
+                }),
+            });
+        }
+        Err(bad(
+            io::ErrorKind::InvalidData,
+            "its last save doesn\u{2019}t check, and no earlier save does",
+        ))
+    }
+
+    /// The last save's project.txt and the folder of its parts, a save
+    /// cut off finished first. On an SD card open read only nothing is
+    /// finished: a save cut off after its old parts went aside is read
+    /// from its new parts with its new project.txt, if that checks.
+    fn last_save(&self, project: &Loc, dir: &Path) -> io::Result<(io::Result<Vec<u8>>, PathBuf)> {
+        if project.place == Place::Card && !self.can_change(project) {
+            let parts = [PARTS, NEW_PARTS, OLD_PARTS]
+                .into_iter()
+                .map(|p| dir.join(p))
+                .find(|p| real_dir(p))
+                .unwrap_or_else(|| dir.join(PARTS));
+            let new = fs::read(dir.join(format!("{PROJECT_FILE}.part")))
+                .ok()
+                .filter(|t| save_checks(t, &parts) == SaveCheck::Checks);
+            return Ok((
+                new.map_or_else(|| fs::read(dir.join(PROJECT_FILE)), Ok),
+                parts,
+            ));
+        }
+        self.recover(dir)?;
+        Ok((fs::read(dir.join(PROJECT_FILE)), dir.join(PARTS)))
     }
 
     /// An earlier save, to open in its place (saving it then makes it the
-    /// newest save; nothing is lost).
+    /// newest save; nothing is lost). [`LAST_SAVE`] is the last save, read
+    /// as it is, whether it checks or not.
     pub fn open_version(&self, project: &Loc, id: &str) -> io::Result<Snapshot> {
         let dir = self.project_dir(project)?;
+        if id == LAST_SAVE {
+            if !real_dir(&dir) {
+                return Err(bad(io::ErrorKind::NotFound, "no such project"));
+            }
+            let (text, parts) = self.last_save(project, &dir)?;
+            return snapshot_of(text?, &parts);
+        }
         if !valid_name(id) {
             return Err(bad(io::ErrorKind::InvalidInput, "no such version"));
         }
@@ -974,6 +1449,9 @@ impl Library {
     /// in RAM written out, a resample). `name` gives the extension.
     pub fn add_sample_file(&self, project: &Loc, src: &Path, name: &str) -> io::Result<String> {
         let dir = self.project_dir(project)?;
+        if project.place == Place::Card {
+            self.check_writable(project)?;
+        }
         if !real_dir(&dir) {
             return Err(bad(io::ErrorKind::NotFound, "save the project first"));
         }
@@ -988,7 +1466,14 @@ impl Library {
                 !e.is_empty() && e.len() <= 5 && e.bytes().all(|b| b.is_ascii_alphanumeric())
             })
             .unwrap_or_else(|| "bin".into());
-        let tmp = samples.join(format!(".incoming-{}.part", std::process::id()));
+        // Longer than any name it is renamed to (32 hex digits, the
+        // length, a ~k and the extension), so on the SD card exFAT
+        // renames it in place.
+        let tmp = samples.join(format!(
+            "{INCOMING}{}-{}.part",
+            std::process::id(),
+            "0".repeat(64)
+        ));
         let r = (|| {
             let mut i = OpenOptions::new()
                 .read(true)
@@ -1058,8 +1543,14 @@ impl Library {
 /// of its own, without waiting for the disk; returns each hidden file with
 /// the name it goes to ([`place_samples`], once they are durable). If one
 /// can't be written, none is kept.
-fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+type Incoming = Vec<(PathBuf, PathBuf)>;
+
+/// Writes each sound the project hasn't got yet to a hidden file beside
+/// its name, all synced together: those files and their names, and the
+/// names of the sounds that waited ([`NewSample::may_wait`]).
+fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<(Incoming, Vec<String>)> {
     let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut waiting = Vec::new();
     let mut files = Vec::new();
     let r = (|| {
         for (i, s) in samples.iter().enumerate() {
@@ -1077,7 +1568,23 @@ fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, 
             if out.iter().any(|(_, d)| *d == dst) {
                 continue;
             }
-            let tmp = dir.join(format!("{INCOMING}{}-{i}.part", std::process::id()));
+            // Its file on a drive that's out (screen 4b): it waits.
+            if let (true, Some(from)) = (s.may_wait, &s.from) {
+                if fs::File::open(from).is_err() {
+                    if !waiting.contains(&s.file) {
+                        waiting.push(s.file.clone());
+                    }
+                    continue;
+                }
+            }
+            // Longer than the sound's own name, so renaming it to that
+            // name needs no more of exFAT's name entries: the SD card's
+            // rename is then one entry rewritten in place.
+            let tmp = dir.join(format!(
+                "{INCOMING}{}-{i}-{}.part",
+                std::process::id(),
+                s.file
+            ));
             out.push((tmp.clone(), dst));
             let mut f = OpenOptions::new()
                 .write(true)
@@ -1101,7 +1608,7 @@ fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, 
         }
         return Err(e);
     }
-    Ok(out)
+    Ok((out, waiting))
 }
 
 /// Renames the durable hidden files [`write_samples`] made to their names.
@@ -1133,9 +1640,21 @@ pub(crate) fn read_meta(path: &Path) -> Option<Meta> {
 }
 
 fn read_snapshot(dir: &Path) -> io::Result<Snapshot> {
-    let meta = Meta::parse(&fs::read_to_string(dir.join(PROJECT_FILE))?)?;
+    read_snapshot_from(dir, &dir.join(PARTS))
+}
+
+/// The project.txt in `dir` with the parts in `parts`.
+fn read_snapshot_from(dir: &Path, parts_dir: &Path) -> io::Result<Snapshot> {
+    snapshot_of(fs::read(dir.join(PROJECT_FILE))?, parts_dir)
+}
+
+/// A project.txt's text with the parts in `parts_dir`.
+fn snapshot_of(text: Vec<u8>, parts_dir: &Path) -> io::Result<Snapshot> {
+    let text = String::from_utf8(text)
+        .map_err(|_| bad(io::ErrorKind::InvalidData, "project.txt isn't text"))?;
+    let meta = Meta::parse(&text)?;
     let mut parts = Vec::new();
-    if let Ok(rd) = fs::read_dir(dir.join(PARTS)) {
+    if let Ok(rd) = fs::read_dir(parts_dir) {
         for e in rd.filter_map(Result::ok) {
             let Some(name) = e.file_name().into_string().ok() else {
                 continue;
@@ -1580,15 +2099,157 @@ mod tests {
         fs::write(dir.join(NEW_PARTS).join("transport.txt"), "half").unwrap();
         assert_eq!(lib.open_project(&p).unwrap().part("transport"), Some("one"));
         assert!(!dir.join(NEW_PARTS).exists());
-        // Cut off after the old parts went to versions/: the new ones go in.
+        // Cut off after the old parts went to versions/: the new ones go
+        // in, with the project.txt written for them before the cut.
         fs::create_dir(dir.join(NEW_PARTS)).unwrap();
         fs::write(dir.join(NEW_PARTS).join("transport.txt"), "two").unwrap();
-        fs::rename(dir.join(PARTS), dir.join(VERSIONS).join("x")).unwrap();
-        assert_eq!(lib.open_project(&p).unwrap().part("transport"), Some("two"));
-        // A project.txt.part left over is ignored and cleared.
+        let two = project_text(&meta("Song", 2), &snap("two", 2).parts);
+        fs::write(dir.join("project.txt.part"), &two).unwrap();
+        fs::create_dir(dir.join(VERSIONS).join("x")).unwrap();
+        fs::copy(
+            dir.join(PROJECT_FILE),
+            dir.join(VERSIONS).join("x").join(PROJECT_FILE),
+        )
+        .unwrap();
+        fs::rename(dir.join(PARTS), dir.join(VERSIONS).join("x").join(PARTS)).unwrap();
+        let back = lib.open_project(&p).unwrap();
+        assert_eq!((back.part("transport"), back.meta.saved), (Some("two"), 2));
+        assert!(!dir.join("project.txt.part").exists());
+        // Cut off with the new parts in, before their project.txt: it goes
+        // in too.
+        let three = project_text(&meta("Song", 3), &snap("three", 3).parts);
+        fs::write(dir.join("project.txt.part"), &three).unwrap();
+        fs::write(dir.join(PARTS).join("transport.txt"), "three").unwrap();
+        let back = lib.open_project(&p).unwrap();
+        assert_eq!(
+            (back.part("transport"), back.meta.saved),
+            (Some("three"), 3)
+        );
+        // A project.txt.part left over that isn't the parts' is cleared.
         fs::write(dir.join("project.txt.part"), "junk").unwrap();
         assert_eq!(lib.open_project(&p).unwrap().meta.name, "Song");
         assert!(!dir.join("project.txt.part").exists());
+        fs::write(dir.join("project.txt.part"), &two).unwrap();
+        assert_eq!(lib.open_project(&p).unwrap().meta.saved, 3);
+        assert!(!dir.join("project.txt.part").exists());
+    }
+
+    /// The SD card plan's screen 5b: a last save that doesn't check (a
+    /// part or project.txt not as written) isn't opened; the newest
+    /// earlier save that checks opens instead, and says so. Nothing is
+    /// deleted, and the next save keeps the one that didn't check as an
+    /// earlier save. A project.txt from before checks opens as it is.
+    #[test]
+    fn a_last_save_that_doesnt_check_opens_the_one_before() {
+        let d = temp();
+        let lib = Library::at(&d).unwrap();
+        let p = Loc::top(Place::Projects).join("Song").unwrap();
+        for t in 1..=3 {
+            lib.save_project(&p, &song("Song", t), 10).unwrap();
+        }
+        let dir = lib.root().join("Projects").join("Song");
+        let text = fs::read_to_string(dir.join(PROJECT_FILE)).unwrap();
+        assert!(
+            text.lines().nth(1).unwrap().starts_with("check = "),
+            "{text}"
+        );
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!((o.snap.meta.saved, o.fell_back), (3, None));
+        // A part cut short by a card pulled while exFAT wrote it.
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm").unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(o.snap.part("transport"), Some("bpm = 2\n"));
+        let v = lib.versions(&p).unwrap();
+        assert_eq!(
+            o.fell_back,
+            Some(FellBack {
+                last: Some(3),
+                version: v[0].id.clone(),
+                saved: 2,
+                from_stick: false,
+            })
+        );
+        assert_eq!(lib.open_project(&p).unwrap().meta.saved, 2);
+        // A part that came, or went: the same.
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm = 3\n").unwrap();
+        assert!(lib.open_project_checked(&p).unwrap().fell_back.is_none());
+        fs::write(dir.join(PARTS).join("mixer.txt"), "x").unwrap();
+        assert!(lib.open_project_checked(&p).unwrap().fell_back.is_some());
+        fs::remove_file(dir.join(PARTS).join("mixer.txt")).unwrap();
+        fs::remove_file(dir.join(PARTS).join("transport.txt")).unwrap();
+        assert!(lib.open_project_checked(&p).unwrap().fell_back.is_some());
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm = 3\n").unwrap();
+        // project.txt cut short, or a line of it changed.
+        let cut = &text[..text.len() - 4];
+        fs::write(dir.join(PROJECT_FILE), cut).unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(o.fell_back.map(|f| (f.last, f.saved)), Some((Some(3), 2)));
+        let two_lines: String = text.lines().take(2).map(|l| format!("{l}\n")).collect();
+        fs::write(dir.join(PROJECT_FILE), two_lines).unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(o.fell_back.map(|f| (f.last, f.saved)), Some((None, 2)));
+        fs::write(
+            dir.join(PROJECT_FILE),
+            text.replace("tempo = 92.5", "tempo = 92.6"),
+        )
+        .unwrap();
+        assert_eq!(
+            lib.open_project_checked(&p)
+                .unwrap()
+                .fell_back
+                .map(|f| f.last),
+            Some(Some(3))
+        );
+        fs::remove_file(dir.join(PROJECT_FILE)).unwrap();
+        assert!(lib.open_project_checked(&p).unwrap().fell_back.is_some());
+        // Read as it is from Earlier saves (screen 5b).
+        fs::write(dir.join(PROJECT_FILE), &text).unwrap();
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm").unwrap();
+        assert_eq!(
+            lib.open_version(&p, LAST_SAVE).unwrap().part("transport"),
+            Some("bpm")
+        );
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm = 3\n").unwrap();
+        // Nothing deleted, and the next save keeps it as an earlier save.
+        fs::write(
+            dir.join(PROJECT_FILE),
+            text.replace("tempo = 92.5", "tempo = 92.6"),
+        )
+        .unwrap();
+        assert_eq!(lib.versions(&p).unwrap().len(), 2);
+        lib.save_project(&p, &song("Song", 4), 10).unwrap();
+        let v = lib.versions(&p).unwrap();
+        assert_eq!(v.iter().map(|v| v.saved).collect::<Vec<_>>(), [3, 2, 1]);
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!((o.snap.meta.saved, o.fell_back), (4, None));
+        // An earlier save that doesn't check either is passed over.
+        let v2 = dir
+            .join(VERSIONS)
+            .join(&v[0].id)
+            .join(PARTS)
+            .join("transport.txt");
+        fs::write(&v2, "bpm = 9\n").unwrap();
+        fs::write(dir.join(PARTS).join("transport.txt"), "x").unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(o.fell_back.map(|f| f.saved), Some(2));
+        // None that checks: nothing opens.
+        for v in lib.versions(&p).unwrap() {
+            let at = dir
+                .join(VERSIONS)
+                .join(&v.id)
+                .join(PARTS)
+                .join("transport.txt");
+            fs::write(at, "x").unwrap();
+        }
+        let e = lib.open_project_checked(&p).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        // A project.txt from before checks opens as it is.
+        fs::write(dir.join(PROJECT_FILE), meta("Song", 4).to_text()).unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!((o.snap.part("transport"), o.fell_back), (Some("x"), None));
+        // The check line isn't kept as one of project.txt's other lines.
+        let m = Meta::parse(&project_text(&meta("Song", 4), &[])).unwrap();
+        assert_eq!(m, meta("Song", 4));
     }
 
     #[test]
@@ -2073,6 +2734,210 @@ mod tests {
             .unwrap();
         assert_ne!(c.id, a.id);
         assert_eq!(c.copy_of.as_deref(), Some("Song old"));
+    }
+
+    /// The SD card plan's B3: a project saved on the card, in its own
+    /// MPFree / Projects, whole there (its sounds too), its earlier saves
+    /// kept, and nothing on the card moved to another folder: old parts
+    /// are copied into versions/ and renamed in place. Only while the card
+    /// is open for saving.
+    #[test]
+    fn a_project_saves_whole_on_the_sd_card_with_nothing_moved_across_folders() {
+        let d = temp();
+        let lib = Library::at(&d).unwrap();
+        let card = d.join("card");
+        fs::create_dir_all(card.join(CARD_FOLDER)).unwrap();
+        fs::write(card.join("Akai song.xpj"), b"theirs").unwrap();
+        lib.set_card(Some(card.clone()));
+        let p = Library::card_projects().join("Night drive").unwrap();
+        assert!(Library::is_project_loc(&p));
+        assert!(!Library::is_project_loc(
+            &Loc::top(Place::Card).join("Night drive").unwrap()
+        ));
+        // Read only: refused, nothing written.
+        let e = lib
+            .save_project(&p, &song("Night drive", 1), 3)
+            .unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        assert!(!card.join("MPFree/Projects").exists());
+        // Open for saving: MPFree / Projects is made, and the project is
+        // whole there with its sound.
+        lib.set_card_saves(true);
+        let kick = NewSample::new(
+            "Kick.wav",
+            Arc::new(|w: &mut dyn Write| w.write_all(b"RIFFkick")),
+        );
+        for t in 1..=5 {
+            lib.save_project_with(&p, &song("Night drive", t), 3, std::slice::from_ref(&kick))
+                .unwrap();
+        }
+        let dir = card.join("MPFree/Projects/Night drive");
+        assert_eq!(fs::read(dir.join("samples/Kick.wav")).unwrap(), b"RIFFkick");
+        assert_eq!(
+            lib.open_project(&p).unwrap().part("transport"),
+            Some("bpm = 5\n")
+        );
+        let v = lib.versions(&p).unwrap();
+        assert_eq!(v.iter().map(|v| v.saved).collect::<Vec<_>>(), [4, 3, 2]);
+        assert_eq!(
+            lib.open_version(&p, &v[0].id).unwrap().part("transport"),
+            Some("bpm = 4\n")
+        );
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [PARTS, PROJECT_FILE, SAMPLES, VERSIONS]);
+        assert!(fs::read_dir(dir.join(VERSIONS)).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with('.')));
+        assert_eq!(fs::read(card.join("Akai song.xpj")).unwrap(), b"theirs");
+        // A save cut off after the old parts went aside: the new parts
+        // were whole, so they go in at the next open, and the old go.
+        fs::rename(dir.join(PARTS), dir.join(OLD_PARTS)).unwrap();
+        fs::create_dir(dir.join(NEW_PARTS)).unwrap();
+        fs::write(dir.join(NEW_PARTS).join("transport.txt"), "bpm = 6\n").unwrap();
+        let six = song("Night drive", 6);
+        fs::write(
+            dir.join("project.txt.part"),
+            project_text(&six.meta, &six.parts),
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join(VERSIONS).join(".9-9.part/parts")).unwrap();
+        // On a card open read only it reads as the save being made, and
+        // nothing on the card changes.
+        lib.set_card_saves(false);
+        let before = crate::tests::tree(&card);
+        assert_eq!(
+            lib.open_project(&p).unwrap().part("transport"),
+            Some("bpm = 6\n")
+        );
+        assert_eq!(
+            lib.versions(&p).unwrap().len(),
+            3,
+            "a half-made copy isn't a save"
+        );
+        assert_eq!(crate::tests::tree(&card), before);
+        lib.set_card_saves(true);
+        assert_eq!(
+            lib.open_project(&p).unwrap().part("transport"),
+            Some("bpm = 6\n")
+        );
+        assert!(!dir.join(OLD_PARTS).exists() && !dir.join(NEW_PARTS).exists());
+        assert!(!dir.join("project.txt.part").exists());
+        assert_eq!(lib.project_meta(&p).unwrap().saved, 6);
+        assert!(!dir.join(VERSIONS).join(".9-9.part").exists());
+        assert!(dir.join(PARTS).join("transport.txt").is_file());
+        // A sound added to the saved project, renamed in from a longer
+        // hidden name.
+        let src = d.join("snare.wav");
+        fs::write(&src, b"RIFFsnare").unwrap();
+        let name = lib.add_sample_file(&p, &src, "snare.wav").unwrap();
+        assert_eq!(
+            fs::read(lib.sample_path(&p, &name).unwrap()).unwrap(),
+            b"RIFFsnare"
+        );
+        // Copied on the card outside mpfree: a copy, with an id of its own.
+        let a = lib.save_project(&p, &song("Night drive", 7), 3).unwrap();
+        crate::copy_tree(&dir, &card.join("MPFree/Projects/Night drive copy"), 0).unwrap();
+        let c = Library::card_projects().join("Night drive copy").unwrap();
+        let s = lib
+            .save_project(&c, &song("Night drive copy", 8), 3)
+            .unwrap();
+        assert_ne!(s.id, a.id);
+        assert_eq!(s.copy_of.as_deref(), Some("Night drive"));
+        // While read only, a sound can't be added either.
+        lib.set_card_saves(false);
+        assert!(lib.add_sample_file(&p, &src, "snare.wav").is_err());
+    }
+
+    /// B3c: each save on the SD card keeps its project.txt and parts (not
+    /// its sounds) on the stick, by its id. When the card's last save
+    /// doesn't check, the stick's copy opens if it is newer than any
+    /// earlier save on the card that checks, even on a card open read
+    /// only; it goes when the project is deleted for good. Projects on the
+    /// stick have none.
+    #[test]
+    fn a_card_projects_small_files_are_kept_on_the_stick() {
+        let d = temp();
+        let lib = Library::at(&d).unwrap();
+        let card = d.join("card");
+        fs::create_dir_all(card.join(CARD_FOLDER)).unwrap();
+        lib.set_card(Some(card.clone()));
+        lib.set_card_saves(true);
+        let p = Library::card_projects().join("Night drive").unwrap();
+        let s1 = lib.save_project(&p, &song("Night drive", 1), 3).unwrap();
+        assert_eq!(s1.no_stick_copy, None);
+        let s2 = lib.save_project(&p, &song("Night drive", 2), 3).unwrap();
+        assert_eq!(s2.id, s1.id);
+        let top = lib.root().join(crate::WORK).join(CARD_COPIES);
+        let copy = top.join(&s2.id);
+        assert_eq!(
+            fs::read_to_string(copy.join(PARTS).join("transport.txt")).unwrap(),
+            "bpm = 2\n"
+        );
+        let names: Vec<String> = fs::read_dir(&top)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            std::slice::from_ref(&s2.id),
+            "nothing half made left"
+        );
+        // The card's last save cut short: the stick's copy opens, newer
+        // than the earlier save on the card.
+        let dir = card.join("MPFree/Projects/Night drive");
+        let text = fs::read_to_string(dir.join(PROJECT_FILE)).unwrap();
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm").unwrap();
+        let want = Some(FellBack {
+            last: Some(2),
+            version: String::new(),
+            saved: 2,
+            from_stick: true,
+        });
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(
+            (o.snap.part("transport"), &o.fell_back),
+            (Some("bpm = 2\n"), &want)
+        );
+        lib.set_card_saves(false);
+        let before = crate::tests::tree(&card);
+        assert_eq!(lib.open_project_checked(&p).unwrap().fell_back, want);
+        assert_eq!(crate::tests::tree(&card), before);
+        lib.set_card_saves(true);
+        // project.txt gone too: found by the folder it was saved in.
+        fs::remove_file(dir.join(PROJECT_FILE)).unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(
+            o.fell_back.map(|f| (f.last, f.from_stick)),
+            Some((None, true))
+        );
+        // A copy that doesn't check isn't used: the save before on the
+        // card opens.
+        fs::write(dir.join(PROJECT_FILE), &text).unwrap();
+        fs::write(copy.join(PARTS).join("transport.txt"), "x").unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(
+            o.fell_back.map(|f| (f.saved, f.from_stick)),
+            Some((1, false))
+        );
+        // The next save puts a new copy in place of the old.
+        lib.save_project(&p, &song("Night drive", 3), 3).unwrap();
+        assert_eq!(
+            fs::read_to_string(copy.join(PARTS).join("transport.txt")).unwrap(),
+            "bpm = 3\n"
+        );
+        // Deleted for good: its copy goes too.
+        lib.delete_for_good(&p).unwrap();
+        assert!(!copy.exists());
+        // A project on the stick keeps none.
+        let stick = Loc::top(Place::Projects).join("Song").unwrap();
+        lib.save_project(&stick, &song("Song", 1), 3).unwrap();
+        assert_eq!(fs::read_dir(&top).unwrap().count(), 0);
     }
 
     /// A project saved by a build from before ids gets one at its first

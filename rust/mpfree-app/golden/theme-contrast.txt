@@ -9,7 +9,9 @@ abletown arp-workspace-record 1 # AbleTown (22 Nov): faded off-state labels and 
 abletown arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
 abletown arrange-instruments 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 abletown browser-samples 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 abletown browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 abletown chain 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown chain-comp 3 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
@@ -82,7 +84,9 @@ console arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 console arrange-song-tempo 1 # before the theme refactor (phase 0 baseline)
 console browser 3 # before the theme refactor (phase 0 baseline)
 console browser-kits 1 # before the theme refactor (phase 0 baseline)
+console browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 console browser-samples 7 # before the theme refactor (phase 0 baseline)
+console browser-save-as-card 3 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 console browser-xy-layouts 3 # as browser (the same runs: each row's star while not starred)
 console chain 1 # before the theme refactor (phase 0 baseline)
 console chain-sidechain-list 1 # before the theme refactor (phase 0 baseline)
@@ -255,7 +259,9 @@ default arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c
 default arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 default browser 3 # before the theme refactor (phase 0 baseline)
 default browser-kits 1 # before the theme refactor (phase 0 baseline)
+default browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 default browser-samples 7 # before the theme refactor (phase 0 baseline)
+default browser-save-as-card 3 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 default browser-xy-layouts 3 # as browser (the same runs: each row's star while not starred)
 default chain 2 # before the theme refactor (phase 0 baseline)
 default chain-comp 1 # before the theme refactor (phase 0 baseline)
@@ -414,7 +420,9 @@ default xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); t
 light arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
 light arrange-instruments 1 # Light (phase 4): faint text, under 3:1 in Default too
 light browser 2 # Light (phase 4): faint text, under 3:1 in Default too
+light browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 light browser-samples 6 # Light (phase 4): faint text, under 3:1 in Default too
+light browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 light browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 light chain 1 # Light (phase 4): faint text, under 3:1 in Default too
 light chain-xy 1 # as chain (the same page and runs; the XY marks add none)
@@ -464,7 +472,9 @@ slate arp-workspace-record 3 # Slate (22 Nov): faded off-state labels and small 
 slate arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
 slate arrange-instruments 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate browser 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 slate browser-samples 6 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 slate browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 slate chain 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate chain-comp 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
@@ -574,8 +584,11 @@ spaceship arrange-song-zoom-4 14 # new screen (Arrange 6.4): arrange-song's fain
 spaceship arrange-song-zoom-64 18 # new screen (Arrange 6.4): arrange-song's faint runs; the ruler's faint bar numbers, spread out, count as more runs
 spaceship browser 3 # before the theme refactor (phase 0 baseline)
 spaceship browser-kits 1 # before the theme refactor (phase 0 baseline)
+spaceship browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 spaceship browser-samples 22 # before the theme refactor (phase 0 baseline)
+spaceship browser-save-as-card 3 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 spaceship browser-sd-card 15 # the pad map's faint empty cells, as on browser-samples (Spaceship shows the map under a sound); none of the SD card place's own
+spaceship browser-sd-card-saving 15 # the pad map's faint empty cells, as browser-sd-card; none of the card's MPFree folder's own (SD card plan B3a)
 spaceship browser-set-song 4 # the Fade row, faint while Ends isn't Fade (live shows B1)
 spaceship browser-xy-layouts 3 # as browser (the same runs: each row's star while not starred)
 spaceship chain 3 # before the theme refactor (phase 0 baseline)
@@ -776,7 +789,9 @@ spaceship xy-banner 1 # the Synth tab's own runs under the XY banner (as synth);
 synthwave arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
 synthwave arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 synthwave browser 2 # before the theme refactor (phase 0 baseline)
+synthwave browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 synthwave browser-samples 6 # before the theme refactor (phase 0 baseline)
+synthwave browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 synthwave browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 synthwave chain 1 # before the theme refactor (phase 0 baseline)
 synthwave chain-xy 1 # as chain (the same page and runs; the XY marks add none)
