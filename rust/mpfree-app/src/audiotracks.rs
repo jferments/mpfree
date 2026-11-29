@@ -1696,6 +1696,13 @@ impl TrackHost {
         self.host.tracks.player_end(self.period_frames);
     }
 
+    /// The player, lent to the sampler between [`TrackHost::player_begin`]
+    /// and [`TrackHost::player_end`] (sampler plan step 22b), once the
+    /// tracks' worker has given it.
+    pub fn player_mut(&mut self) -> Option<&mut mpfree_stream::player::Player> {
+        self.host.tracks.player_mut()
+    }
+
     /// [`TrackHost::period`] with the tracks' loops (phase 4b): planned
     /// before the looper ran
     /// ([`TrackHost::plan_loops`]), and each loop's sound in the period by
