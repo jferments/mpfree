@@ -49,6 +49,7 @@ pub mod textpad;
 pub mod theme;
 pub mod touch;
 pub mod ui;
+pub mod vision;
 pub mod wave;
 pub mod widgets;
 

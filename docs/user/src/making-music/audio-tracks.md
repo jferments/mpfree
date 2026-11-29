@@ -21,7 +21,7 @@ An audio track is a track of your project like any other: it sits in the track l
 5. Play a little and watch the track's level bar: it should move well up but not turn red.
 6. Press **REC**, then **PLAY**, and play. Press **STOP** when you're done.
 
-The take shows as a **region**: a block in the track's colour with its waveform. While a track records, a red block grows from where it started.
+The take shows as a **region**: a block in the track's colour with its waveform, and its name at the top left on a patch of the block's colour so the wave never runs under the words. While a track records, a red block grows from where it started.
 
 **A sound from the Sample tab.** A sample can go on an audio track too: on the Sample tab's **Slice** tool, set **Put on** to **Audio track** and tap **To audio track**. It goes on the first empty track from the bar the playhead is in, each slice a region of its own (see [Audio track: the slices on the song](sampling.md#audio-track-the-slices-on-the-song)). **Undo** here takes it off.
 
@@ -73,7 +73,7 @@ An empty audio cell is drawn dashed; a tap on it says how to fill it.
 |---|---|
 | **from 17.1** (amber) | Launched: it starts at bar 17. |
 | **waits 18.1** (amber) | Its audio is still loading from the drive, so it starts a little later, on bar 18, in time with the bar. |
-| **made at 120** (amber) | It was made at 120 BPM, its **Tempo** is **Off**, and the project plays at another tempo, so each pass leaves a gap or cuts its end off. **Repitch** or **Stretch** on the Clip tab keeps it on the bars (below). |
+| **made at 120** (amber; **120 BPM** in a narrow cell) | It was made at 120 BPM, its **Tempo** is **Off**, and the project plays at another tempo, so each pass leaves a gap or cuts its end off. **Repitch** or **Stretch** on the Clip tab keeps it on the bars (below). |
 | **not ready** (red) | Its audio couldn't be loaded in time, or on **Stretch** with **Until ready** set to **keep pitch** its copy wasn't made in time, so the launch was cancelled. Tap it to try again. |
 | **missing** (red) | A recording it plays wasn't found when the project opened. It can't play. |
 | **copy 40 %** (blue, a line filling along its foot) | On **Stretch**, its copy for the tempo now is being made (0 % while it waits its turn behind others). |

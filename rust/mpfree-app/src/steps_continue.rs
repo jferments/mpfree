@@ -22,6 +22,7 @@
 //! owner's "Continue on Steps" card (24 Nov 2026).
 
 use mpfree_ui::draw::{card, card_head};
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
 
 /// The page while Continue is open on Steps: the grid, the bar strip in
@@ -99,20 +100,34 @@ impl Widget for BarStrip {
         cx.canvas.fill_rect(r, t.bg);
         cx.panel(r);
         let cap = Rect::new(r.x + 14, r.y + 10, STRIP_LEFT - 20, 16);
-        cx.text(FontId::Bold, 13.0, cap, Align::Left, t.text_dim, "BARS");
+        cx.text(
+            FontId::Bold,
+            SIZE_FLOOR,
+            cap,
+            Align::Left,
+            t.text_dim,
+            "BARS",
+        );
         let (one, two) = (
             Rect::new(cap.x, cap.y + 20, cap.w, 14),
             Rect::new(cap.x, cap.y + 36, cap.w, 14),
         );
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             one,
             Align::Left,
             t.text_faint,
             "tap one: page",
         );
-        cx.text(FontId::Sans, 12.0, two, Align::Left, t.text_faint, "to it");
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            two,
+            Align::Left,
+            t.text_faint,
+            "to it",
+        );
         for (i, (label, pic)) in self.tiles(r).into_iter().enumerate() {
             let bar = &self.bars[i];
             let shown = i == self.shown;
@@ -133,7 +148,7 @@ impl Widget for BarStrip {
             } else {
                 (i + 1).to_string()
             };
-            cx.text(FontId::Sans, 12.0, label, Align::Left, ink, &words);
+            cx.text(FontId::Sans, SIZE_FLOOR, label, Align::Left, ink, &words);
             cx.canvas.fill_round_rect(pic, 8, t.bg);
             if shown {
                 cx.canvas.stroke_round_rect(pic.inset(-2), 9, 2, t.accent);
@@ -264,7 +279,7 @@ impl Widget for ContinuePanel {
         let hint = Rect::new(r.x + 12, h.y, 360, h.h);
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             hint,
             Align::Right,
             t.text_faint,
@@ -288,7 +303,7 @@ impl Widget for ContinuePanel {
         let tries_head = Rect::new(g.tries.x, h.y, g.tries.w, h.h);
         cx.text(
             FontId::Bold,
-            13.0,
+            SIZE_FLOOR,
             tries_head,
             Align::Left,
             t.text_dim,
@@ -296,7 +311,7 @@ impl Widget for ContinuePanel {
         );
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             tries_head,
             Align::Right,
             t.text_faint,
@@ -322,7 +337,7 @@ impl Widget for ContinuePanel {
         let ink = if l.warn { t.warn } else { t.text_dim };
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             line_r.take_top(20).0,
             Align::Left,
             ink,

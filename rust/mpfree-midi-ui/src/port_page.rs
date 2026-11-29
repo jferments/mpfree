@@ -39,6 +39,7 @@
 //! [`Live::early_ms`]: crate::Live::early_ms
 //! [`PortLive::sending`]: crate::PortLive::sending
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::time::Duration;
 
 use mpfree_midi::monitor::{Dir, What};
@@ -1185,7 +1186,7 @@ impl IoSection for PortPage {
             // A narrow chip takes the smaller letters, so "All notes off"
             // fits.
             let px = if cr.w < CHIP_W {
-                t.size_small * 0.9
+                SIZE_FLOOR
             } else {
                 t.size_small
             };

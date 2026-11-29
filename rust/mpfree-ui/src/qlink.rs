@@ -22,6 +22,7 @@
 use crate::color::Color;
 use crate::draw;
 use crate::geom::Rect;
+use crate::sizes::SIZE_FLOOR;
 use crate::text::{Align, FontId};
 use crate::theme::Theme;
 use crate::touch::{Class, Fingers};
@@ -123,7 +124,7 @@ pub fn card_head(
     let (top, rest) = inner.take_top(18);
     cx.text(
         FontId::Bold,
-        13.0,
+        SIZE_FLOOR,
         top,
         Align::Center,
         number,
@@ -135,11 +136,11 @@ pub fn card_head(
     rest
 }
 
-/// The size for a card's name or value in `w` pixels: 16 px, or 13 when
-/// it would not fit ("Loop start", "12 of 15").
+/// The size for a card's name or value in `w` pixels: 16 px, or the
+/// size floor (14) when it would not fit ("Loop start", "12 of 15").
 pub fn fitting(cx: &mut PaintCx, s: &str, w: i32) -> f32 {
     if cx.measure(FontId::Bold, 16.0, s) > w {
-        13.0
+        SIZE_FLOOR
     } else {
         16.0
     }
@@ -202,7 +203,7 @@ impl Widget for QLinkColumn {
             let ink = t.ink_on(*col);
             let (a, b) = hr.inset_xy(6, 4).take_top(20);
             cx.text(FontId::Bold, 14.0, a, Align::Center, ink, top);
-            let px = fitting(cx, under, b.w).min(13.0);
+            let px = fitting(cx, under, b.w).min(SIZE_FLOOR);
             cx.text(FontId::Sans, px, b, Align::Center, ink, under);
         }
         for (k, cr) in self.rects(r).into_iter().enumerate() {
@@ -219,7 +220,7 @@ impl Widget for QLinkColumn {
                 let (top, rest) = inner.take_top(18);
                 cx.text(
                     FontId::Bold,
-                    13.0,
+                    SIZE_FLOOR,
                     top,
                     Align::Center,
                     t.text_faint,
@@ -227,7 +228,7 @@ impl Widget for QLinkColumn {
                 );
                 cx.text(
                     FontId::Sans,
-                    13.0,
+                    SIZE_FLOOR,
                     rest,
                     Align::Center,
                     t.text_faint,
@@ -396,7 +397,15 @@ impl Widget for MasterBar {
         // Across the whole bar: a slim one's inside is narrower than the
         // word.
         let top = Rect::new(r.x, top.y, r.w, top.h);
-        cx.text(FontId::Bold, 10.5, top, Align::Center, t.text_dim, "MASTER");
+        // In capitals it is wider than the slim bar at the size floor.
+        cx.text(
+            FontId::Bold,
+            SIZE_FLOOR,
+            top,
+            Align::Center,
+            t.text_dim,
+            "Master",
+        );
         let (bottom, _) = inner.take_bottom(46);
         let bars = MasterBar::track(r);
         let beside = r.w >= SCALE_BESIDE_W;
@@ -417,8 +426,8 @@ impl Widget for MasterBar {
                 let txt = format!("{}", db.abs() as i32);
                 cx.text(
                     FontId::Sans,
-                    10.0,
-                    Rect::new(scale.x, y - 6, scale.w, 12),
+                    SIZE_FLOOR,
+                    Rect::new(scale.x, y - 7, scale.w, 14),
                     Align::Right,
                     t.text_faint,
                     &txt,
@@ -443,12 +452,12 @@ impl Widget for MasterBar {
             for db in marks {
                 let y = MasterBar::y_of(bars, db);
                 let txt = format!("{}", db.abs() as i32);
-                let w = cx.measure(FontId::Bold, 11.0, &txt) + 6;
+                let w = cx.measure(FontId::Bold, SIZE_FLOOR, &txt) + 6;
                 cx.canvas
                     .fill_rect(Rect::new(bars.x - 2, y, 5, 1), t.text_dim);
-                let back = Rect::new(bars.right() - w + 2, y - 7, w, 14);
+                let back = Rect::new(bars.right() - w + 2, y - 8, w, 16);
                 cx.canvas.fill_round_rect(back, 3, t.bg.with_alpha(210));
-                cx.text(FontId::Bold, 11.0, back, Align::Center, t.text, &txt);
+                cx.text(FontId::Bold, SIZE_FLOOR, back, Align::Center, t.text, &txt);
             }
         }
         let fy = MasterBar::y_of(bars, self.fader_db);
@@ -457,10 +466,12 @@ impl Widget for MasterBar {
         let (b1, b2) = bottom.take_top(22);
         cx.text(FontId::Bold, 14.0, b1, Align::Center, t.text, &self.text);
         if self.limit_db > 0.05 {
+            // Across the whole bar, as its name: the inside is narrower
+            // than the words.
             cx.text(
                 FontId::Sans,
-                10.5,
-                b2,
+                SIZE_FLOOR,
+                Rect::new(r.x, b2.y, r.w, b2.h),
                 Align::Center,
                 t.warn,
                 &format!("LIM {:.1}", self.limit_db),

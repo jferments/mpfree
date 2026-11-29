@@ -22,7 +22,7 @@ At the row's right is the **Loop group**, for playing the loops together: **Leve
 
 1. Set the tempo you want (see [Your first beat](first-beat.md#set-the-tempo)). The loop keeps it.
 2. Press **PLAY**. The transport bar counts bars and beats.
-3. Tap **Loop 1's ring**. The ring turns red and waits for the next bar line, counting down the beats in the last bar ("3 beats to REC"; a tap in the bar's last beat waits for the bar after, so you always get at least a beat to get ready). Then it records, going round with the bars.
+3. Tap **Loop 1's ring**. The ring turns red and waits for the next bar line, counting down the beats in the last bar (a big 3 over "to REC"; a tap in the bar's last beat waits for the bar after, so you always get at least a beat to get ready). Then it records, going round with the bars.
 4. Play the pads. With a pattern playing, the loop is as long as the pattern (**Length: Pattern**, the default) and closes by itself, so it always fits the beat. With nothing else playing, play a beat as long as you like: the loop keeps recording until you end it.
 5. With nothing else playing, tap the ring again just before the end of your beat. The loop closes at the end of that bar and starts playing back what you played, the ring in the loop's colour.
 

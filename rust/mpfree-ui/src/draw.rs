@@ -81,8 +81,8 @@ pub fn sound_group(name: &str) -> Option<&'static str> {
     kind(name).map(|k| k.2)
 }
 
-/// Text sizes the panels use (the mockups' own).
-pub const HEAD_PX: f32 = 12.5;
+/// A card's heading: the size floor ([`crate::sizes::SIZE_FLOOR`]).
+pub const HEAD_PX: f32 = crate::sizes::SIZE_FLOOR;
 
 /// A dot of radius `r` centred on (x, y).
 pub fn dot(cx: &mut PaintCx, x: i32, y: i32, r: i32, c: Color) {
