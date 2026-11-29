@@ -7,7 +7,7 @@ use crate::layout;
 use crate::style::{Styled, GLOW_REACH};
 use crate::text::{Align, FontId, Fonts};
 use crate::theme::{Backdrop, Theme};
-use crate::touch::{Class, Commit, Consequence, Context, Movement, Timing};
+use crate::touch::{Class, Commit, Consequence, Context, Movement, Thresholds, Timing};
 use crate::Color;
 use std::any::Any;
 
@@ -617,15 +617,19 @@ struct Held {
     widget: usize,
     target: Target,
     /// Where the finger went down: a list row's hold ends when the finger
-    /// moves off as a scroll ([`HOLD_SLOP`]).
+    /// moves off as a scroll ([`Thresholds::hold_slop`]).
     at: (i32, i32),
     /// The wheel has turned it: the lift is no tap.
     turned: bool,
 }
 
 /// How far a finger on a control that is not a value of its own (a list's
-/// row) may move before it is a scroll and the wheel lets the row go.
-const HOLD_SLOP: i32 = 12;
+/// row) may move before it is a scroll and the wheel lets the row go:
+/// [`Thresholds::hold_slop`], 12 px unless Prefs' "A drag starts after"
+/// raised it.
+fn hold_slop() -> i32 {
+    Thresholds::now().hold_slop
+}
 
 /// The finger the app's wheel push touches with: its touches never hold.
 pub const WHEEL_FINGER: u64 = u64::MAX - 1;
@@ -1394,7 +1398,7 @@ impl Ui {
                     }
                 } else if let Some(k) = self.held.iter().position(|h| h.finger == finger) {
                     let h = &self.held[k];
-                    let far = (x - h.at.0).abs().max((y - h.at.1).abs()) > HOLD_SLOP;
+                    let far = (x - h.at.0).abs().max((y - h.at.1).abs()) > hold_slop();
                     // A value dragged keeps the wheel; a row dragged is a
                     // scroll, and the wheel lets it go.
                     if far && h.target.gesture != Gesture::Drag {

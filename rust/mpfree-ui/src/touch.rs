@@ -219,8 +219,9 @@ pub fn needed(declared: Class, called: Class) -> Class {
 
 /// How far a finger may move per gesture before it counts as something
 /// else, in pixels (layout spec 1a, "Thresholds per gesture"). Touch
-/// assistance, a profile setting still to come, may raise the first three
-/// and never adds a dead zone to faders or the XY pad.
+/// assistance (Prefs' "A drag starts after", touch A10) raises the first
+/// three and never adds a dead zone to faders, knobs or the XY pad, which
+/// follow the finger from where it lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Thresholds {
     /// A tap that moved less than this is still a tap.
@@ -249,6 +250,44 @@ impl Thresholds {
 impl Default for Thresholds {
     fn default() -> Thresholds {
         Thresholds::STANDARD
+    }
+}
+
+/// Prefs' "A drag starts after" choices, in pixels: today's 12 (1.4 mm),
+/// 20 and 28 (3.3 mm), for a finger that shakes or lands rolling.
+pub const DRAG_AFTER: [i32; 3] = [12, 20, 28];
+
+thread_local! {
+    /// The thresholds in force on this thread: the screen's thread sets
+    /// them from Prefs, and a test's own thread starts at Standard, so one
+    /// test's setting never reaches another.
+    static NOW: std::cell::Cell<Thresholds> = const { std::cell::Cell::new(Thresholds::STANDARD) };
+}
+
+impl Thresholds {
+    /// Standard, with a tap, a structural pickup and a hold each allowed
+    /// `px` of movement (Prefs' "A drag starts after"). Scrolls and
+    /// pinches start where they did, except where a list's tap and scroll
+    /// are the same movement: there a tap stays a tap that far.
+    pub const fn drag_after(px: i32) -> Thresholds {
+        Thresholds {
+            tap: px,
+            pickup: px,
+            hold_slop: px,
+            ..Thresholds::STANDARD
+        }
+    }
+
+    /// The thresholds the screen uses now (Standard until Prefs raises
+    /// them). Widgets read them as a finger moves, so a change in Prefs
+    /// holds from the next touch.
+    pub fn now() -> Thresholds {
+        NOW.with(std::cell::Cell::get)
+    }
+
+    /// Sets the thresholds for this thread: the screen's, from Prefs.
+    pub fn set(t: Thresholds) {
+        NOW.with(|n| n.set(t));
     }
 }
 
@@ -461,5 +500,21 @@ mod tests {
         assert!(!p.lifted_inside(181, 140), "slid off: called off");
         assert!(!p.moved_past(150, 130, Thresholds::STANDARD.tap));
         assert!(p.moved_past(160, 140, Thresholds::STANDARD.tap));
+    }
+
+    /// Prefs' "A drag starts after" raises a tap, a pickup and a hold, on
+    /// this thread only; scrolls and pinches stay.
+    #[test]
+    fn a_drag_starts_where_prefs_says_on_this_thread_only() {
+        assert_eq!(Thresholds::now(), Thresholds::STANDARD);
+        let far = Thresholds::drag_after(DRAG_AFTER[2]);
+        assert_eq!((far.tap, far.pickup, far.hold_slop), (28, 28, 28));
+        assert_eq!((far.scroll, far.pinch), (12, 16));
+        Thresholds::set(far);
+        assert_eq!(Thresholds::now(), far);
+        let other = std::thread::spawn(Thresholds::now).join().unwrap();
+        assert_eq!(other, Thresholds::STANDARD);
+        Thresholds::set(Thresholds::STANDARD);
+        assert_eq!(Thresholds::drag_after(12), Thresholds::STANDARD);
     }
 }

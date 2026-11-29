@@ -139,6 +139,11 @@ pub struct Theme {
     /// Light or dark, for `light_dark()` rules ([`Mode::Auto`] works it
     /// out from `bg` and `text`).
     pub mode: Mode,
+    /// The contrast every word reaches through [`Theme::readable`] and
+    /// [`Theme::ink_on`]: [`WORDS`] (4.5:1), or [`HIGH_WORDS`] (7:1) under
+    /// Prefs' High contrast ([`Theme::high_contrast`]). Not a theme file
+    /// key: a theme can't lower it.
+    pub words: f32,
     /// Each role's colour, worked out from `sources` ([`Theme::role`]).
     pub(crate) roles: [Color; ROLE_COUNT],
     /// Each role's rule or colour: the table's rule unless the theme sets
@@ -163,6 +168,18 @@ pub const BUILTIN: [&str; 8] = [
 /// contrast check calls unreadable. Below it, Prefs > Appearance itself
 /// couldn't be read to pick another theme ([`Theme::unusable`]).
 pub const FLOOR: f32 = crate::lint::FLOOR;
+
+/// What every word reaches on what it is drawn on (touch A9, every word at
+/// 4.5:1).
+pub const WORDS: f32 = 4.5;
+
+/// What every word reaches under Prefs' High contrast (touch A10): 7:1,
+/// the live-text aim of the touch design's tab 7.
+pub const HIGH_WORDS: f32 = 7.0;
+
+/// What a control's edge reaches on the panel under High contrast: 4.5:1,
+/// where the themes' own reach 3:1.
+pub const HIGH_EDGE: f32 = 4.5;
 
 impl Theme {
     /// The default: dark, for a studio, with one blue accent and status colours.
@@ -207,6 +224,7 @@ impl Theme {
             startup: Startup::Synthwave,
             tint: 0,
             mode: Mode::Auto,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -260,6 +278,7 @@ impl Theme {
             startup: Startup::Synthwave,
             tint: 0,
             mode: Mode::Light,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -312,6 +331,7 @@ impl Theme {
             startup: Startup::Synthwave,
             tint: 0,
             mode: Mode::Light,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -383,6 +403,7 @@ impl Theme {
             startup: Startup::Synthwave,
             tint: 0,
             mode: Mode::Auto,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -440,6 +461,7 @@ impl Theme {
             startup: Startup::Synthwave,
             tint: 0,
             mode: Mode::Light,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -487,6 +509,7 @@ impl Theme {
             startup: Startup::Console,
             tint: 170,
             mode: Mode::Auto,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -537,6 +560,7 @@ impl Theme {
             startup: Startup::Synthwave,
             tint: 70,
             mode: Mode::Auto,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -590,6 +614,7 @@ impl Theme {
             startup: Startup::Spaceship,
             tint: 110,
             mode: Mode::Auto,
+            words: WORDS,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -707,6 +732,82 @@ impl Theme {
     /// A role's rule or colour as this theme has it.
     pub fn role_source(&self, r: Role) -> &Expr {
         &self.sources[r as usize]
+    }
+
+    /// This theme under Prefs' High contrast (touch A10): every word at
+    /// 7:1 ([`HIGH_WORDS`]) on the page, the panels and the buttons, and
+    /// control edges at 4.5:1 on the panel ([`HIGH_EDGE`]). Its text, dim
+    /// and faint text move towards white (a dark theme) or black (a light
+    /// one) just far enough; the words [`Theme::readable`] and
+    /// [`Theme::ink_on`] give, the accent's and a picked button's own
+    /// words and the edge role go as far as they need; a page too
+    /// mid-grey for 7:1 (Slate's) moves away from the words just far
+    /// enough, and so does an accent too mid-tone for its words (Light's
+    /// blue). The track colours and the rest stay the theme's own, so it
+    /// still looks like itself,
+    /// and a theme that already meets all that (Stage) comes back with
+    /// its colours as they were.
+    pub fn high_contrast(&self) -> Theme {
+        let mut t = self.clone();
+        t.words = HIGH_WORDS;
+        let black = Color::rgb(0x000000);
+        let white = Color::rgb(0xFFFFFF);
+        let (end, away) = if t.is_light() {
+            (black, white)
+        } else {
+            (white, black)
+        };
+        // A page or button too close to the words' end for 7:1 moves away
+        // from it (contrast is the same both ways, so `reach` can move it).
+        t.bg = crate::roles::reach(t.bg, away, end, HIGH_WORDS);
+        if contrast(t.panel(), end) < HIGH_WORDS {
+            t.surface = crate::roles::reach(t.panel(), away, end, HIGH_WORDS);
+        }
+        let raised = over(t.raised, t.panel());
+        if contrast(raised, end) < HIGH_WORDS {
+            t.raised = crate::roles::reach(raised, away, end, HIGH_WORDS);
+        }
+        let under = [t.bg, t.panel(), over(t.raised, t.panel())];
+        for c in [&mut t.text, &mut t.text_dim, &mut t.text_faint] {
+            for on in under {
+                *c = crate::roles::reach(*c, end, on, HIGH_WORDS);
+            }
+        }
+        // The accent's words go on the way they lean; on a mid-tone accent
+        // (Light's blue) that isn't enough, and the accent moves the other
+        // way just far enough.
+        let accent = over(t.accent, t.panel());
+        let lum = crate::roles::luminance;
+        let (ink_end, other) = if lum(over(t.on_accent, accent)) > lum(accent) {
+            (white, black)
+        } else {
+            (black, white)
+        };
+        t.on_accent = crate::roles::reach(t.on_accent, ink_end, accent, HIGH_WORDS);
+        if contrast(t.on_accent, accent) < HIGH_WORDS {
+            t.accent = crate::roles::reach(accent, other, t.on_accent, HIGH_WORDS);
+        }
+        t.resolve_roles();
+        let panel = t.panel();
+        // A theme may pick with its own colour, and word it on its own.
+        let picked = over(t.picked(), panel);
+        if contrast(over(t.on_picked(), picked), picked) < HIGH_WORDS {
+            let to = if contrast(black, picked) >= contrast(white, picked) {
+                black
+            } else {
+                white
+            };
+            let ink = crate::roles::reach(t.on_picked(), to, picked, HIGH_WORDS);
+            t.set_role(Role::OnPicked, Expr::Hex(ink))
+                .expect("a colour reads nothing");
+        }
+        let edge = over(t.role(Role::ControlEdge), panel);
+        if contrast(edge, panel) < HIGH_EDGE {
+            let edge = crate::roles::reach(edge, end, panel, HIGH_EDGE);
+            t.set_role(Role::ControlEdge, Expr::Hex(edge))
+                .expect("a colour reads nothing");
+        }
+        t
     }
 
     /// Sets a role to a colour or rule and works every role out again.
@@ -1626,6 +1727,68 @@ mod tests {
         assert!(contrast(t.raised, t.panel()) >= 1.4);
         assert!(contrast(t.role(Role::ControlEdge), t.panel()) >= 7.0);
         assert!(contrast(t.on_accent, t.accent) >= 7.0);
+    }
+
+    #[test]
+    fn high_contrast_puts_every_word_at_seven_to_one_in_every_theme() {
+        // Touch A10: Prefs' High contrast over any built-in theme.
+        for name in BUILTIN {
+            let base = Theme::builtin(name).unwrap();
+            let t = base.high_contrast();
+            assert!(t.check().is_empty(), "{name}: {:?}", t.check());
+            assert_eq!(t.words, HIGH_WORDS);
+            let panel = t.panel();
+            let raised = over(t.raised, panel);
+            for (what, ink) in [
+                ("text", t.text),
+                ("text_dim", t.text_dim),
+                ("text_faint", t.text_faint),
+            ] {
+                for p in [t.bg, panel, raised] {
+                    let r = contrast(ink, p);
+                    assert!(r >= HIGH_WORDS, "{name}: {what} on {p:?}: {r:.2}");
+                }
+            }
+            let edge = over(t.role(Role::ControlEdge), panel);
+            assert!(contrast(edge, panel) >= HIGH_EDGE, "{name}: edge");
+            let accent = over(t.accent, panel);
+            assert!(contrast(t.on_accent, accent) >= HIGH_WORDS, "{name}");
+            assert!(
+                contrast(t.on_picked(), over(t.picked(), panel)) >= HIGH_WORDS,
+                "{name}"
+            );
+            // Words in a colour of their own on the theme's own fills.
+            for c in t.track.iter().chain([&t.good, &t.warn, &t.bad]) {
+                for p in [panel, raised] {
+                    let r = contrast(t.readable(*c, p), p);
+                    assert!(r >= HIGH_WORDS, "{name}: {c:?} on {p:?}: {r:.2}");
+                }
+            }
+            // It still looks like itself: its colours its own, the accent
+            // moved only where its words couldn't reach 7:1 on it.
+            assert_eq!(t.track, base.track, "{name}");
+            if contrast(base.on_accent, base.accent) >= HIGH_WORDS {
+                assert_eq!(t.accent, base.accent, "{name}");
+            }
+            assert_eq!(t.name, base.name, "{name}");
+            // And under it again, nothing moves.
+            assert_eq!(t.high_contrast(), t, "{name}");
+        }
+        // Stage already meets it: its colours come back as they were.
+        let stage = Theme::stage();
+        let high = stage.high_contrast();
+        assert_eq!(
+            (high.bg, high.surface, high.raised, high.text, high.text_dim),
+            (
+                stage.bg,
+                stage.surface,
+                stage.raised,
+                stage.text,
+                stage.text_dim
+            )
+        );
+        assert_eq!(high.text_faint, stage.text_faint);
+        assert_eq!(high.role(Role::ControlEdge), stage.role(Role::ControlEdge));
     }
 
     #[test]

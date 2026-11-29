@@ -8,7 +8,7 @@ checked: 2026-11-24 680edcc7
 
 **Prefs** holds MPFree's settings. Press **SHIFT + MENU** to open it, and **MENU** (or **‹ Back**, at the top left) to close it. A page's own button closes it too: **MAIN**, **BROWSE**, or any other page button MPFree knows, goes straight to that page.
 
-The settings are on five tabs down the left: **Playing**, **Sound**, **Appearance**, **Projects** and **System**. Tap one, or hold **SHIFT** and turn the data wheel. Prefs opens on the tab you used last.
+The settings are on six tabs down the left: **Playing**, **Sound**, **Appearance**, **Touch and text**, **Projects** and **System**. Tap one, or hold **SHIFT** and turn the data wheel. Prefs opens on the tab you used last.
 
 Each tab's settings sit on cards, and each setting says in a line what it does. Tap to set one: a button of a choice, a tile, a switch. Drag a slider along, or a knob up or down: each follows your finger from where you touch it, so a tap leaves it as it was. The data wheel picks a setting (an outline goes round it) and **–** or **+** change it. Or press the wheel down: the outline thickens, and turning the wheel changes the setting; press it again to set it, and the wheel goes back to picking. On a setting that opens something, such as **Touch lab**, pressing the wheel opens it. You can also rest a finger on a setting and turn the wheel ([Hold and turn](../getting-started/the-screen.md#hold-and-turn)).
 
@@ -112,6 +112,20 @@ How the 16 pads on the MPC light, and the help line along the foot of the screen
 > [!NOTE]
 > Most of these colours (dimmed pads, white, the track and accent colours, the heat colours and the dim grey) haven't been checked on an MPC yet.
 
+## Touch and text
+
+Settings for you rather than for the music: for playing under stage light, with tired eyes, or with a finger that shakes. They stay the same whichever theme and project you use. A picture beside each shows what it does: the theme you use as it was made beside it at High contrast, and the three drag distances drawn to size, so you can rest a finger on them.
+
+{{shot: prefs-access | Prefs, Touch and text.}}
+
+| Setting | What it does |
+|---|---|
+| **Contrast** | **Theme's own** (the default): the theme as it was made. **High**: in whichever theme you pick, every word reaches 7:1 against what it sits on (the themes reach 4.5:1), and the edges round empty steps, empty clip slots and dark lights grow stronger. The words move towards white on a dark theme, or black on a light one, just far enough; the rest of the theme stays its own. Where a theme's colour is too mid-toned for that, it moves a little too: Slate's grey page gets lighter, and Light's blue darker so the white words on it read. The **Stage** theme already meets High. |
+| **A drag starts after** | How far your finger can move before a touch counts as a drag: **12 px** (the default, about 1.4 mm), **20 px** or **28 px** (about 3.3 mm). Further, a tap that wobbles stays a tap: a clip, a block of the song, a loop's layer or an effect lifts only once your finger has moved that far, a row of a list is picked rather than scrolled, and a row you rest a finger on keeps the wheel. Faders, knobs, sliders and the XY pad still follow your finger from where it lands. |
+
+> [!NOTE]
+> High contrast and the longer drag haven't been checked on an MPC yet.
+
 ## Projects
 
 What opens at start, how exports come out, and sets.
@@ -166,7 +180,7 @@ Nothing runs while you play: a line says what happens at the next start, with th
 
 ## Putting a tab back
 
-Playing, Sound and Projects each have a **Reset** button at the foot of the list on the left (**Reset Playing**, and so on). Tap it and it asks **Tap again to reset**; tap again and that tab's settings go back to how MPFree came. Change a setting or pick another tab instead, and nothing is reset. Appearance and System have no Reset: to undo a theme, pick the one you had.
+Playing, Sound, Touch and text and Projects each have a **Reset** button at the foot of the list on the left (**Reset Playing**, and so on). Tap it and it asks **Tap again to reset**; tap again and that tab's settings go back to how MPFree came. Change a setting or pick another tab instead, and nothing is reset. Appearance and System have no Reset: to undo a theme, pick the one you had.
 
 Prefs are yours, not the song's: they are kept on the stick and stay the same whichever project you open (see [Saving your work](../making-music/saving.md#your-song-and-your-setup)). The line input is the exception: it is off every time MPFree starts.
 

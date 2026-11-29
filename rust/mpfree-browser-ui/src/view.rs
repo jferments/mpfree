@@ -33,8 +33,11 @@ const PLACE_H: i32 = 50;
 const NEW_PROJECT_H: i32 = 52;
 const NEW_PROJECT_GAP: i32 = 12;
 const BUTTON_H: i32 = 56;
-/// Movement before a touch on the list counts as a drag, not a tap.
-const DRAG: i32 = 14;
+/// Movement before a touch on the list counts as a drag, not a tap: 14 px,
+/// or more where Prefs' "A drag starts after" asks for more.
+fn drag() -> i32 {
+    mpfree_ui::Thresholds::now().tap.max(14)
+}
 
 /// Where everything is, for drawing and for touches alike.
 struct Geo {
@@ -1154,7 +1157,7 @@ impl Widget for BrowserView {
                     return None;
                 }
                 let dy = y0 - y;
-                if !dragging && dy.abs() < DRAG {
+                if !dragging && dy.abs() < drag() {
                     return None;
                 }
                 let want = dy / ROW_H;

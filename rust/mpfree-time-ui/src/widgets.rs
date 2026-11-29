@@ -761,7 +761,7 @@ enum Held {
 }
 
 /// A finger on a clip or a row's number (Jay, 14 Nov: drag and drop).
-/// Lifted once it has moved more than a fingertip ([`LIFT_PX`]): it
+/// Lifted once it has moved more than a fingertip ([`lift_px`]): it
 /// follows the finger and drops where the finger lifts. Not lifted, the
 /// lift is a tap.
 #[derive(Clone, Copy, Debug)]
@@ -774,8 +774,11 @@ struct Grip {
     edge: Option<(usize, Instant)>,
 }
 
-/// A finger moves this far before what it holds lifts (Make only).
-const LIFT_PX: i32 = 12;
+/// A finger moves this far before what it holds lifts (Make only): the
+/// structural pickup, 12 px unless Prefs' "A drag starts after" raised it.
+fn lift_px() -> i32 {
+    mpfree_ui::Thresholds::now().pickup
+}
 /// Held this close to the grid's edge, a dragged clip pages the tracks or
 /// scrolls the rows, again every [`EDGE_REPEAT`] while it stays there.
 const EDGE_PX: i32 = 28;
@@ -2485,7 +2488,7 @@ impl Widget for ClipGrid {
             match phase {
                 Touch::Move => {
                     let (dx, dy) = (x - from.0, y - from.1);
-                    if dx * dx + dy * dy >= LIFT_PX * LIFT_PX {
+                    if dx * dx + dy * dy >= lift_px() * lift_px() {
                         self.empty.remove(i);
                     }
                     return None;
@@ -2512,7 +2515,7 @@ impl Widget for ClipGrid {
                 Touch::Move => {
                     g.at = (x, y);
                     let (dx, dy) = (x - g.from.0, y - g.from.1);
-                    g.lifted |= !self.big && dx * dx + dy * dy >= LIFT_PX * LIFT_PX;
+                    g.lifted |= !self.big && dx * dx + dy * dy >= lift_px() * lift_px();
                     let mut page = None;
                     let edge = g.lifted.then(|| self.edge_at(r, g.held, x, y)).flatten();
                     g.edge = match (edge, g.edge) {

@@ -729,7 +729,7 @@ enum Drag {
     Depth {
         k: usize,
     },
-    /// An effect's row held: once the finger has moved [`SLOT_SLOP`] it
+    /// An effect's row held: once the finger has moved [`slot_slop`] it
     /// lifts and follows (`y` now), and lands at slot `to` on the lift.
     Slot {
         from: usize,
@@ -748,8 +748,11 @@ enum Drag {
 }
 
 /// Pixels a finger moves on an effect's row before the row lifts to be
-/// dragged (less is a tap).
-const SLOT_SLOP: i32 = 12;
+/// dragged (less is a tap): the structural pickup, 12 px unless Prefs' "A
+/// drag starts after" raised it.
+fn slot_slop() -> i32 {
+    mpfree_ui::Thresholds::now().pickup
+}
 
 /// The strip list over the editor: "‹ Back" at the top left, where the
 /// editor's own ‹ is (Jay's device round, 20 Nov: the list's Back was at
@@ -3101,7 +3104,7 @@ impl ChainView {
                     Drag::Slot {
                         from, y0, moved, ..
                     } => {
-                        let moved = moved || (y - y0).abs() >= SLOT_SLOP;
+                        let moved = moved || (y - y0).abs() >= slot_slop();
                         let to = if moved { slot_at(&l, y) } else { from };
                         self.drag = Some((
                             finger,

@@ -53,6 +53,8 @@
 //!                      with --preview or --contact-sheet: the screens as
 //!                      someone with that kind of colour blindness sees them,
 //!                      or in grey (mpfree_ui::vision; touch A9)
+//!   --contrast high    with --theme: the theme under Prefs › Touch and text's
+//!                      High contrast (every word at 7:1; touch A10)
 //!   --display-lists DIR
 //!                      host only: records each sample page's first two frames
 //!                      as display lists, new NAME.mpdl files in DIR (for
@@ -103,6 +105,7 @@
 
 #![deny(unsafe_code)] // the few C calls (and a test-only counting allocator) live in sys.rs, the only module allowed unsafe code
 
+mod access;
 mod akai;
 mod alsa;
 mod app;
@@ -306,6 +309,8 @@ struct Options {
     /// `--vision NAME`: previews and contact sheets as that kind of colour
     /// vision sees them ([`mpfree_ui::vision::Vision`]).
     vision: Option<mpfree_ui::vision::Vision>,
+    /// `--contrast high`: the theme at Prefs' High contrast.
+    contrast: access::Contrast,
     kits: PathBuf,
     keep_screen: bool,
     /// An arp pattern library file to read at start (read-only). It takes
@@ -380,6 +385,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         mono_font: None,
         theme: None,
         vision: None,
+        contrast: access::Contrast::Theme,
         kits: PathBuf::from(KIT_PATH),
         keep_screen: false,
         patterns: None,
@@ -438,6 +444,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     Some(mpfree_ui::vision::Vision::parse(&v).ok_or_else(|| {
                         format!("--vision {v:?}: try protan, deutan, tritan or grey")
                     })?)
+            }
+            "--contrast" => {
+                let v = value()?;
+                o.contrast = access::Contrast::parse(&v)
+                    .ok_or_else(|| format!("--contrast {v:?}: try theme or high"))?
             }
             "--kits" => o.kits = PathBuf::from(value()?),
             "--keep-screen" => o.keep_screen = true,
@@ -752,8 +763,13 @@ fn open_screen(o: &Options) -> Result<FbTarget, String> {
     FbTarget::open(&o.fb, &o.sysfs, rotation)
 }
 
-/// The theme from --theme: a built-in name or a theme file (read only).
+/// The theme from --theme: a built-in name or a theme file (read only),
+/// at --contrast's.
 fn load_theme(o: &Options) -> Result<Theme, String> {
+    load_theme_as_named(o).map(|t| o.contrast.apply(t))
+}
+
+fn load_theme_as_named(o: &Options) -> Result<Theme, String> {
     let Some(name) = &o.theme else {
         return Ok(Theme::dark());
     };
@@ -17789,8 +17805,11 @@ fn preview(o: &Options) -> Result<(), String> {
     if let Some(e) = font_error {
         return Err(e);
     }
+    // The theme as it was made, for Prefs' Contrast picture.
+    let own = load_theme_as_named(o)?;
     for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
         p.ui.set_theme(theme.clone());
+        p.set_own_theme(&own);
         let (w, h) = p.ui.size();
         let mut canvas = SoftCanvas::new(w, h);
         p.ui.paint(&mut canvas);
@@ -17818,7 +17837,7 @@ fn display_lists(o: &Options) -> Result<(), String> {
     let themes: Vec<(PathBuf, Theme)> = if o.theme.as_deref() == Some("all") {
         mpfree_ui::theme::BUILTIN
             .iter()
-            .filter_map(|&n| Some((dir.join(n), Theme::builtin(n)?)))
+            .filter_map(|&n| Some((dir.join(n), o.contrast.apply(Theme::builtin(n)?))))
             .collect()
     } else {
         vec![(dir.clone(), load_theme(o)?)]

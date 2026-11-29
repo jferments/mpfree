@@ -1738,8 +1738,11 @@ pub const NARROW_ROW_W: i32 = 6 * ARROW_W;
 /// A narrow row's arrow, as drawn.
 const NARROW_ARROW_W: i32 = 22;
 /// How far a finger on a row moves before it scrolls the list instead of
-/// picking the row.
-const OPTION_DRAG_PX: i32 = 12;
+/// picking the row: the tap's threshold (12 px unless Prefs' "A drag
+/// starts after" raised it).
+fn option_drag_px() -> i32 {
+    crate::touch::Thresholds::now().tap
+}
 /// A tab of the title line, but the last (which takes the rest).
 pub const OPTION_TAB_W: i32 = 84;
 /// The event a tap on [`OptionList::back`] gives: `Tab(OPTION_BACK)`.
@@ -2468,7 +2471,7 @@ impl Widget for OptionList {
             Touch::Move => {
                 let visible = self.visible(r);
                 let g = self.grab.as_mut().filter(|g| g.finger == finger)?;
-                if !g.dragging && (y - g.y).abs() < OPTION_DRAG_PX {
+                if !g.dragging && (y - g.y).abs() < option_drag_px() {
                     return None;
                 }
                 g.dragging = true;

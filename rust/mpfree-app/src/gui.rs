@@ -10640,8 +10640,29 @@ impl Player {
         })
     }
 
-    /// Draws everything in `t` from now on.
+    /// Tells Prefs' Contrast picture the theme in use as it was made
+    /// (previews, which set the theme straight on the screen).
+    pub fn set_own_theme(&mut self, t: &Theme) {
+        if let Some(p) = self
+            .ui
+            .get_mut_quiet::<crate::prefs_page::PrefsPage>(crate::prefs_page::WIDGET)
+        {
+            p.own = Some(t.clone());
+        }
+    }
+
+    /// Draws everything in `t` from now on, at Prefs' contrast.
     fn show_theme(&mut self, t: Theme) {
+        self.show_theme_at(t, self.settings.contrast);
+    }
+
+    /// Draws everything in `t` from now on, at `contrast` (Prefs › Touch
+    /// and text: High puts every word at 7:1 over any theme).
+    fn show_theme_at(&mut self, t: Theme, contrast: crate::access::Contrast) {
+        // Prefs' Contrast picture draws the theme as it was made beside
+        // its High contrast.
+        self.set_own_theme(&t);
+        let t = contrast.apply(t);
         // A plugin's skin: MPFree's pop-ups over it follow too.
         let moved = self
             .ui
@@ -10659,13 +10680,20 @@ impl Player {
         // Prefs > Appearance picked a theme: switch to it now. (A theme file
         // from --theme is neither built in nor in the themes folder, and the
         // screen keeps it.)
-        if self.settings.theme != s.theme {
+        // Prefs › Touch and text's Contrast moved: the same theme, its
+        // words and edges as strong as it asks.
+        if self.settings.theme != s.theme || self.settings.contrast != s.contrast {
             if let Some(t) = self.theme_named(&s.theme) {
-                self.show_theme(t);
+                self.show_theme_at(t, s.contrast);
                 // The theme asked for shows now: the status board's "Your
                 // theme couldn't be used" ends, if it was going.
                 self.end_problem(&mpfree_status::kinds::THEME_NOT_FOUND);
             }
+        }
+        // Prefs › Touch and text's "A drag starts after": every widget
+        // reads it from the next touch.
+        if self.settings.drag_after != s.drag_after {
+            mpfree_ui::Thresholds::set(s.drag_after.thresholds());
         }
         let timing = self.settings.timing_strip != s.timing_strip;
         // Prefs' Hints moved to or from Persistent: Play's line comes or
@@ -26497,9 +26525,11 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     }
     apply_effects(&mut touch, fx);
     out.push(("prefs-touch", touch));
-    // Prefs' Sound and Projects tabs, as a new stick has them.
+    // Prefs' Sound, Touch and text and Projects tabs, as a new stick has
+    // them.
     for (name, item) in [
         ("prefs-sound", crate::app::Item::Buffer),
+        ("prefs-access", crate::app::Item::Contrast),
         ("prefs-projects", crate::app::Item::Export),
     ] {
         let mut p = sample_player(fonts());
@@ -53145,6 +53175,39 @@ mod tests {
         assert_eq!(p.ui.theme, Theme::builtin("console").unwrap());
         p.apply(ToUi::Settings(pick("default")));
         assert_eq!(p.ui.theme, Theme::dark());
+    }
+
+    #[test]
+    fn touch_and_text_strengthens_the_theme_and_moves_the_drag_start() {
+        // Touch A10: High contrast over the theme in use, and the next
+        // theme picked comes at it too; the drag start reaches the widgets.
+        use crate::access::{Contrast, DragAfter};
+        let mut p = sample_player(Fonts::embedded());
+        let high = |theme: &str| Settings {
+            theme: theme.to_string(),
+            contrast: Contrast::High,
+            drag_after: DragAfter::Far,
+            ..Settings::default()
+        };
+        p.apply(ToUi::Settings(high("default")));
+        assert_eq!(p.ui.theme, Theme::dark().high_contrast());
+        assert_eq!(mpfree_ui::Thresholds::now().pickup, 28);
+        p.apply(ToUi::Settings(high("light")));
+        assert_eq!(p.ui.theme, Theme::light().high_contrast());
+        // Prefs' Contrast picture has the theme as it was made.
+        let own =
+            p.ui.get::<crate::prefs_page::PrefsPage>(crate::prefs_page::WIDGET)
+                .and_then(|w| w.own.clone());
+        assert_eq!(own, Some(Theme::light()));
+        p.apply(ToUi::Settings(Settings {
+            theme: "light".into(),
+            ..Settings::default()
+        }));
+        assert_eq!(p.ui.theme, Theme::light());
+        assert_eq!(
+            mpfree_ui::Thresholds::now(),
+            mpfree_ui::Thresholds::STANDARD
+        );
     }
 
     #[test]

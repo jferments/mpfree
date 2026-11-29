@@ -21,6 +21,9 @@ pub enum PrefsTab {
     Customise,
     /// Appearance: Screen and lights, the pads' lights and the hint line.
     Lights,
+    /// Touch and text: the profile (contrast, how far a drag starts),
+    /// kept on this MPC (touch A10, `access.rs`).
+    Access,
     Projects,
     System,
 }
@@ -233,6 +236,23 @@ const CUSTOMISE: &[CardPlan] = &[
     ),
 ];
 
+const ACCESS: &[CardPlan] = &[
+    card(
+        "Text and contrast",
+        "for stage light and tired eyes",
+        Hue::Cyan,
+        0,
+        &[Item::Contrast],
+    ),
+    card(
+        "Touch",
+        "for a finger that shakes",
+        Hue::Pink,
+        1,
+        &[Item::DragAfter],
+    ),
+];
+
 const PROJECTS: &[CardPlan] = &[
     CardPlan {
         fill: true,
@@ -342,6 +362,7 @@ const LIGHTS_ROWS: &[Item] = &[
     Item::Hints,
     Item::PadsShow,
 ];
+const ACCESS_ROWS: &[Item] = &[Item::Contrast, Item::DragAfter];
 const PROJECTS_ROWS: &[Item] = &[
     Item::Export,
     Item::ExportFile,
@@ -370,31 +391,33 @@ const LATENCY_KNOB_FRAMES: f32 = 2048.0;
 impl PrefsTab {
     /// Every tab in SHIFT + the wheel's order, Appearance's views
     /// (Themes, Customise, Screen and lights) where Appearance sits.
-    pub const ALL: [PrefsTab; 7] = [
+    pub const ALL: [PrefsTab; 8] = [
         PrefsTab::Playing,
         PrefsTab::Sound,
         PrefsTab::Themes,
         PrefsTab::Customise,
         PrefsTab::Lights,
+        PrefsTab::Access,
         PrefsTab::Projects,
         PrefsTab::System,
     ];
 
     /// The sidebar's tabs, each with its drawing's number.
-    const SIDEBAR: [PrefsTab; 5] = [
+    const SIDEBAR: [PrefsTab; 6] = [
         PrefsTab::Playing,
         PrefsTab::Sound,
         PrefsTab::Themes,
+        PrefsTab::Access,
         PrefsTab::Projects,
         PrefsTab::System,
     ];
 
     /// Whether the sidebar has a Reset button on it (Playing, Sound,
-    /// Projects: the tabs of plain settings).
+    /// Touch and text, Projects: the tabs of plain settings).
     pub fn resets(self) -> bool {
         matches!(
             self,
-            PrefsTab::Playing | PrefsTab::Sound | PrefsTab::Projects
+            PrefsTab::Playing | PrefsTab::Sound | PrefsTab::Access | PrefsTab::Projects
         )
     }
 
@@ -404,6 +427,7 @@ impl PrefsTab {
             PrefsTab::Playing => "Playing",
             PrefsTab::Sound => "Sound",
             PrefsTab::Themes | PrefsTab::Customise | PrefsTab::Lights => "Appearance",
+            PrefsTab::Access => "Touch and text",
             PrefsTab::Projects => "Projects",
             PrefsTab::System => "System",
         }
@@ -425,6 +449,7 @@ impl PrefsTab {
             PrefsTab::Playing => "Pads, latch, controls",
             PrefsTab::Sound => "Buffer, memory, input",
             PrefsTab::Themes | PrefsTab::Customise | PrefsTab::Lights => "Themes and lights",
+            PrefsTab::Access => "Contrast, drags",
             PrefsTab::Projects => "Start, export, sets",
             PrefsTab::System => "Info, setup, checks",
         }
@@ -437,6 +462,7 @@ impl PrefsTab {
             PrefsTab::Themes => THEMES,
             PrefsTab::Customise => CUSTOMISE,
             PrefsTab::Lights => LIGHTS,
+            PrefsTab::Access => ACCESS,
             PrefsTab::Projects => PROJECTS,
             PrefsTab::System => SYSTEM,
         }
@@ -450,6 +476,7 @@ impl PrefsTab {
             PrefsTab::Themes => THEMES_ROWS,
             PrefsTab::Customise => CUSTOMISE_ROWS,
             PrefsTab::Lights => LIGHTS_ROWS,
+            PrefsTab::Access => ACCESS_ROWS,
             PrefsTab::Projects => PROJECTS_ROWS,
             PrefsTab::System => SYSTEM_ROWS,
         }
@@ -871,6 +898,26 @@ impl App {
                     .position(|&h| h == s.hints)
                     .unwrap_or(0),
             ),
+            Item::Contrast => (
+                crate::access::Contrast::ALL
+                    .iter()
+                    .map(|c| (c.name().to_string(), c.line().to_string()))
+                    .collect(),
+                crate::access::Contrast::ALL
+                    .iter()
+                    .position(|&c| c == s.contrast)
+                    .unwrap_or(0),
+            ),
+            Item::DragAfter => (
+                crate::access::DragAfter::ALL
+                    .iter()
+                    .map(|d| (d.name(), d.line().to_string()))
+                    .collect(),
+                crate::access::DragAfter::ALL
+                    .iter()
+                    .position(|&d| d == s.drag_after)
+                    .unwrap_or(0),
+            ),
             Item::QuickAdvance => (
                 options(&[
                     (
@@ -1087,6 +1134,16 @@ impl App {
             Item::HeldPad => choice("While you hold a pad down"),
             Item::EmptyPads => choice("Pads with no sound on them"),
             Item::Hints => choice("What the line along the foot of the page says"),
+            Item::Contrast => RowView {
+                picture: Some(Picture::Contrast(
+                    s.contrast == crate::access::Contrast::High,
+                )),
+                ..choice("Every word at 7:1 and strong edges, in any theme")
+            },
+            Item::DragAfter => RowView {
+                picture: Some(Picture::Drag(s.drag_after.px())),
+                ..choice("How far a finger moves before a tap is a drag")
+            },
             Item::PadsShow => RowView {
                 picture: Some(Picture::Pads(
                     crate::pad_look::example(crate::akai::kit_colour(0), &self.pad_look()).to_vec(),
@@ -1349,6 +1406,11 @@ impl App {
                     LoopCommand::SetLatency(s.loop_latency_now()),
                 )));
             }
+            PrefsTab::Access => {
+                let s = &mut self.settings;
+                s.contrast = d.contrast;
+                s.drag_after = d.drag_after;
+            }
             PrefsTab::Projects => {
                 let s = &mut self.settings;
                 s.export_mode = d.export_mode;
@@ -1592,6 +1654,41 @@ mod tests {
         app.prefs_reset();
         app.prefs_reset();
         assert_eq!(app.settings.stems_by, StemsBy::Channel);
+    }
+
+    #[test]
+    fn touch_and_text_sets_contrast_and_the_drag_start_and_keeps_them() {
+        // Touch A10: the profile's tab, kept on this MPC.
+        let mut app = App::new(44_100, false);
+        app.open_tab(View::Prefs);
+        let contrast = app.prefs_go_to(Item::Contrast).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Access);
+        assert_eq!(app.prefs_tab.name(), "Touch and text");
+        let fx = app.choose(contrast, 1);
+        assert!(
+            fx.iter().any(|e| matches!(
+                e,
+                Effect::Settings(s) if s.contrast == crate::access::Contrast::High
+            )),
+            "{fx:?}"
+        );
+        let drag = app.prefs_go_to(Item::DragAfter).expect("a row");
+        app.step_item(drag, 1);
+        app.step_item(drag, 1);
+        assert_eq!(app.settings.drag_after.px(), 28);
+        // Kept for the next start.
+        let kept = app.app_settings();
+        assert_eq!(kept.get_str("contrast"), Some("high"));
+        assert_eq!(kept.get_str("drag-after"), Some("28"));
+        let mut next = App::new(44_100, false);
+        next.restore(&kept, &mpfree_store::Settings::default());
+        assert_eq!(next.settings.contrast, crate::access::Contrast::High);
+        assert_eq!(next.settings.drag_after.px(), 28);
+        // Its Reset puts both back.
+        app.prefs_reset();
+        app.prefs_reset();
+        assert_eq!(app.settings.contrast, crate::access::Contrast::Theme);
+        assert_eq!(app.settings.drag_after.px(), 12);
     }
 
     /// Screen and lights' rows change the settings, and the pads' look

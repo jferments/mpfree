@@ -868,6 +868,12 @@ pub struct Settings {
     /// The pages visited so far, each up to three times: Contextual helps
     /// on a page until it is known. Kept in Prefs.
     pub hints_seen: crate::hints::Seen,
+    /// Prefs › Touch and text: the theme's own contrast, or High (every
+    /// word at 7:1 over any theme). `access.rs`.
+    pub contrast: crate::access::Contrast,
+    /// Prefs › Touch and text: how far a finger moves before a touch is a
+    /// drag (12, 20 or 28 px). `access.rs`.
+    pub drag_after: crate::access::DragAfter,
     /// Prefs › Playing: the custom curve's Shape, Softest and Loudest,
     /// kept while another curve is chosen.
     pub curve_bend: crate::play_feel::Bend,
@@ -974,6 +980,8 @@ impl Default for Settings {
             empty_pads: crate::pad_look::EmptyPads::Dark,
             hints: crate::hints::Hints::Persistent,
             hints_seen: crate::hints::Seen::default(),
+            contrast: crate::access::Contrast::Theme,
+            drag_after: crate::access::DragAfter::Near,
             curve_bend: crate::play_feel::Bend::default(),
             pad_threshold: crate::play_feel::THRESHOLD_MIN,
             qlink_speed: crate::play_feel::Speed::Normal,
@@ -1087,6 +1095,10 @@ pub enum Item {
     EmptyPads,
     /// Prefs › Screen and lights: how much the hint line says.
     Hints,
+    /// Prefs › Touch and text: the theme's own contrast, or High.
+    Contrast,
+    /// Prefs › Touch and text: how far a finger moves before a drag.
+    DragAfter,
     /// Prefs › Playing: the custom curve's Shape, Softest and Loudest.
     CurveShape,
     CurveSoftest,
@@ -5608,6 +5620,8 @@ impl App {
             Item::PadsShow => ("Pads show", s.pads_show.name().to_string()),
             Item::EmptyPads => ("Empty pads", s.empty_pads.name().to_string()),
             Item::Hints => ("Hints", s.hints.name().to_string()),
+            Item::Contrast => ("Contrast", s.contrast.name().to_string()),
+            Item::DragAfter => ("A drag starts after", s.drag_after.name()),
             Item::CurveShape => ("Shape", s.curve_bend.shape_text()),
             Item::CurveSoftest => ("Softest", s.curve_bend.softest.to_string()),
             Item::CurveLoudest => ("Loudest", s.curve_bend.loudest.to_string()),
@@ -5967,6 +5981,8 @@ impl App {
             | Item::PadsShow
             | Item::EmptyPads
             | Item::Hints
+            | Item::Contrast
+            | Item::DragAfter
             | Item::CurveShape
             | Item::CurveSoftest
             | Item::CurveLoudest
@@ -6416,6 +6432,10 @@ impl App {
                 s.empty_pads = cycle(&crate::pad_look::EmptyPads::ALL, s.empty_pads, d)
             }
             Item::Hints => s.hints = cycle(&crate::hints::Hints::ALL, s.hints, d),
+            Item::Contrast => s.contrast = cycle(&crate::access::Contrast::ALL, s.contrast, d),
+            Item::DragAfter => {
+                s.drag_after = cycle(&crate::access::DragAfter::ALL, s.drag_after, d)
+            }
             Item::CurveShape | Item::CurveSoftest | Item::CurveLoudest => {
                 use crate::play_feel::Bend;
                 let b = &mut s.curve_bend;
