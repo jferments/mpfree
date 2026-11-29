@@ -15,7 +15,14 @@ pub struct ViewLoop {
 /// A layer resolved into plain numbers and a handle to its audio.
 #[derive(Clone, Debug)]
 pub struct ViewLayer {
+    /// Its samples; empty for a sound that stays on the stick
+    /// ([`crate::model::Source::loaded`]), which plays only from there.
     pub(super) data: Pcm,
+    /// Its length in the frames it reads (the sound's, or a stretched
+    /// copy's), whether or not its samples are in memory.
+    pub(super) frames: i64,
+    /// The sound it plays, as the project names it.
+    pub(super) source: SourceId,
     pub(super) stereo: bool,
     pub(super) pick: ChannelPick,
     pub(super) start: i64,
@@ -141,12 +148,14 @@ impl ViewLayer {
 
     /// Whether its voices can read it from the stick, straight through
     /// once (sampler plan step 22b): forward, with no loop or a forward
-    /// one without a crossfade, not as grains and not a stretched copy.
+    /// one without a crossfade, not as grains, not warped to the tempo
+    /// (whose speed follows the tempo, step 22c) and not a stretched copy.
     /// A sound read any other way (backwards, a ping-pong or crossfaded
     /// loop, grains jumping about, a reversed slice) stays in memory.
     pub fn streamable(&self) -> bool {
         !self.reverse
             && !self.copy
+            && self.warp_bpm == 0.0
             && self.mode != PlayMode::Granular
             && self
                 .sustain_loop
@@ -158,6 +167,18 @@ impl ViewLayer {
     /// Where it plays from the stick, if it does ([`EngineView::set_stream`]).
     pub fn stream(&self) -> Option<StreamLayer> {
         self.stream
+    }
+
+    /// Whether its sound's samples are in memory: not for a sound that
+    /// stays on the stick ([`crate::model::Source::not_loaded`]), which
+    /// plays only from there.
+    pub fn in_memory(&self) -> bool {
+        !self.data.is_empty()
+    }
+
+    /// The sound it plays, as the project names it.
+    pub fn source(&self) -> SourceId {
+        self.source
     }
 }
 
@@ -447,6 +468,137 @@ impl EngineView {
         true
     }
 
+    /// Every layer of the pads and the take, with its pad.
+    fn all_layers(&self) -> impl Iterator<Item = (&ViewPad, &ViewLayer)> {
+        self.pads
+            .iter()
+            .flatten()
+            .chain(self.take.as_ref())
+            .flat_map(|p| p.layers.iter().map(move |l| (p, l)))
+    }
+
+    /// Whether pad `p`'s layer `l` can play from the stick, as it plays
+    /// from memory: read straight ([`ViewLayer::streamable`]), at the
+    /// pads' read (a Vintage pad's isn't one the stick's reads have), and
+    /// never past twice its sound's speed ([`EngineView::layer_top`]),
+    /// where memory reads an octave copy and the stick's band-limited read
+    /// stops widening (`mpfree_stream::cursor::MAX_STRETCH`).
+    fn plays_from_stick(&self, p: &ViewPad, l: &ViewLayer) -> bool {
+        l.streamable()
+            && !p.vintage
+            && Self::layer_top(p, l, self.pads_play) <= mpfree_stream::cursor::MAX_STRETCH
+    }
+
+    /// The fastest each sound is read by the layers that can play it from
+    /// the stick, file frames an output frame (sampler plan step 22c): the
+    /// promise its source on the stream layer is opened with, so its start
+    /// held in memory lasts through the stick's refill at that speed. A
+    /// sound once, at its fastest layer's [`EngineView::layer_top`]; one
+    /// with no such layer isn't there.
+    pub fn stream_tops(&self) -> Vec<(SourceId, f64)> {
+        let mut tops: Vec<(SourceId, f64)> = Vec::new();
+        for (p, l) in self.all_layers() {
+            if !self.plays_from_stick(p, l) {
+                continue;
+            }
+            let top = Self::layer_top(p, l, self.pads_play);
+            match tops.iter_mut().find(|(s, _)| *s == l.source) {
+                Some((_, t)) => *t = t.max(top),
+                None => tops.push((l.source, top)),
+            }
+        }
+        tops
+    }
+
+    /// Every layer of the pads and the take whose sound `ids` gives a
+    /// source on the stream layer plays from there, at its sound's top
+    /// (the most [`EngineView::stream_tops`] gives it), and every other
+    /// layer from memory (sampler plan step 22c). A layer that can't play
+    /// from the stick (read some other way, or on a Vintage pad) stays in
+    /// memory whatever `ids` says, and so does one that may be read past
+    /// twice its sound's speed. Returns how many layers play from the
+    /// stick. A layer whose sound isn't in memory and doesn't play from
+    /// the stick plays nothing: [`EngineView::needs_loading`] names them.
+    pub fn set_streams(&mut self, ids: impl Fn(SourceId) -> Option<u16>) -> usize {
+        let tops = self.stream_tops();
+        let fits: Vec<bool> = self
+            .all_layers()
+            .map(|(p, l)| self.plays_from_stick(p, l))
+            .collect();
+        let mut n = 0;
+        let layers = self
+            .pads
+            .iter_mut()
+            .flatten()
+            .chain(self.take.as_mut())
+            .flat_map(|p| p.layers.iter_mut());
+        for (l, fits) in layers.zip(fits) {
+            let top = tops.iter().find(|(s, _)| *s == l.source).map(|t| t.1);
+            l.stream = match (ids(l.source), top) {
+                (Some(source), Some(top)) if fits => {
+                    n += 1;
+                    Some(StreamLayer { source, top })
+                }
+                _ => None,
+            };
+        }
+        n
+    }
+
+    /// The sounds some layer plays that aren't in memory and don't play
+    /// from the stick either (sampler plan step 22c): read a way the stick
+    /// can't, or given no source on the stream layer. Each plays nothing
+    /// until it is loaded whole, so the app loads these. Each once.
+    pub fn needs_loading(&self) -> Vec<SourceId> {
+        let mut out = Vec::new();
+        for (_, l) in self.all_layers() {
+            if !l.in_memory() && l.stream.is_none() && !out.contains(&l.source) {
+                out.push(l.source);
+            }
+        }
+        out
+    }
+
+    /// The fastest pad `p`'s layer `l` is read, file frames an output
+    /// frame, from what the view knows (sampler plan step 22c): its step,
+    /// taken up by the most its keys (a keygroup's highest above its
+    /// root), a slice's own tune, a soft hit's velocity on pitch, the
+    /// pitch envelope, the LFO on pitch, pitch pressure, 16 Levels on Tune
+    /// (7 semitones) and wow all reach together, at most the fastest a
+    /// cursor reads. What a performance moves live (a pad's or the
+    /// program's Tune, the bend, the kit's tuning) isn't in it: a voice
+    /// read faster than this reads at its own speed all the same (each
+    /// part of a block gathers for the faster of the two), and the stick
+    /// may then be late for it, counted ([`Stats::stream_missed`]).
+    pub(super) fn layer_top(p: &ViewPad, l: &ViewLayer, play: PadsPlay) -> f64 {
+        let mut semis = 0.0f64;
+        if let Some(k) = p.keys.filter(|_| p.tuned()) {
+            semis += f64::from(k.hi.saturating_sub(k.root));
+        }
+        let slice = l.slice_sets.iter().map(|s| s.cents).fold(0.0f32, f32::max);
+        semis += f64::from(slice) / 100.0;
+        semis += f64::from((-p.vel_to_pitch).max(0.0));
+        semis += f64::from(p.pitch_env.semitones.max(0.0));
+        if p.lfo.target == LfoTarget::Pitch {
+            semis += 12.0 * f64::from(p.lfo.depth.abs());
+        }
+        if p.pressure.target == PressureTarget::Pitch {
+            semis += 12.0 * f64::from(p.pressure.depth.max(0.0));
+        }
+        if matches!(
+            play,
+            PadsPlay::Levels {
+                by: Levels::Tune,
+                ..
+            }
+        ) {
+            semis += 7.0;
+        }
+        let wow = if p.wow > 0.0 { 1.02 } else { 1.0 };
+        let top = l.step as f64 / ONE as f64 * (semis / 12.0).exp2() * wow;
+        top.min(MAX_STREAM_SPEED)
+    }
+
     pub fn empty() -> EngineView {
         EngineView {
             revision: 0,
@@ -567,6 +719,8 @@ impl EngineView {
                     }
                     let mut v = ViewLayer {
                         data: s.data().clone(),
+                        frames: s.frames() as i64,
+                        source: l.region.source,
                         stereo: s.channels() == 2,
                         pick: r.channels,
                         start: r.start as i64,
@@ -618,11 +772,16 @@ impl EngineView {
                         },
                         stream: None,
                     };
-                    if r.mode == PlayMode::Granular && r.grain_mode == GrainMode::Stretch {
+                    // A sound on the stick has no samples here to find
+                    // hits in, make octave copies or a stretched copy of:
+                    // it plays only from the stick, read straight.
+                    let loaded = s.loaded();
+                    if loaded && r.mode == PlayMode::Granular && r.grain_mode == GrainMode::Stretch
+                    {
                         hits::prepare(s.hits(), s.data(), s.channels(), s.rate());
                         v.hits = Some(s.hits().clone());
                     }
-                    if !p.vintage {
+                    if loaded && !p.vintage {
                         v.octaves = Some(s.octaves().clone());
                         // Grains go as far up as their pitch and its
                         // spray take them.
@@ -647,10 +806,10 @@ impl EngineView {
                         v.step = ((plain * ONE as f64).round() as i64).max(1);
                         v.warp_bpm = f64::from(w.bpm);
                         let copy = match w.method {
-                            WarpMethod::Stretch => ws
+                            WarpMethod::Stretch if loaded => ws
                                 .key_for(r, l.tune_cents + p.tune_cents)
                                 .and_then(|k| ws.copy(&k).map(|d| (k, d))),
-                            WarpMethod::Repitch => None,
+                            WarpMethod::Stretch | WarpMethod::Repitch => None,
                         };
                         if let Some((k, data)) = copy {
                             let scale = k.scale();
@@ -658,6 +817,7 @@ impl EngineView {
                             let at = |x: u64| map.at(x as f64).round() as i64;
                             let len = k.frames as i64;
                             v.data = Pcm::F32(data);
+                            v.frames = len;
                             v.start = 0;
                             v.end = len;
                             v.cuts = r.cuts().map(at).filter(|&x| x > 0 && x < len).collect();

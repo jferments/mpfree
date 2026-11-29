@@ -4,14 +4,18 @@
 //! read wherever the voice renders. It plays what the same sound in memory
 //! plays; the stick late is silence, counted, never wrong sound; voices on
 //! the lane read what the sound thread gathered; the streamed voice limit
-//! takes the oldest; a voice keeps to its top speed.
+//! takes the oldest; a voice faster than its promise still plays at its
+//! own speed. A sound left on the stick (step 22c, [`Source::not_loaded`])
+//! plays from there as it does loaded, plays nothing any other way
+//! (counted, and named for loading), loads whole in place, and is never
+//! written over.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mpfree_lanes::Config as LaneConfig;
 use mpfree_sampler::dsp::{Ahdsr, Filter, FilterKind};
-use mpfree_sampler::engine::{Engine, EngineView, Event, PadOut, StreamLayer};
+use mpfree_sampler::engine::{Engine, EngineView, Event, PadField, PadOut, StreamLayer};
 use mpfree_sampler::model::*;
 use mpfree_stream::coord::Plan;
 use mpfree_stream::msg::SAMPLER_SOURCES;
@@ -85,9 +89,21 @@ fn sound(frames: usize, seed: u32) -> Vec<f32> {
 /// with an envelope and a filter, and one tuned up an octave (the
 /// band-limited read).
 fn kit(data: &[f32]) -> Project {
+    kit_with(data, false)
+}
+
+/// [`kit`], its sound left on the stick (not in memory) if `on_stick`.
+fn kit_with(data: &[f32], on_stick: bool) -> Project {
     let s = Source::new("long", RATE, 2, data.to_vec()).unwrap();
     let mut p = Project::new();
-    p.add_source(s.clone());
+    if on_stick {
+        let off = Source::not_loaded("long", s.id(), RATE, 2, s.frames()).unwrap();
+        assert!(!off.loaded() && off.data().is_empty());
+        assert_eq!(off.frames(), s.frames());
+        p.add_source(off);
+    } else {
+        p.add_source(s.clone());
+    }
     let one = Region::whole(&s);
     let mut down = Region::whole(&s);
     down.tune_cents = -500;
@@ -568,11 +584,13 @@ fn the_streamed_voice_limit_takes_the_oldest_streamed_voice() {
 }
 
 #[test]
-fn a_streamed_voice_keeps_to_its_top_speed() {
+fn a_streamed_voice_faster_than_its_promise_plays_at_its_own_speed() {
     let data = sound(200_000, 11);
     let p = kit(&data);
     let mut rig = memory_rig(&data);
-    // Pad 4 is an octave up (twice as fast); promised at most 1.5.
+    // Pad 4 is an octave up (twice as fast); promised at most 1.5. Each
+    // part of a block gathers for the faster of the two, so it plays at
+    // its pitch (the stick may be late for it, counted).
     let mut view = EngineView::build(&p, RATE);
     let s = StreamLayer {
         source: source(0),
@@ -599,7 +617,220 @@ fn a_streamed_voice_keeps_to_its_top_speed() {
         rig.c.step();
     }
     let (_, _, at) = e.playheads().next().expect("it plays");
-    assert_eq!(at, (10.0 * BLOCK as f64 * 1.5) as u64);
+    assert_eq!(at, (10.0 * BLOCK as f64 * 2.0) as u64);
+    assert_eq!(e.stats().stream_missed, 0, "held in memory, never late");
+    assert_eq!(e.stats().past_promise, 1, "said once");
+}
+
+#[test]
+fn a_voice_tuned_live_past_its_promise_plays_at_its_pitch() {
+    let data = sound(60_000, 17);
+    let p = kit(&data);
+    // Pad 0 promised its own pitch, then tuned up a fifth live: as from
+    // memory, both band-limited past two semitones up.
+    let events = |b: usize| match b {
+        0 => vec![(
+            0,
+            Event::PadLive {
+                pad: 0,
+                field: PadField::Tune,
+                value: 700.0,
+            },
+        )],
+        1 => vec![(
+            3,
+            Event::NoteOn {
+                pad: 0,
+                velocity: 100,
+            },
+        )],
+        _ => Vec::new(),
+    };
+    let mem = perform_with(&mut engine(&p, false), None, 120, events);
+    let mut rig = memory_rig(&data);
+    let mut e = engine(&p, true);
+    let stick = perform_with(&mut e, Some(&mut rig), 120, events);
+    assert!(mem[0].iter().any(|x| x.abs() > 0.05), "it plays");
+    // The same within rounding, but within the read's reach of the
+    // sound's start (memory holds its first frame, the stick's read finds
+    // silence before the file).
+    let a = (BLOCK + 3 + 32) * 2;
+    assert!(
+        worst(&mem[0][a..], &stick[0][a..]) < 1e-6,
+        "a fifth up live: {}",
+        worst(&mem[0][a..], &stick[0][a..])
+    );
+    assert_eq!(e.stats().stream_missed, 0);
+    assert_eq!(e.stats().past_promise, 1);
+}
+
+#[test]
+fn a_sound_left_on_the_stick_plays_from_there_as_it_does_loaded() {
+    let data = sound(40_000, 19);
+    let id = Source::new("long", RATE, 2, data.clone()).unwrap().id();
+    let loaded = kit_with(&data, false);
+    let left = kit_with(&data, true);
+    let make = |p: &Project| {
+        let mut view = EngineView::build(p, RATE);
+        // Every pad's layer can play from the stick, at the sound's
+        // fastest: pad 4's octave up.
+        assert_eq!(view.stream_tops(), vec![(id, 2.0)]);
+        let n = view.set_streams(|s| (s == id).then_some(source(0)));
+        assert_eq!(n, 6);
+        assert!(view.needs_loading().is_empty());
+        for pad in 0..6 {
+            let l = view.layer(pad, 0).expect("a layer");
+            assert_eq!(
+                l.stream().map(|s| (s.source, s.top)),
+                Some((source(0), 2.0))
+            );
+            assert_eq!(l.in_memory(), p.sources()[0].loaded());
+        }
+        let mut e = Engine::new(RATE, 8);
+        e.set_view(view);
+        e.enable_streams();
+        e
+    };
+    let mut rig = memory_rig(&data);
+    let from_loaded = perform(&mut make(&loaded), Some(&mut rig), 200);
+    let mut rig = memory_rig(&data);
+    let mut e = make(&left);
+    let from_left = perform(&mut e, Some(&mut rig), 200);
+    for pad in 0..6 {
+        assert!(
+            from_left[pad].iter().any(|x| x.abs() > 0.05),
+            "pad {pad} plays"
+        );
+        assert!(from_left[pad] == from_loaded[pad], "pad {pad}");
+    }
+    assert_eq!(e.stats().not_loaded_hits, 0);
+    assert_eq!(e.stats().stream_missed, 0);
+    assert_eq!(
+        e.stats().past_promise,
+        0,
+        "the sound's top covers every pad"
+    );
+}
+
+#[test]
+fn a_sound_left_on_the_stick_plays_nothing_any_other_way_counted() {
+    let data = sound(20_000, 23);
+    let p = kit_with(&data, true);
+    let id = p.sources()[0].id();
+    // No source on the stream layer for it: nothing to play, and named.
+    let mut view = EngineView::build(&p, RATE);
+    assert_eq!(view.set_streams(|_| None), 0);
+    assert_eq!(view.needs_loading(), vec![id]);
+    let mut e = Engine::new(RATE, 8);
+    e.set_view(view.clone());
+    e.enable_streams();
+    let out = perform(&mut e, None, 40);
+    assert!(out.iter().all(|pad| pad.iter().all(|&x| x == 0.0)));
+    assert_eq!(e.stats().not_loaded_hits, 6, "each hit counted");
+    // Set to the stick, but with streams off: the same.
+    let n = view.set_streams(|_| Some(source(0)));
+    assert_eq!(n, 6);
+    let mut e = Engine::new(RATE, 8);
+    e.set_view(view);
+    let out = perform(&mut e, None, 40);
+    assert!(out.iter().all(|pad| pad.iter().all(|&x| x == 0.0)));
+    assert_eq!(e.stats().not_loaded_hits, 6);
+    // Read a way the stick can't (backwards): named for loading whatever
+    // the stream layer has.
+    let mut p = p;
+    let s = Source::new("long", RATE, 2, data.clone()).unwrap();
+    let mut rev = Region::whole(&s);
+    rev.reverse = true;
+    p.set_pad(6, Some(Pad::new("rev", Layer::new(rev))), None)
+        .unwrap();
+    let mut view = EngineView::build(&p, RATE);
+    assert_eq!(view.set_streams(|_| Some(source(0))), 6);
+    assert_eq!(view.needs_loading(), vec![id]);
+    assert_eq!(view.layer(6, 0).and_then(|l| l.stream()), None);
+}
+
+#[test]
+fn a_sound_left_on_the_stick_loads_whole_in_its_place() {
+    let data = sound(20_000, 29);
+    let whole = Source::new("long", RATE, 2, data.clone()).unwrap();
+    let mut p = kit_with(&data, true);
+    p.set_memory(whole.id(), MemoryRule::Stream).unwrap();
+    let rev = p.revision();
+    // Not a sound in memory: nothing changes.
+    let off = Source::not_loaded("x", whole.id(), RATE, 2, whole.frames()).unwrap();
+    assert!(!p.load_whole(off));
+    assert!(p.load_whole(whole.clone()));
+    assert!(p.revision() > rev, "a new view plays it");
+    let s = p.source(whole.id()).unwrap();
+    assert!(s.loaded() && s.same_sound(&whole));
+    assert_eq!((s.name.as_str(), s.memory), ("long", MemoryRule::Stream));
+    // Loaded already: nothing to do.
+    assert!(!p.load_whole(whole.clone()));
+    // No undo step: undo takes back the rule, and the sound stays loaded.
+    assert!(p.undo());
+    let s = p.source(whole.id()).unwrap();
+    assert!(s.loaded());
+    assert_eq!(s.memory, MemoryRule::Automatic);
+    let view = EngineView::build(&p, RATE);
+    assert!(view.needs_loading().is_empty());
+    let mut a = Engine::new(RATE, 8);
+    a.set_view(view);
+    let mut b = Engine::new(RATE, 8);
+    b.set_view(EngineView::build(&kit(&data), RATE));
+    assert!(perform(&mut a, None, 120) == perform(&mut b, None, 120));
+}
+
+#[test]
+fn a_sound_left_on_the_stick_is_never_written_over() {
+    let data = sound(2_000, 31);
+    let s = Source::new("long", RATE, 2, data).unwrap();
+    let off = Source::not_loaded("long", s.id(), RATE, 2, s.frames()).unwrap();
+    let mut out = Vec::new();
+    assert!(mpfree_sampler::wav::write(&off, &mut out).is_err());
+    assert!(out.is_empty(), "nothing written");
+    assert!(Source::not_loaded("x", s.id(), 1_000, 2, 10).is_err());
+    assert!(Source::not_loaded("x", s.id(), RATE, 3, 10).is_err());
+    assert!(Source::not_loaded("x", s.id(), RATE, 2, 0).is_err());
+}
+
+#[test]
+fn a_layers_top_takes_in_everything_that_raises_its_pitch() {
+    let data = sound(20_000, 37);
+    let s = Source::new("long", RATE, 2, data).unwrap();
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    // A keygroup a fifth above its root at most, with an LFO on pitch a
+    // quarter deep (three semitones either way).
+    let mut keys = Pad::new("keys", Layer::new(Region::whole(&s)));
+    keys.keys = Some(Keys {
+        lo: 48,
+        hi: 67,
+        root: 60,
+    });
+    keys.lfo.target = LfoTarget::Pitch;
+    keys.lfo.depth = -0.25;
+    p.set_pad(0, Some(keys), None).unwrap();
+    let tops = EngineView::build(&p, RATE).stream_tops();
+    assert_eq!(tops.len(), 1);
+    let want = (10.0f64 / 12.0).exp2();
+    assert!(
+        (tops[0].1 - want).abs() < 1e-9,
+        "{} against {want}",
+        tops[0].1
+    );
+    // One that can reach past twice its sound's speed (an octave and a
+    // fifth up, here) stays in memory: there memory reads an octave copy,
+    // and the stick's band-limited read stops widening.
+    let mut far = p.pad(0).unwrap().clone();
+    far.keys = Some(Keys {
+        lo: 48,
+        hi: 79,
+        root: 60,
+    });
+    p.set_pad(0, Some(far), None).unwrap();
+    let mut view = EngineView::build(&p, RATE);
+    assert!(view.stream_tops().is_empty());
+    assert_eq!(view.set_streams(|_| Some(source(0))), 0);
 }
 
 #[test]

@@ -28,7 +28,14 @@ pub struct Sound {
     pub(crate) rate: u32,
     pub(crate) channels: u8,
     /// Interleaved when stereo; 16 bits when it can be ([`Pcm::new`]).
+    /// Empty for a sound not loaded ([`Sound::loaded`]).
     pub(crate) data: Pcm,
+    /// Its length in frames, loaded or not.
+    pub(crate) frames: u64,
+    /// Whether its samples are in memory. A sound that plays from the
+    /// stick isn't (sampler plan step 22c, [`Sound::not_loaded`]): it has
+    /// its id, rate, channels and length, and no samples.
+    pub(crate) loaded: bool,
     /// Its octave copies, for reading it more than an octave up
     /// ([`crate::bandlimit`]). Made when a pad that can play it that high
     /// asks for them.
@@ -50,10 +57,23 @@ impl Sound {
             id,
             rate,
             channels,
+            frames: (data.len() / usize::from(channels.max(1))) as u64,
             data,
+            loaded: true,
             octaves: Arc::default(),
             hits: Arc::default(),
             file: OnceLock::new(),
+        }
+    }
+
+    /// A sound whose samples stay on the stick (sampler plan step 22c):
+    /// its id, rate, channels and length, no samples. Never in the store's
+    /// table, so a source of the same audio loaded whole is never this one.
+    pub(crate) fn not_loaded(id: SourceId, rate: u32, channels: u8, frames: u64) -> Sound {
+        Sound {
+            frames,
+            loaded: false,
+            ..Sound::alone(id, rate, channels, Pcm::F32(Arc::from([])))
         }
     }
 }

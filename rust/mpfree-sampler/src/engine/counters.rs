@@ -48,6 +48,19 @@ pub struct Stats {
     /// Streamed voices a new one took the slot of, past the streamed voice
     /// limit ([`Engine::set_stream_limit`]).
     pub stream_steals: u64,
+    /// Hits on a layer whose sound isn't in memory that couldn't play from
+    /// the stick either (streams off, the layer not set to, read a way the
+    /// stick can't, or a voice slot without a cursor), so played nothing
+    /// (sampler plan step 22c). The app loads such a sound whole first
+    /// ([`EngineView::needs_loading`]): counted, so one that slips through
+    /// is seen.
+    pub not_loaded_hits: u64,
+    /// Voices playing from the stick that read faster than their layer's
+    /// promise ([`StreamLayer::top`]), a live Tune, bend or tuning past
+    /// what the view knew: each counted once, when it first passes it. It
+    /// plays at its pitch all the same, and the stick may be late for it
+    /// ([`Stats::stream_missed`]): this says why.
+    pub past_promise: u64,
 }
 
 impl Engine {

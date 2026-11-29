@@ -317,7 +317,42 @@ impl Source {
         self.sound.channels
     }
     pub fn frames(&self) -> u64 {
-        (self.sound.data.len() / usize::from(self.sound.channels)) as u64
+        self.sound.frames
+    }
+    /// Whether its samples are in memory: false for a sound that plays
+    /// from the stick ([`Source::not_loaded`]), whose [`Source::data`] is
+    /// empty.
+    pub fn loaded(&self) -> bool {
+        self.sound.loaded
+    }
+    /// A source whose sound stays on the stick (sampler plan step 22c):
+    /// `id` as saved with the project, and the file's rate, channels and
+    /// length, with no samples in memory. Its layers play from the stick
+    /// when the engine is given the stream layer's id for it
+    /// ([`crate::engine::EngineView::set_streams`]), and nothing reads its
+    /// samples ([`Source::data`] is empty). The same sound loaded whole is
+    /// another source with the same id.
+    pub fn not_loaded(
+        name: &str,
+        id: SourceId,
+        rate: u32,
+        channels: u8,
+        frames: u64,
+    ) -> Result<Source, ModelError> {
+        if !(8000..=192_000).contains(&rate) {
+            return Err(ModelError::BadSource("rate"));
+        }
+        if channels != 1 && channels != 2 {
+            return Err(ModelError::BadSource("channels"));
+        }
+        if frames == 0 {
+            return Err(ModelError::BadSource("length"));
+        }
+        Ok(Source {
+            name: name.to_string(),
+            memory: MemoryRule::Automatic,
+            sound: Arc::new(crate::store::Sound::not_loaded(id, rate, channels, frames)),
+        })
     }
     /// Its samples, interleaved when stereo.
     pub fn data(&self) -> &Pcm {
@@ -3206,6 +3241,31 @@ impl Project {
         let before = std::mem::replace(&mut s.memory, rule);
         self.push_undo(Undo::Memory { id: sound, before });
         Ok(())
+    }
+
+    /// Puts `whole`, a sound loaded into memory, in place of the source
+    /// of the same id that stays on the stick ([`Source::not_loaded`]),
+    /// wherever the project holds it, undo's sources too (sampler plan
+    /// step 22c): to edit it, or to play it in a way the stick can't. The
+    /// same sound, so its name and rule for memory stay and it is no undo
+    /// step; the view built next plays it from memory. False, changing
+    /// nothing, when `whole` isn't in memory or the project holds no
+    /// source of its id that isn't.
+    pub fn load_whole(&mut self, whole: Source) -> bool {
+        if !whole.loaded() {
+            return false;
+        }
+        let mut done = false;
+        for s in self.sources.iter_mut().chain(self.removed.iter_mut()) {
+            if s.id() == whole.id() && !s.loaded() {
+                s.sound = whole.sound.clone();
+                done = true;
+            }
+        }
+        if done {
+            self.revision += 1;
+        }
+        done
     }
 
     /// Names pad `pad`, the sound `sound`, or both, as one undo step (the
