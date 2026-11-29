@@ -288,7 +288,14 @@ fn play_at_standard_draws_names_at_twenty_and_the_tempo_at_thirty_six() {
 
 #[test]
 fn the_perform_mixer_at_standard_draws_names_levels_and_buttons_at_twenty() {
-    let page = "mixer-perform-standard";
+    // At Standard controls, eight strips a page; at Large (touch A10,
+    // step 7), six, the words the same.
+    for (page, strips) in [("mixer-perform-standard", 8), ("mixer-perform-large", 6)] {
+        perform_mixer_at_standard(page, strips);
+    }
+}
+
+fn perform_mixer_at_standard(page: &str, strips: usize) {
     let text = std::fs::read_to_string(dump().join(format!("{page}.text.tsv")))
         .unwrap_or_else(|e| panic!("{page}: {e}"));
     let lines = read_lines(&text);
@@ -304,10 +311,11 @@ fn the_perform_mixer_at_standard_draws_names_levels_and_buttons_at_twenty() {
     for button in ["MUTE", "SOLO"] {
         let sizes = at(button);
         assert!(
-            sizes.len() >= 8 && sizes.iter().all(|&p| p == 20.0),
-            "{button}: {sizes:?}"
+            sizes.len() >= strips && sizes.iter().all(|&p| p == 20.0),
+            "{page} {button}: {sizes:?}"
         );
     }
+    assert_eq!(at("SOLO").len(), strips, "{page}: one SOLO a strip");
     // The master's safety title is as big as fits across its strip.
     let small: Vec<Small> = lines
         .iter()

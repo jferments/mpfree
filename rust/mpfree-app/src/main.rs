@@ -58,6 +58,9 @@
 //!   --text-size standard
 //!                      the screens at Prefs › Touch and text's Text size
 //!                      (the screens laid out for it so far; touch A10)
+//!   --control-size large
+//!                      the screens at Prefs › Touch and text's Control size
+//!                      (the screens laid out for it so far; touch A10)
 //!   --display-lists DIR
 //!                      host only: records each sample page's first two frames
 //!                      as display lists, new NAME.mpdl files in DIR (for
@@ -316,6 +319,8 @@ struct Options {
     contrast: access::Contrast,
     /// `--text-size standard`: the screens at Prefs' Text size.
     text_size: mpfree_ui::TextSize,
+    /// `--control-size large`: the screens at Prefs' Control size.
+    control_size: mpfree_ui::ControlSize,
     kits: PathBuf,
     keep_screen: bool,
     /// An arp pattern library file to read at start (read-only). It takes
@@ -392,6 +397,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         vision: None,
         contrast: access::Contrast::Theme,
         text_size: mpfree_ui::TextSize::Compact,
+        control_size: mpfree_ui::ControlSize::Standard,
         kits: PathBuf::from(KIT_PATH),
         keep_screen: false,
         patterns: None,
@@ -460,6 +466,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 let v = value()?;
                 o.text_size = access::parse_size(&v)
                     .ok_or_else(|| format!("--text-size {v:?}: try compact or standard"))?
+            }
+            "--control-size" => {
+                let v = value()?;
+                o.control_size = access::parse_controls(&v)
+                    .ok_or_else(|| format!("--control-size {v:?}: try standard or large"))?
             }
             "--kits" => o.kits = PathBuf::from(value()?),
             "--keep-screen" => o.keep_screen = true,
@@ -775,9 +786,12 @@ fn open_screen(o: &Options) -> Result<FbTarget, String> {
 }
 
 /// The theme from --theme: a built-in name or a theme file (read only),
-/// at --contrast's and --text-size's.
+/// at --contrast's, --text-size's and --control-size's.
 fn load_theme(o: &Options) -> Result<Theme, String> {
-    load_theme_as_named(o).map(|t| access::at_size(o.contrast.apply(t), o.text_size))
+    load_theme_as_named(o).map(|t| {
+        let t = access::at_size(o.contrast.apply(t), o.text_size);
+        access::at_controls(t, o.control_size)
+    })
 }
 
 fn load_theme_as_named(o: &Options) -> Result<Theme, String> {
@@ -17850,7 +17864,8 @@ fn display_lists(o: &Options) -> Result<(), String> {
             .iter()
             .filter_map(|&n| {
                 let t = o.contrast.apply(Theme::builtin(n)?);
-                Some((dir.join(n), access::at_size(t, o.text_size)))
+                let t = access::at_size(t, o.text_size);
+                Some((dir.join(n), access::at_controls(t, o.control_size)))
             })
             .collect()
     } else {

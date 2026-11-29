@@ -249,7 +249,7 @@ const ACCESS: &[CardPlan] = &[
         "for a finger that shakes",
         Hue::Pink,
         1,
-        &[Item::DragAfter, Item::Holds],
+        &[Item::ControlSize, Item::DragAfter, Item::Holds],
     ),
 ];
 
@@ -362,7 +362,13 @@ const LIGHTS_ROWS: &[Item] = &[
     Item::Hints,
     Item::PadsShow,
 ];
-const ACCESS_ROWS: &[Item] = &[Item::TextSize, Item::Contrast, Item::DragAfter, Item::Holds];
+const ACCESS_ROWS: &[Item] = &[
+    Item::TextSize,
+    Item::Contrast,
+    Item::ControlSize,
+    Item::DragAfter,
+    Item::Holds,
+];
 const PROJECTS_ROWS: &[Item] = &[
     Item::Export,
     Item::ExportFile,
@@ -911,6 +917,22 @@ impl App {
                     .position(|&z| z == s.text_size)
                     .unwrap_or(0),
             ),
+            Item::ControlSize => (
+                crate::access::CONTROL_SIZES
+                    .iter()
+                    .map(|&c| {
+                        let line = crate::access::controls_line(c);
+                        (
+                            crate::access::controls_name(c).to_string(),
+                            line.to_string(),
+                        )
+                    })
+                    .collect(),
+                crate::access::CONTROL_SIZES
+                    .iter()
+                    .position(|&c| c == s.control_size)
+                    .unwrap_or(0),
+            ),
             Item::Contrast => (
                 crate::access::Contrast::ALL
                     .iter()
@@ -1154,9 +1176,8 @@ impl App {
             Item::HeldPad => choice("While you hold a pad down"),
             Item::EmptyPads => choice("Pads with no sound on them"),
             Item::Hints => choice("What the line along the foot of the page says"),
-            Item::TextSize => {
-                choice("Play's words bigger; the other screens follow as they're redone")
-            }
+            Item::TextSize => choice("Play, Perform, the number pad and the browser; more to come"),
+            Item::ControlSize => choice("Perform's mixer: six strips a page, MUTE and SOLO bigger"),
             Item::Contrast => RowView {
                 picture: Some(Picture::Contrast(
                     s.contrast == crate::access::Contrast::High,
@@ -1433,6 +1454,7 @@ impl App {
             PrefsTab::Access => {
                 let s = &mut self.settings;
                 s.text_size = d.text_size;
+                s.control_size = d.control_size;
                 s.contrast = d.contrast;
                 s.drag_after = d.drag_after;
                 s.holds = d.holds;
@@ -1683,7 +1705,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_and_text_sets_text_size_contrast_the_drag_start_and_holds_and_keeps_them() {
+    fn touch_and_text_sets_its_sizes_contrast_the_drag_start_and_holds_and_keeps_them() {
         // Touch A10: the profile's tab, kept on this MPC.
         let mut app = App::new(44_100, false);
         app.open_tab(View::Prefs);
@@ -1714,6 +1736,10 @@ mod tests {
             )),
             "{fx:?}"
         );
+        let controls = app.prefs_go_to(Item::ControlSize).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Access);
+        app.choose(controls, 1);
+        assert_eq!(app.settings.control_size, mpfree_ui::ControlSize::Large);
         let drag = app.prefs_go_to(Item::DragAfter).expect("a row");
         app.step_item(drag, 1);
         app.step_item(drag, 1);
@@ -1725,12 +1751,14 @@ mod tests {
         let kept = app.app_settings();
         assert_eq!(kept.get_str("text-size"), Some("standard"));
         assert_eq!(kept.get_str("contrast"), Some("high"));
+        assert_eq!(kept.get_str("control-size"), Some("large"));
         assert_eq!(kept.get_str("drag-after"), Some("28"));
         assert_eq!(kept.get_str("holds"), Some("tap-twice"));
         let mut next = App::new(44_100, false);
         next.restore(&kept, &mpfree_store::Settings::default());
         assert_eq!(next.settings.text_size, mpfree_ui::TextSize::Standard);
         assert_eq!(next.settings.contrast, crate::access::Contrast::High);
+        assert_eq!(next.settings.control_size, mpfree_ui::ControlSize::Large);
         assert_eq!(next.settings.drag_after.px(), 28);
         assert_eq!(next.settings.holds, crate::access::Holds::TapTwice);
         // Its Reset puts them back.
@@ -1738,6 +1766,7 @@ mod tests {
         app.prefs_reset();
         assert_eq!(app.settings.text_size, mpfree_ui::TextSize::Compact);
         assert_eq!(app.settings.contrast, crate::access::Contrast::Theme);
+        assert_eq!(app.settings.control_size, mpfree_ui::ControlSize::Standard);
         assert_eq!(app.settings.drag_after.px(), 12);
         assert_eq!(app.settings.holds, crate::access::Holds::Hold);
     }

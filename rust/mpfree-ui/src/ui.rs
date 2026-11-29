@@ -727,6 +727,7 @@ impl Ui {
     pub fn new(theme: Theme, mut fonts: Fonts, width: i32, height: i32) -> Ui {
         fonts.set_roles(theme.face_body, theme.face_title);
         crate::sizes::TextSize::set(theme.text_size);
+        crate::sizes::ControlSize::set(theme.control_size);
         Ui {
             theme,
             fonts,
@@ -961,6 +962,7 @@ impl Ui {
     pub fn set_theme(&mut self, theme: Theme) {
         self.fonts.set_roles(theme.face_body, theme.face_title);
         crate::sizes::TextSize::set(theme.text_size);
+        crate::sizes::ControlSize::set(theme.control_size);
         self.theme = theme;
         let pages: Vec<(String, String)> = self
             .pages

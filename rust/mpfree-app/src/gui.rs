@@ -10680,12 +10680,17 @@ impl Player {
         if !t.text_size.bigger() {
             t.text_size = self.settings.text_size;
         }
+        if !t.control_size.large() {
+            t.control_size = self.settings.control_size;
+        }
         self.ui.set_theme(t);
     }
 
     /// Draws everything in `t` from now on, at Prefs' contrast.
     fn show_theme(&mut self, t: Theme) {
-        self.show_theme_at(t, self.settings.contrast, self.settings.text_size);
+        let s = &self.settings;
+        let (contrast, size, controls) = (s.contrast, s.text_size, s.control_size);
+        self.show_theme_at(t, contrast, size, controls);
     }
 
     /// Draws everything in `t` from now on, at `contrast` and `size`
@@ -10696,11 +10701,13 @@ impl Player {
         t: Theme,
         contrast: crate::access::Contrast,
         size: mpfree_ui::TextSize,
+        controls: mpfree_ui::ControlSize,
     ) {
         // Prefs' Contrast picture draws the theme as it was made beside
         // its High contrast.
         self.set_own_theme(&t);
         let t = crate::access::at_size(contrast.apply(t), size);
+        let t = crate::access::at_controls(t, controls);
         // A plugin's skin: MPFree's pop-ups over it follow too.
         let moved = self
             .ui
@@ -10720,20 +10727,21 @@ impl Player {
         // screen keeps it.)
         // Prefs › Touch and text's Contrast moved: the same theme, its
         // words and edges as strong as it asks.
-        // Its Text size moved: the screens laid out for it redraw at it.
-        if self.settings.theme != s.theme
-            || self.settings.contrast != s.contrast
-            || self.settings.text_size != s.text_size
-        {
+        // Its Text size or Control size moved: the screens laid out for
+        // them redraw at them.
+        let sized =
+            self.settings.text_size != s.text_size || self.settings.control_size != s.control_size;
+        if self.settings.theme != s.theme || self.settings.contrast != s.contrast || sized {
             if let Some(t) = self.theme_named(&s.theme) {
-                self.show_theme_at(t, s.contrast, s.text_size);
+                self.show_theme_at(t, s.contrast, s.text_size, s.control_size);
                 // The theme asked for shows now: the status board's "Your
                 // theme couldn't be used" ends, if it was going.
                 self.end_problem(&mpfree_status::kinds::THEME_NOT_FOUND);
-            } else if self.settings.text_size != s.text_size {
-                // A theme file from --theme stays; its text size follows.
+            } else if sized {
+                // A theme file from --theme stays; its sizes follow.
                 let t = crate::access::at_size(self.ui.theme.clone(), s.text_size);
-                self.ui.set_theme(t);
+                self.ui
+                    .set_theme(crate::access::at_controls(t, s.control_size));
             }
         }
         // Prefs › Touch and text's "A drag starts after": every widget
@@ -26506,6 +26514,17 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     out.push(("mixer-perform", perform()));
     // The same at Prefs' Standard Text size (touch A10).
     out.push(("mixer-perform-standard", standard(perform())));
+    // At Prefs' Large Control size too (touch A10): six strips a page,
+    // MUTE and SOLO 104 px tall.
+    let large_controls = |mut p: Player| {
+        let s = p.settings.clone();
+        p.apply(ToUi::Settings(Settings {
+            control_size: mpfree_ui::ControlSize::Large,
+            ..s
+        }));
+        p
+    };
+    out.push(("mixer-perform-large", large_controls(standard(perform()))));
     // The mixer's I/O view (the I/O icon lit), while the tempo follows a
     // clock on MIDI In: the tempo chip with its green dot.
     let mut io = sample_player(fonts());

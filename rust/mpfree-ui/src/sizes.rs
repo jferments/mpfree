@@ -142,6 +142,45 @@ pub const RETIRED_KEYS: [&str; 9] = [
     "face_title",
 ];
 
+/// Prefs' Control size (Touch and text), kept on the MPC, never in a
+/// theme or a project (the touch design set's tab 6; layout spec 1a's
+/// "Large profile" class). Standard is the screens as they are; at Large a
+/// screen laid out for it gives its discrete controls [`LARGE_CONTROL`]
+/// and shows fewer a page (six Perform strips, not eight). A screen not
+/// redone yet keeps its sizes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ControlSize {
+    #[default]
+    Standard,
+    Large,
+}
+
+/// A discrete control's least size at Large (layout spec 1a: 104 px, 12.3
+/// mm).
+pub const LARGE_CONTROL: i32 = 104;
+
+impl ControlSize {
+    pub fn large(self) -> bool {
+        self == ControlSize::Large
+    }
+
+    /// The control size the screen on this thread draws at: its theme's
+    /// ([`crate::Ui::set_theme`] sets it), for layout code with no theme at
+    /// hand (where a button sits, as tapped and as drawn).
+    pub fn now() -> ControlSize {
+        CONTROLS_NOW.with(Cell::get)
+    }
+
+    /// Sets [`ControlSize::now`] for this thread.
+    pub fn set(s: ControlSize) {
+        CONTROLS_NOW.with(|n| n.set(s));
+    }
+}
+
+thread_local! {
+    static CONTROLS_NOW: Cell<ControlSize> = const { Cell::new(ControlSize::Standard) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -24,10 +24,54 @@
 //!   far); the others keep their sizes until they are redone. Large comes
 //!   later.
 //!
-//! Control size comes in the profile's later steps.
+//! - **Control size**: **Standard**, the screens as they are, or
+//!   **Large**: on a screen laid out for it, its buttons at
+//!   [`mpfree_ui::sizes::LARGE_CONTROL`] or more and fewer a page (the
+//!   Perform mixer's strips six a page, not eight)
+//!   ([`mpfree_ui::ControlSize`]).
 
 use mpfree_ui::touch::DRAG_AFTER;
-use mpfree_ui::{TextSize, Theme, Thresholds};
+use mpfree_ui::{ControlSize, TextSize, Theme, Thresholds};
+
+/// The control sizes Prefs offers.
+pub const CONTROL_SIZES: [ControlSize; 2] = [ControlSize::Standard, ControlSize::Large];
+
+/// A control size's name in Prefs.
+pub fn controls_name(c: ControlSize) -> &'static str {
+    match c {
+        ControlSize::Standard => "Standard",
+        ControlSize::Large => "Large",
+    }
+}
+
+/// The line under its button in Prefs.
+pub fn controls_line(c: ControlSize) -> &'static str {
+    match c {
+        ControlSize::Standard => "as before",
+        ControlSize::Large => "bigger, fewer a page",
+    }
+}
+
+/// As the settings file keeps it.
+pub fn controls_key(c: ControlSize) -> &'static str {
+    match c {
+        ControlSize::Standard => "standard",
+        ControlSize::Large => "large",
+    }
+}
+
+/// A kept control size.
+pub fn parse_controls(v: &str) -> Option<ControlSize> {
+    CONTROL_SIZES
+        .into_iter()
+        .find(|&c| controls_key(c) == v.trim())
+}
+
+/// `t` at the control size `c`.
+pub fn at_controls(mut t: Theme, c: ControlSize) -> Theme {
+    t.control_size = c;
+    t
+}
 
 /// The text sizes Prefs offers so far: Large comes when its screens are
 /// laid out (touch A10).

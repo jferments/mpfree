@@ -872,6 +872,10 @@ pub struct Settings {
     /// Standard (names, labels and values at 20 px on the screens laid out
     /// for it). `access.rs`.
     pub text_size: mpfree_ui::TextSize,
+    /// Prefs › Touch and text: Standard (the screens as they are) or Large
+    /// (bigger buttons, fewer a page, on the screens laid out for it).
+    /// `access.rs`.
+    pub control_size: mpfree_ui::ControlSize,
     /// Prefs › Touch and text: the theme's own contrast, or High (every
     /// word at 7:1 over any theme). `access.rs`.
     pub contrast: crate::access::Contrast,
@@ -988,6 +992,7 @@ impl Default for Settings {
             hints: crate::hints::Hints::Persistent,
             hints_seen: crate::hints::Seen::default(),
             text_size: mpfree_ui::TextSize::Compact,
+            control_size: mpfree_ui::ControlSize::Standard,
             contrast: crate::access::Contrast::Theme,
             drag_after: crate::access::DragAfter::Near,
             holds: crate::access::Holds::Hold,
@@ -1108,6 +1113,8 @@ pub enum Item {
     TextSize,
     /// Prefs › Touch and text: the theme's own contrast, or High.
     Contrast,
+    /// Prefs › Touch and text: Standard or Large controls.
+    ControlSize,
     /// Prefs › Touch and text: how far a finger moves before a drag.
     DragAfter,
     /// Prefs › Touch and text: Perform's guarded buttons, held or tapped
@@ -5639,6 +5646,10 @@ impl App {
                 crate::access::size_name(s.text_size).to_string(),
             ),
             Item::Contrast => ("Contrast", s.contrast.name().to_string()),
+            Item::ControlSize => (
+                "Control size",
+                crate::access::controls_name(s.control_size).to_string(),
+            ),
             Item::DragAfter => ("A drag starts after", s.drag_after.name()),
             Item::Holds => ("Perform's holds", s.holds.name().to_string()),
             Item::CurveShape => ("Shape", s.curve_bend.shape_text()),
@@ -6002,6 +6013,7 @@ impl App {
             | Item::Hints
             | Item::TextSize
             | Item::Contrast
+            | Item::ControlSize
             | Item::DragAfter
             | Item::Holds
             | Item::CurveShape
@@ -6455,6 +6467,9 @@ impl App {
             Item::Hints => s.hints = cycle(&crate::hints::Hints::ALL, s.hints, d),
             Item::TextSize => s.text_size = cycle(&crate::access::TEXT_SIZES, s.text_size, d),
             Item::Contrast => s.contrast = cycle(&crate::access::Contrast::ALL, s.contrast, d),
+            Item::ControlSize => {
+                s.control_size = cycle(&crate::access::CONTROL_SIZES, s.control_size, d)
+            }
             Item::DragAfter => {
                 s.drag_after = cycle(&crate::access::DragAfter::ALL, s.drag_after, d)
             }

@@ -58,7 +58,7 @@ pub use color::Color;
 pub use geom::Rect;
 pub use roles::{ColorKey, Keys, Paint, Role, Swatch};
 pub use shape::{Part, Shape};
-pub use sizes::{TextRole, TextSize};
+pub use sizes::{ControlSize, TextRole, TextSize};
 pub use style::Styled;
 pub use text::{Align, FontId, Fonts};
 pub use theme::{Backdrop, Corners, Startup, Theme, Tone};

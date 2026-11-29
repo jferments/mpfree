@@ -53,7 +53,7 @@ The master's strip has its effects, **Master safety** and its fader; under them,
 
 In **Perform** (the **MAKE** or **PERFORM** chip on the top bar, or **SHIFT + MAIN**; see [Make and Perform](playing-live.md#make-and-perform)), each strip is only what you play live: its **pan**, its **fader** and big **MUTE** and **SOLO** buttons, which take your touch the moment you make it. A track's MUTE and SOLO wait for the launch line, as TRACK MUTE's pads do in Perform: the button is hatched in the colour it will turn, with what waits and how soon ("mutes in 3 beats"), until the line comes. Tap it again before then to call it off, or hold **SHIFT** to make it happen at once. Other strips' MUTE and SOLO act at once. The effects, sends and output go, so nothing you change by accident while playing can reshape the mix; switch back to **Make** to change them. A tap on a pan leaves it where it is: drag it. The master keeps its pan, Master safety and fader.
 
-With **Text size** at **Standard** ([Prefs › Touch and text](../reference/prefs.md#touch-and-text)), the strips' names, levels, **MUTE** and **SOLO** are bigger in Perform, at 20 px; a long name steps down a size to fit its strip.
+With **Text size** at **Standard** ([Prefs › Touch and text](../reference/prefs.md#touch-and-text)), the strips' names, levels, **MUTE** and **SOLO** are bigger in Perform, at 20 px; a long name steps down a size to fit its strip. With **Control size** at **Large**, Perform shows six strips a page instead of eight, wider, with **MUTE** and **SOLO** 104 px tall; the page's arrows show the rest.
 
 ## Pan, sends and outputs: Sends
 

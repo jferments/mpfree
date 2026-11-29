@@ -22,7 +22,7 @@
 //! (see [`crate::take_actions`]) for the app to send to the mixer.
 
 use mpfree_ui::qlink::fitting_as;
-use mpfree_ui::sizes::{TextRole, SIZE_FLOOR};
+use mpfree_ui::sizes::{ControlSize, TextRole, SIZE_FLOOR};
 use std::cell::{Cell, RefCell};
 
 use mpfree_fx::ids::mixer::{self as mx, output};
@@ -377,16 +377,35 @@ struct Layout {
     strips: Rect,
     master: Rect,
     per_page: usize,
+    /// A strip's width: [`STRIP_W`], or wider at Prefs' Large control
+    /// size in Perform ([`LARGE_STRIPS`] a page).
+    strip_w: i32,
     /// The view chips are the narrow ones, without counts.
     compact: bool,
 }
 
+/// Perform's strips a page at Prefs' Large control size (touch A10; the
+/// touch design set's tab 6: six, not eight).
+pub const LARGE_STRIPS: usize = 6;
+
 fn layout(r: Rect) -> Layout {
+    layout_at(r, false)
+}
+
+/// The panel's layout; `large`: Perform's strips at Prefs' Large control
+/// size, [`LARGE_STRIPS`] a page sharing the width.
+fn layout_at(r: Rect, large: bool) -> Layout {
     let (head, body) = r.take_top(HEAD_H);
     let body = body.take_top(8).1;
     let (master, rest) = body.take_right(MASTER_W);
     let strips = rest.take_left((rest.w - 12).max(0)).0;
-    let per_page = ((strips.w + GAP) / (STRIP_W + GAP)).max(1) as usize;
+    let fit = ((strips.w + GAP) / (STRIP_W + GAP)).max(1) as usize;
+    let (per_page, strip_w) = if large {
+        let n = fit.min(LARGE_STRIPS);
+        (n, (strips.w + GAP) / n as i32 - GAP)
+    } else {
+        (fit, STRIP_W)
+    };
     let ch = 36.min(head.h);
     let cy = head.y + (head.h - ch) / 2;
     let next = Rect::new(head.right() - ARROW_W, cy, ARROW_W, ch);
@@ -420,6 +439,7 @@ fn layout(r: Rect) -> Layout {
         strips,
         master,
         per_page,
+        strip_w,
         compact,
     }
 }
@@ -596,6 +616,9 @@ const ARM_H: i32 = 44;
 /// (MUTE and SOLO, 92 x 85 px: 10.8 x 10 mm).
 const PAN_ROW_H: i32 = 44;
 const SLOT_H: i32 = 85;
+/// MUTE and SOLO at Prefs' Large control size: the Large profile's 104 px
+/// (layout spec 1a).
+const LARGE_SLOT_H: i32 = mpfree_ui::sizes::LARGE_CONTROL;
 const SLOT_GAP: i32 = 12;
 /// The level under the fader.
 const VALUE_H: i32 = 24;
@@ -622,10 +645,15 @@ fn parts_with(s: Rect, tag: i32, perform: bool, arm: bool) -> Parts {
         let (pan, rest) = rest.take_top(PAN_ROW_H);
         // The pan and the fader are both played: 12 px apart.
         let rest = rest.take_top(SLOT_GAP).1;
-        let (button_area, rest) = rest.take_bottom(2 * SLOT_H + SLOT_GAP);
-        let (mute, solo) = button_area.take_top(SLOT_H);
+        let slot_h = if ControlSize::now().large() {
+            LARGE_SLOT_H
+        } else {
+            SLOT_H
+        };
+        let (button_area, rest) = rest.take_bottom(2 * slot_h + SLOT_GAP);
+        let (mute, solo) = button_area.take_top(slot_h);
         buttons[0] = mute;
-        buttons[1] = solo.take_bottom(SLOT_H).0;
+        buttons[1] = solo.take_bottom(slot_h).0;
         let rest = rest.take_bottom(6).1;
         let (value, rest) = rest.take_bottom(VALUE_H);
         let fader = rest.take_bottom(4).1;
@@ -842,7 +870,7 @@ impl MixerView {
     /// The strip a fader, pan or send target (the Faders or Sends look) is
     /// on, and which send (0 for a fader or a pan).
     fn strip_of(&self, t: &Target, r: Rect) -> Option<(StripId, usize)> {
-        let l = layout(r);
+        let l = self.lay(r);
         let strips: Vec<StripId> = if self.look == Look::Sends {
             self.sends_rows(&l).into_iter().map(|(id, _)| id).collect()
         } else {
@@ -1040,6 +1068,12 @@ impl MixerView {
         self.perform
     }
 
+    /// The panel's layout as drawn: Perform's strips wider and fewer at
+    /// Prefs' Large control size.
+    fn lay(&self, r: Rect) -> Layout {
+        layout_at(r, self.perform && ControlSize::now().large())
+    }
+
     /// The project went to Perform (`on`) or back to Make: Faders draws
     /// its strips for it. The same mixer state drawn another way: no
     /// value, selection or routing changes. A menu or the output picker
@@ -1180,9 +1214,9 @@ impl MixerView {
                 (
                     i,
                     Rect::new(
-                        l.strips.x + col as i32 * (STRIP_W + GAP),
+                        l.strips.x + col as i32 * (l.strip_w + GAP),
                         l.strips.y,
-                        STRIP_W,
+                        l.strip_w,
                         l.strips.h,
                     ),
                 )
@@ -1214,7 +1248,7 @@ impl MixerView {
     /// Where the open picker shows an output choice (OUTPUT value, track).
     pub fn picker_button(&self, r: Rect, choice: (u8, u8)) -> Option<Rect> {
         let s = self.picker?;
-        self.picker_buttons(&layout(r), s)
+        self.picker_buttons(&self.lay(r), s)
             .into_iter()
             .find(|(c, _)| *c == choice)
             .map(|(_, b)| b)
@@ -1246,14 +1280,14 @@ impl MixerView {
     /// Where the open menu shows `item`.
     pub fn menu_button(&self, r: Rect, item: StripMenu) -> Option<Rect> {
         let s = self.menu?;
-        self.menu_buttons(&layout(r), s)
+        self.menu_buttons(&self.lay(r), s)
             .into_iter()
             .find(|(m, _)| *m == item)
             .map(|(_, b)| b)
     }
 
     fn down(&mut self, finger: u64, x: i32, y: i32, r: Rect) {
-        let l = layout(r);
+        let l = self.lay(r);
         if let Some(s) = self.menu {
             let pick = self
                 .menu_buttons(&l, s)
@@ -1659,8 +1693,8 @@ impl MixerView {
     /// effects), while it drags one.
     fn fx_slot_at(&self, id: StripId, x: i32, r: Rect) -> Option<usize> {
         let len = self.state.strip(id)?.inserts.len();
-        let (_, cells) = row_cells(Rect::new(0, 0, grid(&layout(r)).width, FX_ROW_H));
-        let left = grid(&layout(r)).left;
+        let (_, cells) = row_cells(Rect::new(0, 0, grid(&self.lay(r)).width, FX_ROW_H));
+        let left = grid(&self.lay(r)).left;
         let k = cells
             .iter()
             .position(|c| x < left + c.right() + 4)
@@ -1753,7 +1787,7 @@ impl MixerView {
 
     /// Dot `dot` of strip `id`'s EQ under a finger at `(x, y)`.
     fn eq_drag(&mut self, id: StripId, slot: usize, dot: Dot, x: i32, y: i32, r: Rect) {
-        let l = layout(r);
+        let l = self.lay(r);
         let row = self
             .rows(&l)
             .into_iter()
@@ -1787,7 +1821,7 @@ impl MixerView {
     /// Where dot `dot` of strip `id`'s EQ is drawn on the EQ look, in the
     /// widget's rectangle `r` (None off the page or without an EQ).
     pub fn eq_dot_at(&self, r: Rect, id: StripId, dot: Dot) -> Option<(i32, i32)> {
-        let l = layout(r);
+        let l = self.lay(r);
         let row = self
             .rows(&l)
             .into_iter()
@@ -3601,7 +3635,7 @@ impl MixerView {
 
     /// The rectangles the meters (and, while profiling, the costs) fill.
     fn meter_parts(&self, r: Rect) -> Vec<Rect> {
-        let l = layout(r);
+        let l = self.lay(r);
         let profiling = self.state.cost_pct.is_some();
         let mut v: Vec<Rect> = Vec::new();
         let perform = self.perform;
@@ -4052,7 +4086,7 @@ impl MixerView {
         if matches!(phase, Touch::Up | Touch::Cancel) {
             self.io.fingers.remove(at);
         }
-        let panel = self.io_panel(&layout(r));
+        let panel = self.io_panel(&self.lay(r));
         if let Some(s) = self.io.sections.get_mut(k) {
             if s.touch(finger, phase, x, y, panel) == IoReply::Redraw {
                 self.io_changed.push(k);
@@ -4290,7 +4324,7 @@ pub fn apply(s: &mut StripView, id: u16, value: f32) {
 impl Widget for MixerView {
     fn paint(&self, cx: &mut PaintCx, r: Rect) {
         self.dirty.set(Dirty::Clean);
-        let l = layout(r);
+        let l = self.lay(r);
         self.per_page.set(self.page_size(&l));
         let clip = cx.canvas.clip();
         if !clip.intersect(Rect::new(r.x, r.y, r.w, HEAD_H)).is_empty() {
@@ -4350,7 +4384,7 @@ impl Widget for MixerView {
     }
 
     fn targets(&self, r: Rect) -> Vec<Target> {
-        let l = layout(r);
+        let l = self.lay(r);
         // A menu or the output picker takes the panel while it is open.
         if let Some(s) = self.menu {
             let v = self.state.strip(s);
@@ -4706,7 +4740,7 @@ impl Widget for MixerView {
             Dirty::Meters => Some(self.meter_parts(r)),
             Dirty::Panel => {
                 let mut v = self.meter_parts(r);
-                v.push(self.io_panel(&layout(r)));
+                v.push(self.io_panel(&self.lay(r)));
                 Some(v)
             }
             Dirty::All => None,
@@ -5039,6 +5073,44 @@ mod tests {
     /// Perform's strip: MUTE and SOLO act as the finger lands (a second
     /// press undoes); the pan row only drags; the level is only shown;
     /// nothing opens a look. The same state: switching changes no value.
+    #[test]
+    fn at_large_controls_perform_shows_six_wider_strips_with_bigger_mute_and_solo() {
+        let mut ui = ui(state(12));
+        crate::set_perform(&mut ui, true);
+        ControlSize::set(ControlSize::Large);
+        let r = ui.rect_of(crate::MIXER).unwrap();
+        let l = layout_at(r, true);
+        assert_eq!(l.per_page, LARGE_STRIPS);
+        assert!(l.strip_w > STRIP_W, "{} px", l.strip_w);
+        // Strip 5 (the sixth, Track 6): its MUTE is the Large profile's
+        // 104 px tall, and a press there mutes that track.
+        let s = Rect::new(
+            l.strips.x + 5 * (l.strip_w + GAP),
+            l.strips.y,
+            l.strip_w,
+            l.strips.h,
+        );
+        let p = parts_with(s, 0, true, false);
+        assert_eq!(p.buttons[0].h, mpfree_ui::sizes::LARGE_CONTROL);
+        assert_eq!(p.buttons[1].h, mpfree_ui::sizes::LARGE_CONTROL);
+        assert_eq!(p.buttons[1].y - p.buttons[0].bottom(), 12, "a dead gap");
+        let (x, y) = mid(p.buttons[0]);
+        ui.touch(9, Touch::Down, x, y);
+        ui.touch(9, Touch::Up, x, y);
+        assert_eq!(
+            crate::take_actions(&mut ui),
+            vec![MixAction::Set {
+                strip: StripId::Track(5),
+                id: mx::MUTE,
+                value: 1.0
+            }]
+        );
+        // Make keeps its strips.
+        crate::set_perform(&mut ui, false);
+        assert_eq!(layout_at(r, false).strip_w, STRIP_W);
+        ControlSize::set(ControlSize::Standard);
+    }
+
     #[test]
     fn performs_strip_mutes_on_the_press_and_has_nothing_else_to_hit() {
         let mut ui = ui(state(12));

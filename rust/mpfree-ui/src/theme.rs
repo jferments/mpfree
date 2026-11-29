@@ -148,6 +148,9 @@ pub struct Theme {
     /// they are, in every theme as built. Not a theme file key: a theme
     /// can't change a size (layout spec 1a).
     pub text_size: sizes::TextSize,
+    /// Prefs' Control size ([`sizes::ControlSize`]): Standard, the screens
+    /// as they are. Not a theme file key, as `text_size`.
+    pub control_size: sizes::ControlSize,
     /// Each role's colour, worked out from `sources` ([`Theme::role`]).
     pub(crate) roles: [Color; ROLE_COUNT],
     /// Each role's rule or colour: the table's rule unless the theme sets
@@ -230,6 +233,7 @@ impl Theme {
             mode: Mode::Auto,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -285,6 +289,7 @@ impl Theme {
             mode: Mode::Light,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -339,6 +344,7 @@ impl Theme {
             mode: Mode::Light,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -412,6 +418,7 @@ impl Theme {
             mode: Mode::Auto,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -471,6 +478,7 @@ impl Theme {
             mode: Mode::Light,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -520,6 +528,7 @@ impl Theme {
             mode: Mode::Auto,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -572,6 +581,7 @@ impl Theme {
             mode: Mode::Auto,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
@@ -627,6 +637,7 @@ impl Theme {
             mode: Mode::Auto,
             words: WORDS,
             text_size: sizes::TextSize::Compact,
+            control_size: sizes::ControlSize::Standard,
             roles: [Color::rgb(0); ROLE_COUNT],
             sources: Vec::new(),
         }
