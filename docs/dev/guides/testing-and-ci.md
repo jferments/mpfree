@@ -351,8 +351,9 @@ when an effect's mode switch moved the controls a Q-Link had learned.
 - **Themes keep every screen readable.** `mpfree-app`'s `theme_contrast` test
   measures every run of text on every sample screen in every built-in theme
   by its faintest part (4.5:1 for words on the performance pages, 3:1
-  elsewhere), and `mpfree-ui`'s `fixed_colours` test counts hex colours in
-  drawing code.
+  elsewhere) and checks that the performance pages' controls with no words
+  in them stand out 3:1 (`golden/control-edges.txt`), and `mpfree-ui`'s
+  `fixed_colours` test counts hex colours in drawing code.
   Both hold counts that may go down but not up; a meant change writes the
   list with `MPFREE_LINT_BLESS=1` (`-p mpfree-app --test theme_contrast` or
   `-p mpfree-ui --test fixed_colours`) and gives its line a reason

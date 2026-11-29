@@ -68,6 +68,7 @@ A few more colours have their own keys, and each follows the colours above unles
 | `shadow` | Drop shadows, drawn see-through. | `text` on a light theme, `bg` on a dark one |
 | `series.1` to `series.8` | Graph lines and EQ bands, in order. | `track.1` to `track.8` |
 | `handle` | A switch's knob, a slider's handle. | `surface` on a light theme, `text` on a dark one |
+| `control_edge` | The thin edge round a control with nothing written on it (an empty step, an empty clip slot), so it shows under stage light. | `text` a third of the way to `surface` on a light theme, a bit over halfway on a dark one |
 | `picked` | The fill of what is picked or on: a chosen button, pill, tab or step. Set it when your accent is too pale to read as words, such as an orange on grey. | `accent` |
 | `on_picked` | Words and marks on a `picked` fill. | `on_accent` |
 | `cut` | The EQ's low and high cuts. | `text_dim` |
@@ -139,4 +140,4 @@ themes: fog.theme left out: nothing could be read: text on panels (surface) 1.0:
 
 If that was the theme you had picked, MPFree starts in the Default theme instead and the log says so. The Dev tab's **CPU by engine** page counts all of this: the theme lines that used the base's value, the theme files left out, and the starts that showed Default in place of the theme you picked.
 
-Good contrast is higher than that: 4.5:1 for every word, `text_dim` and `text_faint` included, and 3:1 for lines and the accent. The built-in themes all reach it, and the **In use** card warns about colours that don't. A website contrast checker will tell you the contrast between two colours.
+Good contrast is higher than that: 4.5:1 for every word, `text_dim` and `text_faint` included, and 3:1 for lines, the accent and `control_edge` against the panels. The built-in themes all reach it, and the **In use** card warns about colours that don't. A website contrast checker will tell you the contrast between two colours.

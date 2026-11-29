@@ -2579,6 +2579,10 @@ fn paint_cell(
             t.raised.mix(t.surface, 0.45)
         };
         cx.canvas.fill_round_rect(sr, 5, base);
+        // An edge so the empty step stands out 3:1 from the panel
+        // (touch A9, control edges).
+        cx.canvas
+            .stroke_round_rect(sr, 5, 1, t.role(Role::ControlEdge));
         if m.held_over {
             let bar = Rect::new(sr.x - 4, sr.y + sr.h / 2 - 3, sr.w * 2 / 3 + 4, 6);
             cx.canvas.fill_rect(bar, tint(0.55));
@@ -2594,6 +2598,11 @@ fn paint_cell(
             // Across the gap into the next step.
             let bar = Rect::new(sr.right() - 2, sr.y + sr.h / 2 - 3, 16, 6);
             cx.canvas.fill_rect(bar, tint(0.9));
+        }
+        // A pale lane colour on a light theme: an edge, so the step
+        // still stands out 3:1 from the panel.
+        if let Some(edge) = t.edge_for(tint(0.9)) {
+            cx.canvas.stroke_round_rect(sr, 5, 1, edge);
         }
     }
     if v > 0 && m.chance > 0 && m.chance < 100 {
@@ -2746,6 +2755,8 @@ fn paint_lock_lane(
             base
         };
         cx.canvas.fill_round_rect(sr, 5, base);
+        cx.canvas
+            .stroke_round_rect(sr, 5, 1, t.role(Role::ControlEdge));
         let Some((pos, text)) = lk.cells.get(s).cloned().flatten() else {
             continue;
         };
@@ -2850,6 +2861,8 @@ fn paint_value_lane(
             base
         };
         cx.canvas.fill_round_rect(sr, 5, base);
+        cx.canvas
+            .stroke_round_rect(sr, 5, 1, t.role(Role::ControlEdge));
     }
 }
 
@@ -3170,8 +3183,14 @@ impl Widget for StepGrid {
                     .and_then(|c| c.new_from)
                     .is_some_and(|n| s >= n);
                 if new && v > 0 {
-                    // A new bar's step: faint until Done.
-                    cx.canvas.fill_round_rect(sr, 5, t.surface.with_alpha(120));
+                    // A new bar's step: faint until Done, with an edge where
+                    // it no longer stands out 3:1 (touch A9).
+                    let wash = t.surface.with_alpha(120);
+                    cx.canvas.fill_round_rect(sr, 5, wash);
+                    let bar = mpfree_ui::roles::over(wash, t.raised.mix(c, 0.9));
+                    if let Some(edge) = t.edge_for(bar) {
+                        cx.canvas.stroke_round_rect(sr, 5, 1, edge);
+                    }
                 }
                 if self.selected == Some((lane.pad, s)) || self.held.contains(&(lane.pad, s)) {
                     cx.canvas.stroke_round_rect(sr.inset(-3), 7, 2, t.text);

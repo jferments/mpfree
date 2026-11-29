@@ -1,0 +1,220 @@
+# Controls on the performance pages (Play, the Sequencer, the Looper, Arrange,
+# the mixer) with no words or symbol in them that don't stand out 3:1 from
+# what is round them anywhere (no edge or bright fill: touch A9, control
+# edges), per built-in theme: THEME PAGE COUNT # REASON. Checked by
+# tests/theme_contrast.rs; the counts may only go down. Write them with
+#     MPFREE_LINT_BLESS=1 cargo test -p mpfree-app --test theme_contrast
+abletown arrange-list 5 # touch A9 step 3 (29 Nov), left to do: the list's step cells 5
+abletown arrange-list-linked 4 # touch A9 step 3 (29 Nov), left to do: the list's step cells 4
+abletown arrange-report-exact 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-audio 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-audio-blocks 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-block 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-box 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-chords 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-loop-blocks 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-over 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-panel 2 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes; a block in a pale colour
+abletown arrange-song-panel-mix 2 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes; a block in a pale colour
+abletown arrange-song-passes 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-picks 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-picks-drag 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-section 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-takes 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-tracks 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-trim 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-zoom-4 1 # touch A9 step 3 (29 Nov), left to do: the tempo lane with no changes
+abletown arrange-song-zoom-64 4 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour 3; the tempo lane with no changes
+abletown looper 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-countdown 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-free-make-song 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-free-picked 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-free-stopped 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-listen 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-loops 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-move 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-move-ab 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-moved 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-perform-throws 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-smart-ask 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-smart-chip 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-smart-close-call 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-smart-point 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-smart-point-ab 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-smart-point-memory-full 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-smart-point-snapped 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+abletown looper-smart-snapped 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-smart-start 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-take-gap 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown looper-this-take 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+abletown sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+abletown sequencer-notes-continue 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+abletown sequencer-notes-continue-aim 4 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 2; a lane's top edge (a grab strip); a lane's fold grip
+abletown sequencer-notes-continue-character 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+abletown sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+abletown sequencer-notes-continue-picks 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+abletown sequencer-notes-continue-sound 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+abletown sequencer-notes-drums 3 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; a lane's fold grip; the empty roll's draw spot
+abletown sequencer-notes-ghosts 3 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; another clip's faint notes; the empty roll's draw spot
+abletown sequencer-notes-locks 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+abletown sequencer-notes-pads 1 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip
+abletown sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+abletown sequencer-steps-continue 4 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 4
+abletown sequencer-steps-continue-bar 4 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 4
+console arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+console arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+console arrange-song-zoom-64 3 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour 3
+console sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+console sequencer-lock-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+console sequencer-notes-continue 14 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 13; a lane's fold grip
+console sequencer-notes-continue-aim 13 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 12; a lane's fold grip
+console sequencer-notes-continue-character 14 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 13; a lane's fold grip
+console sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+console sequencer-notes-continue-picks 15 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 14; a lane's fold grip
+console sequencer-notes-continue-sound 14 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 13; a lane's fold grip
+console sequencer-notes-drums 2 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip; the empty roll's draw spot
+console sequencer-notes-ghosts 2 # touch A9 step 3 (29 Nov), left to do: another clip's faint notes; the empty roll's draw spot
+console sequencer-notes-locks 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+console sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+console sequencer-silent-locks 2 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo 2
+console sequencer-step-ratchet 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+console sequencer-steps 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+console sequencer-steps-continue 9 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps 6; Continue's bar chips 3
+console sequencer-steps-continue-bar 7 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps 4; Continue's bar chips 3
+console sequencer-value-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+default arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+default arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+default sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+default sequencer-notes-continue 1 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip
+default sequencer-notes-continue-aim 4 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 2; a lane's top edge (a grab strip); a lane's fold grip
+default sequencer-notes-continue-character 1 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip
+default sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+default sequencer-notes-continue-picks 1 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip
+default sequencer-notes-continue-sound 1 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip
+default sequencer-notes-drums 2 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip; the empty roll's draw spot
+default sequencer-notes-ghosts 2 # touch A9 step 3 (29 Nov), left to do: another clip's faint notes; the empty roll's draw spot
+default sequencer-notes-locks 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+default sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+default sequencer-steps-continue 3 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 3
+default sequencer-steps-continue-bar 3 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 3
+light arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+light arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+light looper 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-countdown 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-free-make-song 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-free-picked 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-free-stopped 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-listen 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-loops 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-move 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-move-ab 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-moved 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-perform-throws 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-smart-ask 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-smart-chip 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-smart-close-call 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-smart-point 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-smart-point-ab 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-smart-point-memory-full 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-smart-point-snapped 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+light looper-smart-snapped 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-smart-start 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-take-gap 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light looper-this-take 3 # touch A9 step 3 (29 Nov), left to do: a layer's wave in its own colour 2; History's bars in the layers' own colours
+light sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+light sequencer-lock-lanes 1 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps
+light sequencer-notes-continue 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+light sequencer-notes-continue-aim 4 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 2; a lane's top edge (a grab strip); a lane's fold grip
+light sequencer-notes-continue-character 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+light sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+light sequencer-notes-continue-picks 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+light sequencer-notes-continue-sound 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+light sequencer-notes-drums 3 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; a lane's fold grip; the empty roll's draw spot
+light sequencer-notes-ghosts 3 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; another clip's faint notes; the empty roll's draw spot
+light sequencer-notes-locks 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+light sequencer-notes-pads 1 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip
+light sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+light sequencer-step-ratchet 1 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps
+light sequencer-steps 1 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps
+light sequencer-steps-continue 4 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 4
+light sequencer-steps-continue-bar 4 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 4
+light sequencer-value-lanes 1 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps
+slate arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+slate arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+slate looper 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-countdown 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-free-make-song 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-free-picked 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-free-stopped 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-listen 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-loops 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-move 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-move-ab 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-moved 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-perform-throws 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-smart-ask 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-smart-chip 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-smart-close-call 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-smart-point 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-smart-point-ab 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-smart-point-memory-full 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-smart-point-snapped 1 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours
+slate looper-smart-snapped 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-smart-start 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-take-gap 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate looper-this-take 2 # touch A9 step 3 (29 Nov), left to do: History's bars in the layers' own colours; a layer's wave in its own colour
+slate sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+slate sequencer-notes-continue 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+slate sequencer-notes-continue-aim 4 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 2; a lane's top edge (a grab strip); a lane's fold grip
+slate sequencer-notes-continue-character 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+slate sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+slate sequencer-notes-continue-picks 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+slate sequencer-notes-continue-sound 2 # touch A9 step 3 (29 Nov), left to do: a lane's top edge (a grab strip); a lane's fold grip
+slate sequencer-notes-drums 3 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; a lane's fold grip; the empty roll's draw spot
+slate sequencer-notes-ghosts 3 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; another clip's faint notes; the empty roll's draw spot
+slate sequencer-notes-locks 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+slate sequencer-notes-pads 1 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip
+slate sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+slate sequencer-steps-continue 4 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 4
+slate sequencer-steps-continue-bar 4 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 4
+spaceship arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+spaceship arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+spaceship sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+spaceship sequencer-lock-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+spaceship sequencer-notes-continue 12 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 11; a lane's fold grip
+spaceship sequencer-notes-continue-aim 12 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 11; a lane's fold grip
+spaceship sequencer-notes-continue-character 11 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 10; a lane's fold grip
+spaceship sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+spaceship sequencer-notes-continue-picks 12 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 11; a lane's fold grip
+spaceship sequencer-notes-continue-sound 12 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 11; a lane's fold grip
+spaceship sequencer-notes-drums 2 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip; the empty roll's draw spot
+spaceship sequencer-notes-ghosts 2 # touch A9 step 3 (29 Nov), left to do: another clip's faint notes; the empty roll's draw spot
+spaceship sequencer-notes-locks 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+spaceship sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+spaceship sequencer-step-ratchet 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+spaceship sequencer-steps 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+spaceship sequencer-steps-continue 3 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 3
+spaceship sequencer-steps-continue-bar 3 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 3
+spaceship sequencer-value-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+synthwave arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+synthwave arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
+synthwave arrange-song-trim 1 # touch A9 step 3 (29 Nov), left to do: a block's start grip
+synthwave sequencer-empty-clip 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+synthwave sequencer-lock-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+synthwave sequencer-notes-continue 16 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 15; a lane's fold grip
+synthwave sequencer-notes-continue-aim 16 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 14; a lane's top edge (a grab strip); a lane's fold grip
+synthwave sequencer-notes-continue-character 15 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 14; a lane's fold grip
+synthwave sequencer-notes-continue-lane 1 # touch A9 step 3 (29 Nov), left to do: the empty roll's draw spot
+synthwave sequencer-notes-continue-picks 16 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 15; a lane's fold grip
+synthwave sequencer-notes-continue-sound 16 # touch A9 step 3 (29 Nov), left to do: Continue's new notes, faint until Done 15; a lane's fold grip
+synthwave sequencer-notes-drums 2 # touch A9 step 3 (29 Nov), left to do: a lane's fold grip; the empty roll's draw spot
+synthwave sequencer-notes-ghosts 2 # touch A9 step 3 (29 Nov), left to do: another clip's faint notes; the empty roll's draw spot
+synthwave sequencer-notes-locks 4 # touch A9 step 3 (29 Nov), left to do: a pale note on a shaded row 3; the empty roll's draw spot
+synthwave sequencer-notes-pressure 2 # touch A9 step 3 (29 Nov), left to do: a lane's grab strip; the empty roll's draw spot
+synthwave sequencer-silent-locks 2 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo 2
+synthwave sequencer-step-ratchet 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+synthwave sequencer-steps 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+synthwave sequencer-steps-continue 9 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps 6; Continue's bar chips 3
+synthwave sequencer-steps-continue-bar 7 # touch A9 step 3 (29 Nov), left to do: Continue's faint steps 4; Continue's bar chips 3
+synthwave sequencer-value-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo

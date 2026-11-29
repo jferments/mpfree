@@ -113,6 +113,8 @@ roles! {
         "The eighth.";
     Handle "handle" "Controls" Role "light_dark({surface}, {text})"
         "The knob of a switch and the handle of a slider.";
+    ControlEdge "control_edge" "Controls" Role "light_dark(mix({text}, {surface}, 35%), mix({text}, {surface}, 55%))"
+        "The 1 px edge round a control with no words in it (an empty step, a lock cell, an empty clip slot, a ring's track), so it stands out 3:1 from the panel.";
     Picked "picked" "Controls" Role "{accent}"
         "The fill of what is picked or on: a chosen button, pill, tab or step.";
     OnPicked "on_picked" "Controls" Role "{on_accent}"
@@ -771,6 +773,16 @@ impl Theme {
     pub fn readable(&self, ink: Color, fill: Color) -> Color {
         let fill = over(fill, self.panel());
         reach(ink, self.ink_on(fill), fill, 4.5)
+    }
+
+    /// The edge a control with no words in it needs when drawn in `fill`
+    /// on the panel: the `control_edge` role when the fill alone stands
+    /// out less than 3:1 from the panel, else none (touch A9, control
+    /// edges). A bright step or a lit light needs none; the same step in
+    /// a pale colour on a light theme does.
+    pub fn edge_for(&self, fill: Color) -> Option<Color> {
+        let panel = self.panel();
+        (contrast(over(fill, panel), panel) < 3.0).then(|| self.role(Role::ControlEdge))
     }
 
     /// A piano keyboard's colours: white keys in the theme's light colour

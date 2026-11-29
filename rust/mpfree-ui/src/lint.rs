@@ -210,6 +210,65 @@ pub fn text_runs(frame: &Frame) -> Vec<Run> {
     runs
 }
 
+/// A frame's pixels as drawn: every op played back (the first frame of a
+/// page's display list file holds everything it draws).
+pub fn frame_pixels(frame: &Frame) -> SoftCanvas {
+    let mut store = Store::new(usize::MAX / 2);
+    store.apply(frame);
+    let mut c = SoftCanvas::new(frame.w, frame.h);
+    replay(&frame.ops, &store, &mut c);
+    c
+}
+
+/// Under this a control doesn't stand out from what is round it: WCAG's
+/// floor for the parts of a control you need to see (touch A9, control
+/// edges).
+pub const EDGE: f32 = 3.0;
+
+/// How well a control drawn in `r` stands out: how far its most visible
+/// part (the 99th percentile of its pixels, its edge included) is from
+/// the middle colour of a 2 px ring just outside it, or from the middle
+/// colour of the control itself, whichever is further. An outline, a
+/// label, a symbol or a bright fill lifts it; a box only a shade off the
+/// panel (an empty step, an empty clip slot, a slider's track with nothing
+/// on it) stays near 1:1 and fades under stage light. The control's own
+/// middle counts as well as the ring because a glowing theme lights the
+/// gaps of a tight grid with its edges' halo: an edge that stands out from
+/// the box it frames still shows where the box is. A control with no ring
+/// on the screen measures `None`.
+pub fn stands_out(c: &SoftCanvas, r: Rect) -> Option<f32> {
+    let screen = Rect::new(0, 0, c.width(), c.height());
+    let inner = r.intersect(screen);
+    if inner.w <= 0 || inner.h <= 0 {
+        return None;
+    }
+    let middle = |mut px: Vec<f32>| {
+        px.sort_by(f32::total_cmp);
+        px[px.len() / 2]
+    };
+    let outer = r.inset(-2);
+    let ring: Vec<f32> = (outer.y..outer.bottom())
+        .flat_map(|y| (outer.x..outer.right()).map(move |x| (x, y)))
+        .filter(|&(x, y)| !r.contains(x, y) && screen.contains(x, y))
+        .map(|(x, y)| luminance(c.pixel(x, y)))
+        .collect();
+    if ring.is_empty() {
+        return None;
+    }
+    let inside: Vec<f32> = (inner.y..inner.bottom())
+        .flat_map(|y| (inner.x..inner.right()).map(move |x| (x, y)))
+        .map(|(x, y)| luminance(c.pixel(x, y)))
+        .collect();
+    let (round, own) = (middle(ring), middle(inside.clone()));
+    let apart = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    let mut ratios: Vec<f32> = inside
+        .iter()
+        .map(|&l| apart(l, round).max(apart(l, own)))
+        .collect();
+    ratios.sort_by(f32::total_cmp);
+    Some(ratios[((ratios.len() - 1) as f32 * 0.99) as usize])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +379,56 @@ mod tests {
         assert_eq!(runs[0].floor(), WORDS);
         assert!(runs[1].faded() && runs[1].floor() == FLOOR, "{:?}", runs[1]);
         assert!(runs[1].ratio >= FLOOR, "{:?}", runs[1]);
+    }
+
+    #[test]
+    fn a_box_a_shade_off_the_panel_does_not_stand_out_and_an_outline_lifts_it() {
+        let t = Theme::dark();
+        let f = frame(|rec, fonts| {
+            rec.fill_rect(Rect::new(0, 0, 400, 200), t.surface);
+            rec.fill_round_rect(Rect::new(20, 20, 44, 44), 5, t.raised);
+            rec.fill_round_rect(Rect::new(100, 20, 44, 44), 5, t.raised);
+            rec.stroke_round_rect(Rect::new(100, 20, 44, 44), 5, 1, t.text_dim);
+            rec.fill_round_rect(Rect::new(180, 20, 44, 44), 5, t.raised);
+            label(rec, fonts, 30, t.text, "");
+            fonts.draw_in(
+                rec,
+                FontId::Bold,
+                17.0,
+                Rect::new(180, 20, 44, 44),
+                Align::Center,
+                t.text,
+                "+",
+            );
+        });
+        let c = frame_pixels(&f);
+        let plain = stands_out(&c, Rect::new(20, 20, 44, 44)).unwrap();
+        assert!(plain < EDGE, "{plain}");
+        let outlined = stands_out(&c, Rect::new(100, 20, 44, 44)).unwrap();
+        assert!(outlined >= EDGE, "{outlined}");
+        let marked = stands_out(&c, Rect::new(180, 20, 44, 44)).unwrap();
+        assert!(marked >= EDGE, "{marked}");
+        assert_eq!(stands_out(&c, Rect::new(500, 20, 44, 44)), None);
+    }
+
+    #[test]
+    fn an_edge_in_its_own_glow_still_stands_out_from_the_box_it_frames() {
+        let t = Theme::dark();
+        let f = frame(|rec, _| {
+            rec.fill_rect(Rect::new(0, 0, 400, 200), t.surface);
+            // A glowing theme's halo fills the gap round the box.
+            rec.fill_round_rect(Rect::new(18, 18, 48, 48), 7, t.text_dim.with_alpha(150));
+            rec.fill_round_rect(Rect::new(20, 20, 44, 44), 5, t.raised);
+            rec.stroke_round_rect(Rect::new(20, 20, 44, 44), 5, 1, t.text_dim);
+            // No edge: the halo alone doesn't make the box stand out.
+            rec.fill_round_rect(Rect::new(98, 18, 48, 48), 7, t.raised.with_alpha(150));
+            rec.fill_round_rect(Rect::new(100, 20, 44, 44), 5, t.raised);
+        });
+        let c = frame_pixels(&f);
+        let framed = stands_out(&c, Rect::new(20, 20, 44, 44)).unwrap();
+        assert!(framed >= EDGE, "{framed}");
+        let plain = stands_out(&c, Rect::new(100, 20, 44, 44)).unwrap();
+        assert!(plain < EDGE, "{plain}");
     }
 
     #[test]

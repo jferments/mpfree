@@ -1197,6 +1197,7 @@ impl Theme {
                     | Role::Series6
                     | Role::Series7
                     | Role::Series8
+                    | Role::ControlEdge
             ) {
                 continue;
             }

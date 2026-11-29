@@ -12,7 +12,7 @@ use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::widgets::Chip;
 use mpfree_ui::{
     Align, Canvas, Class, Color, Commit, Consequence, Context, EventKind, Fingers, FontId,
-    Movement, PaintCx, Rect, Target, Timing, Tone, Touch, Widget,
+    Movement, PaintCx, Rect, Role, Target, Timing, Tone, Touch, Widget,
 };
 use std::cell::RefCell;
 use std::f32::consts::TAU;
@@ -2219,8 +2219,9 @@ impl Widget for ClipGrid {
                 };
                 if track.audio && cell.state == CellState::Empty {
                     // An empty audio cell (layout spec 4f): dashed, with
-                    // no +, as nothing is recorded into it here.
-                    dashed_rect(cx, cr, t.outline);
+                    // no +, as nothing is recorded into it here; its dashes
+                    // stand out 3:1 from the panel (touch A9).
+                    dashed_rect(cx, cr, t.role(Role::ControlEdge));
                     continue;
                 }
                 paint_cell(cx, cr, cell, base);
@@ -3015,7 +3016,9 @@ fn mark_inks(t: &mpfree_ui::Theme, cell: &GridCell, base: Color, fill: Color) ->
 fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
     let t = cx.theme.clone();
     if cell.state == CellState::Empty && cell.mark != CellMark::Try {
-        cx.canvas.stroke_round_rect(cr, t.round(10), 1, t.outline);
+        // Its edge stands out 3:1 from the panel (touch A9, control edges).
+        cx.canvas
+            .stroke_round_rect(cr, t.round(10), 1, t.role(Role::ControlEdge));
         cx.text(
             FontId::Sans,
             t.size_title + 3.0,

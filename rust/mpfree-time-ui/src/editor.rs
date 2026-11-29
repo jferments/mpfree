@@ -5992,8 +5992,11 @@ impl NoteGrid {
             // Continue's new bars: faint, as the other clips are.
             if self.new_from.is_some_and(|f| n.tick >= f) {
                 cx.canvas.fill_round_rect(nr, 3, t.bg.mix(self.color, 0.30));
+                // Its edge in the lane's colour, or the theme's control edge
+                // where that is under 3:1 (touch A9).
+                let edge = t.bg.mix(self.color, 0.60);
                 cx.canvas
-                    .stroke_round_rect(nr, 3, 1, t.bg.mix(self.color, 0.60));
+                    .stroke_round_rect(nr, 3, 1, t.edge_for(edge).unwrap_or(edge));
                 // Picked for Try again (step 3): outlined as picks are.
                 if n.selected {
                     cx.canvas.stroke_round_rect(nr, 3, 2, top);
@@ -6003,12 +6006,18 @@ impl NoteGrid {
             let fill = shade(n.velocity);
             if !n.on {
                 // Off: its place and settings kept, nothing played.
-                cx.canvas.stroke_round_rect(nr, 3, 1, self.color);
+                let edge = t.edge_for(self.color).unwrap_or(self.color);
+                cx.canvas.stroke_round_rect(nr, 3, 1, edge);
             } else {
                 for (hr, v) in self.hit_rects(g, nr, n) {
                     cx.canvas.fill_round_rect(hr, 3, shade(v));
                 }
                 self.paint_touch(cx, g, nr, i, fill.mix(t.text, 0.5));
+                // A pale lane colour on a light theme: an edge, so the note
+                // stands out 3:1 from the roll (touch A9).
+                if let Some(edge) = t.edge_for(fill) {
+                    cx.canvas.stroke_round_rect(nr, 3, 1, edge);
+                }
             }
             self.paint_join(cx, g, nr, n.join, if n.on { fill } else { self.color });
             if n.selected {
