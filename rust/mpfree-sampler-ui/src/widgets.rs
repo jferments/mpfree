@@ -4,7 +4,10 @@
 
 use crate::panel::{self, Control, Look, Panel};
 use mpfree_ui::qlink;
-use mpfree_ui::{Align, Color, EventKind, FontId, Paint, PaintCx, Rect, Target, Touch, Widget};
+use mpfree_ui::touch::Press;
+use mpfree_ui::{
+    Align, Class, Color, EventKind, Fingers, FontId, Paint, PaintCx, Rect, Target, Touch, Widget,
+};
 
 /// Pads' colours on the screen by their place in the bank (the pads' own
 /// colours are set elsewhere; this only tells pads apart), and the sound
@@ -74,7 +77,39 @@ pub struct PadBar {
     pub layers: Vec<String>,
     /// The chip the page shows, in `layers`.
     pub layer_on: usize,
+    /// A stepper for one setting of the sound shown, at the bar's right
+    /// before anything else there: the Sample page's Memory (sampler plan
+    /// step 22c-3b).
+    pub stepper: Option<BarStepper>,
+    /// Each finger down on the stepper: it acts when one lifts still on
+    /// the part it landed on (layout spec 1a).
+    press: Fingers<Press>,
 }
+
+/// A stepper on the pad bar (step 22's canvas, board "The rule for each
+/// sound", option A): its name, then its value between ‹ and ›. A tap on
+/// ‹ gives [`EventKind::Tab`]`(`[`STEPPER_LESS`]`)`, on › `Tab(`
+/// [`STEPPER_MORE`]`)`, and on its name [`EventKind::Select`]`(`
+/// [`STEPPER`]`)`, for the page to pick it as the wheel's row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarStepper {
+    pub label: String,
+    pub value: String,
+    /// The wheel's row is on it: an accent bar at its left, the value in
+    /// the accent.
+    pub picked: bool,
+    /// Why it can't change, when it can't: drawn faint, and a tap anywhere
+    /// on it gives `Select(STEPPER)`, for the page to say why.
+    pub faint: Option<String>,
+}
+
+/// What a tap on [`PadBar::stepper`]'s name gives, as
+/// [`EventKind::Select`]; and on any part of it while it is faint.
+pub const STEPPER: usize = 96;
+/// The tab number a tap on the stepper's ‹ gives.
+pub const STEPPER_LESS: usize = 97;
+/// The tab number a tap on the stepper's › gives.
+pub const STEPPER_MORE: usize = 98;
 
 /// The tab number a tap on [`PadBar::track_kit`] gives.
 pub const TRACK_KIT: usize = 99;
@@ -99,6 +134,17 @@ const KIT_GAP: i32 = 10;
 const BACK_W: i32 = 150;
 /// The width of the track's kit chip ([`PadBar::track_kit`]).
 const TRACK_KIT_W: i32 = 160;
+/// The stepper ([`PadBar::stepper`]): its box, as the canvas draws it,
+/// and its value's box at its right.
+const STEPPER_W: i32 = 300;
+const STEPPER_H: i32 = 44;
+const STEPPER_VALUE_W: i32 = 200;
+const STEPPER_VALUE_H: i32 = 38;
+/// The room each of the stepper's ‹ and › takes in its value's box.
+const STEPPER_ARROW_W: i32 = 30;
+/// The dead gap between the stepper's parts, where a finger does nothing
+/// (layout spec 1a: two Secondary controls of one widget).
+const STEPPER_GAP: i32 = 8;
 
 impl PadBar {
     pub fn new(tabs: &[&str]) -> PadBar {
@@ -118,6 +164,8 @@ impl PadBar {
             track_kit: None,
             layers: Vec::new(),
             layer_on: 0,
+            stepper: None,
+            press: Fingers::new(),
         }
     }
 
@@ -161,10 +209,108 @@ impl PadBar {
 
     /// Where the title and subtitle end: the first thing at the right.
     fn words_end(&self, r: Rect) -> i32 {
-        self.track_kit_rect(r)
+        self.stepper_rect(r)
+            .or_else(|| self.track_kit_rect(r))
             .or_else(|| self.kit_rect(r))
             .unwrap_or_else(|| self.tabs_rect(r))
             .x
+    }
+
+    /// The stepper's box, when it has one: before the track's kit chip,
+    /// the kit's button, the tabs, the button or the chip that goes back,
+    /// or at the bar's right with none of them.
+    pub fn stepper_rect(&self, r: Rect) -> Option<Rect> {
+        self.stepper.as_ref()?;
+        let right = match self.track_kit_rect(r).or_else(|| self.kit_rect(r)) {
+            Some(k) => k.x - KIT_GAP,
+            None if self.tabs.is_empty() && self.button.is_none() && self.back.is_none() => {
+                r.right() - 10
+            }
+            None => self.tabs_rect(r).x - KIT_GAP,
+        };
+        Some(Rect::new(
+            right - STEPPER_W,
+            r.y + (r.h - STEPPER_H) / 2,
+            STEPPER_W,
+            STEPPER_H,
+        ))
+    }
+
+    /// The stepper's value box, in its box `c`.
+    fn stepper_value(c: Rect) -> Rect {
+        Rect::new(
+            c.right() - STEPPER_VALUE_W,
+            c.y + (c.h - STEPPER_VALUE_H) / 2,
+            STEPPER_VALUE_W,
+            STEPPER_VALUE_H,
+        )
+    }
+
+    /// Where the stepper's name, its ‹ half and its › half answer a
+    /// finger: over the bar's height less a margin, so each is at least
+    /// Secondary's 48 px, with the dead gap between neighbours (layout
+    /// spec 1a).
+    pub fn stepper_parts(&self, r: Rect) -> Option<[Rect; 3]> {
+        let c = self.stepper_rect(r)?;
+        let v = Self::stepper_value(c);
+        let h = (r.h - 8).max(c.h);
+        let y = r.y + (r.h - h) / 2;
+        let half = (v.w - STEPPER_GAP) / 2;
+        Some([
+            Rect::new(c.x, y, v.x - STEPPER_GAP - c.x, h),
+            Rect::new(v.x, y, half, h),
+            Rect::new(v.right() - half, y, half, h),
+        ])
+    }
+
+    /// What a tap at (`x`, `y`) on the stepper gives, if it lands on it.
+    fn stepper_at(&self, r: Rect, x: i32, y: i32) -> Option<EventKind> {
+        let s = self.stepper.as_ref()?;
+        let k = self
+            .stepper_parts(r)?
+            .iter()
+            .position(|p| p.contains(x, y))?;
+        Some(match k {
+            _ if s.faint.is_some() => EventKind::Select(STEPPER),
+            0 => EventKind::Select(STEPPER),
+            1 => EventKind::Tab(STEPPER_LESS),
+            _ => EventKind::Tab(STEPPER_MORE),
+        })
+    }
+
+    /// The stepper, in its box `c`: picked, a fill and an accent bar at
+    /// its left; faint, every word faint.
+    fn paint_stepper(cx: &mut PaintCx, c: Rect, s: &BarStepper) {
+        let t = cx.theme.clone();
+        let faint = s.faint.is_some();
+        if s.picked {
+            cx.canvas
+                .fill_round_rect(c, t.round(8), t.surface.mix(t.raised, 0.5));
+            cx.canvas
+                .fill_round_rect(Rect::new(c.x, c.y, 3, c.h), 1, t.accent);
+        }
+        let v = Self::stepper_value(c);
+        let ink = if faint { t.text_faint } else { t.text };
+        cx.text(
+            FontId::Bold,
+            15.0,
+            Rect::new(c.x + 12, c.y, (v.x - c.x - 20).max(0), c.h),
+            Align::Left,
+            ink,
+            &s.label,
+        );
+        cx.canvas.fill_round_rect(v, t.round(7), t.raised);
+        let arrows = if faint { t.text_faint } else { t.text_dim };
+        let (less, rest) = v.take_left(STEPPER_ARROW_W);
+        let (more, mid) = rest.take_right(STEPPER_ARROW_W);
+        cx.text(FontId::Sans, 18.0, less, Align::Center, arrows, "‹");
+        cx.text(FontId::Sans, 18.0, more, Align::Center, arrows, "›");
+        let value = match (faint, s.picked) {
+            (true, _) => t.text_faint,
+            (false, true) => t.accent,
+            (false, false) => t.text,
+        };
+        cx.text(FontId::Bold, 15.0, mid, Align::Center, value, &s.value);
     }
 
     /// The line under the title: the kit shown first, in the text colour
@@ -334,6 +480,9 @@ impl Widget for PadBar {
         } else {
             self.paint_subtitle(cx, bottom);
         }
+        if let (Some(c), Some(s)) = (self.stepper_rect(r), self.stepper.as_ref()) {
+            Self::paint_stepper(cx, c, s);
+        }
         if let (Some(k), Some(label)) = (self.track_kit_rect(r), self.track_kit.as_ref()) {
             // The track's kit chip: raised, the label centred.
             cx.canvas.fill_round_rect(k, t.round(12), t.raised);
@@ -478,11 +627,64 @@ impl Widget for PadBar {
         {
             out.push(Target::tap("layer-chip", LAYER_CHIP + i, label.clone(), c));
         }
+        if let (Some(c), Some([name, less, more]), Some(s)) = (
+            self.stepper_rect(r),
+            self.stepper_parts(r),
+            self.stepper.as_ref(),
+        ) {
+            // A setting of the sound shown, in the page's head: Secondary
+            // (layout spec 1a), each part answering over the bar's height.
+            let v = Self::stepper_value(c);
+            let off = s.faint.is_some();
+            let object = format!("{} of the sound shown", s.label);
+            out.push(
+                Target::tap("stepper", STEPPER, s.label.clone(), name)
+                    .class(Class::Secondary)
+                    .object(object.clone())
+                    .drawn(Rect::new(c.x, c.y, name.w, c.h))
+                    // Picked already, a tap on its name changes nothing.
+                    .disabled_if(s.picked && !off),
+            );
+            let drawn = |hit: Rect| Rect::new(hit.x, v.y, hit.w, v.h);
+            for (id, k, label, hit) in [
+                ("stepper-less", STEPPER_LESS, "‹", less),
+                ("stepper-more", STEPPER_MORE, "›", more),
+            ] {
+                out.push(
+                    Target::tap(id, k, format!("{} {label}", s.label), hit)
+                        .class(Class::Secondary)
+                        .object(object.clone())
+                        .drawn(drawn(hit))
+                        .disabled_if(off),
+                );
+            }
+        }
         out
     }
 
-    fn touch(&mut self, _f: u64, phase: Touch, x: i32, y: i32, r: Rect) -> Option<EventKind> {
-        if phase != Touch::Down {
+    fn touch(&mut self, f: u64, phase: Touch, x: i32, y: i32, r: Rect) -> Option<EventKind> {
+        // The stepper acts on the lift, while the finger is still on the
+        // part it landed on (layout spec 1a); the rest of the bar as the
+        // finger lands, as it always has.
+        match phase {
+            Touch::Up => {
+                let p = self.press.take(f)?;
+                return self
+                    .stepper_at(r, p.at.0, p.at.1)
+                    .filter(|_| p.lifted_inside(x, y));
+            }
+            Touch::Cancel => {
+                self.press.take(f);
+                return None;
+            }
+            Touch::Move => return None,
+            Touch::Down => {}
+        }
+        if let Some(part) = self
+            .stepper_parts(r)
+            .and_then(|ps| ps.into_iter().find(|p| p.contains(x, y)))
+        {
+            self.press.put(f, Press::new(f, part, x, y));
             return None;
         }
         if self.track_kit_rect(r).is_some_and(|k| k.contains(x, y)) {
@@ -2270,6 +2472,85 @@ mod tests {
             .targets(r)
             .iter()
             .any(|t| t.id == "layer-chip" && t.label == "Lo-Fi A1 · layer"));
+    }
+
+    /// The Memory stepper (sampler plan step 22c-3b, step 22's canvas,
+    /// option A): at the bar's right, before the track's kit chip, each
+    /// part Secondary's 48 px; ‹ and › step on the lift inside, its name
+    /// picks it, and faint, any part says why.
+    #[test]
+    fn the_bars_stepper_sits_at_the_right_and_steps_on_the_lift() {
+        let r = Rect::new(0, 0, 913, 60);
+        let mut bar = PadBar::new(&[]);
+        bar.title = "Pad B3 · Field rec 12".into();
+        bar.subtitle = "Source field-12.wav · stereo · 10 min 24 s".into();
+        assert!(bar.stepper_rect(r).is_none() && bar.stepper_parts(r).is_none());
+        bar.stepper = Some(BarStepper {
+            label: "Memory".into(),
+            value: "Automatic".into(),
+            picked: false,
+            faint: None,
+        });
+        let c = bar.stepper_rect(r).expect("the stepper");
+        assert_eq!(
+            c.right(),
+            r.right() - 10,
+            "at the right with nothing else there"
+        );
+        assert!(bar.name_rect(r).right() <= c.x, "the words end first");
+        let [name, less, more] = bar.stepper_parts(r).expect("its parts");
+        for p in [name, less, more] {
+            assert!(p.w.min(p.h) >= 48, "{p:?}: Secondary's 48 px");
+        }
+        assert!(
+            less.x - name.right() >= 8 && more.x - less.right() >= 8,
+            "the dead gap"
+        );
+        let mid = |p: Rect| (p.x + p.w / 2, p.y + p.h / 2);
+        let tap = |bar: &mut PadBar, (x, y): (i32, i32)| {
+            assert_eq!(
+                bar.touch(1, Touch::Down, x, y, r),
+                None,
+                "nothing on the press"
+            );
+            bar.touch(1, Touch::Up, x, y, r)
+        };
+        assert_eq!(tap(&mut bar, mid(less)), Some(EventKind::Tab(STEPPER_LESS)));
+        assert_eq!(tap(&mut bar, mid(more)), Some(EventKind::Tab(STEPPER_MORE)));
+        assert_eq!(tap(&mut bar, mid(name)), Some(EventKind::Select(STEPPER)));
+        // A slide off calls it off, and a cancel too.
+        let (x, y) = mid(more);
+        bar.touch(2, Touch::Down, x, y, r);
+        assert_eq!(bar.touch(2, Touch::Up, x - more.w, y, r), None);
+        bar.touch(3, Touch::Down, x, y, r);
+        bar.touch(3, Touch::Cancel, x, y, r);
+        assert_eq!(bar.touch(3, Touch::Up, x, y, r), None);
+        let ids: Vec<&str> = bar.targets(r).iter().map(|t| t.id).collect();
+        for id in ["stepper", "stepper-less", "stepper-more"] {
+            assert!(ids.contains(&id), "{id} in {ids:?}");
+        }
+        assert!(bar
+            .targets(r)
+            .iter()
+            .filter(|t| t.id.starts_with("stepper"))
+            .all(|t| t.enabled && t.class == Class::Secondary));
+        // Faint: every part says why.
+        if let Some(s) = bar.stepper.as_mut() {
+            s.faint = Some("grains read from memory".into());
+        }
+        for p in [name, less, more] {
+            assert_eq!(tap(&mut bar, mid(p)), Some(EventKind::Select(STEPPER)));
+        }
+        // Before the track's kit chip, which still takes its tap.
+        bar.kit_note = Some("Big Kit, from pad B1".into());
+        bar.track_kit = Some("Track 1's kit".into());
+        let k = bar.track_kit_rect(r).expect("the chip");
+        let c = bar.stepper_rect(r).expect("the stepper");
+        assert!(c.right() <= k.x && bar.name_rect(r).right() <= c.x);
+        assert_eq!(
+            bar.touch(0, Touch::Down, k.x + k.w / 2, k.y + k.h / 2, r),
+            Some(EventKind::Tab(TRACK_KIT))
+        );
     }
 
     #[test]
