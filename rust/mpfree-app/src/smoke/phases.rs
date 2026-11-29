@@ -1586,18 +1586,22 @@ mod looper {
         s.arm_loop().settle();
         s.button("REC").button("PLAY");
         until_phase(&mut s, Phase::Recording, 3.0);
-        // A tone every tenth of a second or so, each its 0.1 s long: the
-        // loop sounds all the way round, so wherever a switch between it
-        // and its take lands, it lands on sound.
+        // A tone every tenth of a second or so, each 0.1 s long, until it
+        // closes (REC 2 s in closes it on a bar line): the loop sounds all
+        // the way round but for its seam's few ms, so a switch between it
+        // and its take lands on sound (the tests check that it did).
         let from = s.t();
         let mut k = 0;
-        while s.t() - from < 1.9 {
+        let mut closing = false;
+        while status(&s).phase != Phase::Playing {
+            if !closing && s.t() - from >= 1.95 {
+                s.button("REC");
+                closing = true;
+            }
+            assert!(k < 100, "the loop closes");
             s.pad(k % 4, 110, 0.09);
             k += 1;
         }
-        s.run_for((2.0 - (s.t() - from)).max(0.0));
-        s.button("REC");
-        until_phase(&mut s, Phase::Playing, 6.0);
         let id = s
             .time
             .project()
@@ -1637,16 +1641,26 @@ mod looper {
         }
     }
 
-    /// The quietest stretch of 10 ms in what `s` heard, by its loudest
-    /// sample: above nothing, the output sounds all the way through.
-    fn quietest(s: &Session) -> f32 {
-        let win = 2 * crate::RATE as usize / 100;
-        s.heard
-            .as_ref()
-            .unwrap()
-            .chunks_exact(win)
-            .map(|w| w.iter().fold(0.0f32, |m, v| m.max(v.abs())))
-            .fold(f32::INFINITY, f32::min)
+    /// Runs `s` a period at a time until `switched` says its cell's
+    /// content has switched in the project, for up to 20 s of wall time
+    /// (a Print's pass is made on a thread): the frame of what it has
+    /// heard then. The tracks play the switch from the next period.
+    fn until_switch(s: &mut Session, switched: impl Fn(&Session) -> bool) -> usize {
+        let wall = std::time::Instant::now();
+        while !switched(s) {
+            assert!(wall.elapsed().as_secs() < 20, "the cell switched");
+            s.run_periods(1);
+        }
+        s.heard.as_ref().unwrap().len() / 2
+    }
+
+    /// The loudest sample `s` heard from two periods before frame `at` to
+    /// four after: above nothing, a switch there lands on sound.
+    fn loudest_near(s: &Session, at: usize) -> f32 {
+        let h = s.heard.as_ref().unwrap();
+        let lo = 2 * at.saturating_sub(2 * crate::PERIOD);
+        let hi = (2 * (at + 4 * crate::PERIOD)).min(h.len());
+        h[lo..hi].iter().fold(0.0f32, |m, v| m.max(v.abs()))
     }
 
     /// Where two sessions' outputs, heard since the same period, differ
@@ -1688,7 +1702,17 @@ mod looper {
             let tracks = s.time.project().tracks.len();
             s.route(FromUi::Time(TimeAction::PrintLoop { track: 8, slot: 0 }));
             s.settle();
-            assert_eq!(s.hint(), "Printing Loop 1: a moment");
+            assert_eq!(
+                s.hint(),
+                "Printing Loop 1: it becomes a take clip in this cell, same sound and length   \u{b7}   UNDO brings the loop back"
+            );
+            let printed = |s: &Session| {
+                s.time
+                    .project()
+                    .clip(8, 0)
+                    .is_some_and(|c| c.audio.is_some())
+            };
+            let switch = until_switch(&mut s, printed);
             assert!(
                 s.until_said(
                     "print: Loop 1 is a take clip now: its slot is free (UNDO brings the loop back)",
@@ -1708,6 +1732,15 @@ mod looper {
             assert_eq!(a.gain, 0.5, "the loop's level");
             assert_eq!(a.follow(), Some((FollowTempo::Stretch, false)));
             assert!((a.bpm - bpm).abs() < 1e-3, "{} at {bpm}", a.bpm);
+            // Its slot goes once its cell's switch to the take has played
+            // out (a few periods).
+            let wall = std::time::Instant::now();
+            while s.looper.slot_of(id).is_some()
+                || s.looper.looper.loop_status(0).map(|l| l.phase) != Some(Phase::Empty)
+            {
+                assert!(wall.elapsed().as_secs() < 10, "its slot is freed");
+                s.run_periods(4);
+            }
             assert_eq!(s.looper.slot_of(id), None, "its slot is free");
             assert_eq!(
                 s.looper.looper.loop_status(0).map(|l| l.phase),
@@ -1719,25 +1752,24 @@ mod looper {
             run_both(&mut s, &mut twin, 3.0);
             let (d, at) = most_apart(&s, &twin);
             assert!(d < 1e-5, "{d} at sample {at}");
-            assert!(s.heard.as_ref().unwrap().iter().any(|v| v.abs() > 0.05));
-            // Sound all the way through: the switch landed on it.
-            assert!(quietest(&twin) > 1e-3, "{}", quietest(&twin));
+            // The switch landed on sound.
+            assert!(
+                loudest_near(&twin, switch) > 0.01,
+                "{}",
+                loudest_near(&twin, switch)
+            );
 
             // UNDO: the loop comes back from its file, then the cell is
             // the loop again.
             s.button("UNDO");
             assert_eq!(s.hint(), "Bringing back Loop 1: loading");
-            let wall = std::time::Instant::now();
-            while s
-                .time
-                .project()
-                .clip(8, 0)
-                .and_then(|c| c.loop_id())
-                .is_none()
-            {
-                assert!(wall.elapsed().as_secs() < 20, "the loop came back");
-                s.run_periods(4);
-            }
+            let back = until_switch(&mut s, |s| {
+                s.time
+                    .project()
+                    .clip(8, 0)
+                    .and_then(|c| c.loop_id())
+                    .is_some()
+            });
             assert_eq!(
                 s.time.project().clip(8, 0).and_then(|c| c.loop_id()),
                 Some(mpfree_seq::LoopId(id))
@@ -1751,19 +1783,15 @@ mod looper {
             run_both(&mut s, &mut twin, 3.0);
             let (d, at) = most_apart(&s, &twin);
             assert!(d < 1e-5, "after UNDO: {d} at sample {at}");
+            assert!(
+                loudest_near(&twin, back) > 0.01,
+                "{}",
+                loudest_near(&twin, back)
+            );
 
             // SHIFT + UNDO: the take clip again, its slot free.
             s.button_with("SHIFT", "UNDO");
-            let wall = std::time::Instant::now();
-            while s
-                .time
-                .project()
-                .clip(8, 0)
-                .is_some_and(|c| c.audio.is_none())
-            {
-                assert!(wall.elapsed().as_secs() < 20, "printed again");
-                s.run_periods(4);
-            }
+            let again = until_switch(&mut s, printed);
             s.run_for(0.2);
             assert_eq!(s.looper.slot_of(id), None);
             assert_eq!(s.time.project().loop_track(mpfree_seq::LoopId(id)), None);
@@ -1771,7 +1799,11 @@ mod looper {
             run_both(&mut s, &mut twin, 2.0);
             let (d, at) = most_apart(&s, &twin);
             assert!(d < 1e-5, "after REDO: {d} at sample {at}");
-            assert!(quietest(&twin) > 1e-3, "{}", quietest(&twin));
+            assert!(
+                loudest_near(&twin, again) > 0.01,
+                "{}",
+                loudest_near(&twin, again)
+            );
             assert_eq!(twin.looper.slot_of(twin_id), Some(0));
             s.button("STOP");
         });
@@ -1791,6 +1823,12 @@ mod looper {
             s.heard = Some(Vec::new());
             twin.heard = Some(Vec::new());
             s.route(FromUi::Time(TimeAction::PrintLoop { track: 8, slot: 0 }));
+            let switch = until_switch(&mut s, |s| {
+                s.time
+                    .project()
+                    .clip(8, 0)
+                    .is_some_and(|c| c.audio.is_some())
+            });
             assert!(
                 s.until_said(
                     "print: Loop 1 is a take clip now: its slot stays: row 3 still plays it",
@@ -1808,7 +1846,11 @@ mod looper {
             assert_eq!(s.looper.slot_of(id), Some(0), "its slot stays");
             let (d, at) = most_apart(&s, &twin);
             assert!(d < 1e-5, "{d} at sample {at}");
-            assert!(quietest(&twin) > 1e-3, "{}", quietest(&twin));
+            assert!(
+                loudest_near(&twin, switch) > 0.01,
+                "{}",
+                loudest_near(&twin, switch)
+            );
             s.button("STOP");
         });
     }

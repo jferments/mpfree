@@ -1212,7 +1212,11 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
         // copy, and its level as Gain.
         f.tempo = loop_tempo_facts(v, n);
         f.level = s.level;
+        f.layers = u8::try_from(s.layers).unwrap_or(u8::MAX);
     }
+    // A cell's Print (5e, board 7), and a printed loop coming back.
+    info.printing = v.printing;
+    info.coming_back = v.coming_back;
     info.in_use = v.loops.iter().filter(|s| s.phase != Phase::Empty).count();
     info.waiting = v.loops.iter().any(|s| s.phase == Phase::Armed);
     info.recording = v.loops.iter().any(|s| s.phase == Phase::Recording);
@@ -27488,6 +27492,36 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             out.push(("arrange-clips-loop-card", p));
         }
         Err(e) => eprintln!("arrange-clips-loop-card sample: {e}"),
+    }
+    // A loop cell's Print (audio tracks 5e, board 7): the same card, Loop
+    // 1 of 3 layers, its Print under way at 40 %; row 1 still names it.
+    match mpfree_time_ui::sample::loops_playing() {
+        Ok(s) => {
+            use mpfree_looper::Phase;
+            let mut p = quiet_player(fonts());
+            let mut v = crate::looping::LooperView::default();
+            let rate = v.rate as usize;
+            let l = &mut v.loops[0];
+            l.phase = Phase::Playing;
+            l.layers = 3;
+            l.level = 1.0;
+            l.ticks = 8 * i64::from(mpfree_transport::time::PPQ);
+            l.frames = 4 * rate;
+            l.printed = true;
+            v.ids[0] = 1;
+            v.printing = Some((1, 0.4));
+            p.apply(ToUi::Looper(Box::new(v)));
+            let mut st = s.state();
+            st.audio_focus = Some(3);
+            st.transport.bpm = 92.0;
+            p.apply(ToUi::Time(Box::new(st)));
+            p.apply(ToUi::Show(View::Arrange));
+            p.time_page.clip_card = true;
+            p.time_page.update(&mut p.ui, &p.time);
+            p.refresh_hint();
+            out.push(("arrange-clips-loop-print", p));
+        }
+        Err(e) => eprintln!("arrange-clips-loop-print sample: {e}"),
     }
     // A 24-track project (up to 128, Jay 14 Nov): the grid follows the
     // armed track to its page, tracks 9-16 with Keys 2... armed, then the

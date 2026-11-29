@@ -480,6 +480,7 @@ impl OneUndo {
             let failed = match got {
                 Ok(a) => {
                     p.audio.push(a);
+                    looper.print_back_read(p.audio.len() as f32 / p.recs.len().max(1) as f32);
                     match p.recs.get(p.audio.len()) {
                         Some(&next) if !tracks.read_layer(next) => {
                             Some("its files can't be read now".to_string())
@@ -539,23 +540,6 @@ impl OneUndo {
                 vec![app::Effect::Tell(e)]
             }
         }
-    }
-
-    /// How far a Print's loop coming back for UNDO has got: its lasting id
-    /// and 0 to 1, reading its files to a third, then loading (its cell
-    /// shows "loading 40 %", board 7).
-    pub fn print_back_progress(&self, looper: &LoopHost) -> Option<(u128, f32)> {
-        let p = self.print_back.as_ref()?;
-        let (id, loaded) = looper.print_back_progress()?;
-        let read = p.audio.len() as f32 / p.recs.len().max(1) as f32;
-        Some((
-            id,
-            if p.loading {
-                0.34 + 0.66 * loaded
-            } else {
-                0.33 * read
-            },
-        ))
     }
 
     /// A layer coming back from its file (phase 4d.4): its audio once the

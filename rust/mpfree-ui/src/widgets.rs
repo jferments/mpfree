@@ -1577,6 +1577,11 @@ pub struct OptionList {
     pub buttons: Vec<OptionButton>,
     /// Two lines over the buttons; none to begin with.
     pub note: Option<OptionNote>,
+    /// A line under the buttons, dim, wrapped to three lines at most (more
+    /// ends the third with an ellipsis): what a button would do ("Its 3
+    /// layers as heard, before the track's effects."). Empty: none, the
+    /// buttons at the foot.
+    pub under: String,
     /// What the list says with no rows ("nothing here" to begin with).
     pub empty: String,
     /// A Back button at the left of the title line ("‹ Back"), for a
@@ -1680,8 +1685,52 @@ const OPTION_BUTTON_GAP: i32 = 8;
 /// An [`OptionNote`]'s line, and the room the note takes over the buttons.
 const OPTION_NOTE_LINE: i32 = 18;
 const OPTION_NOTE_H: i32 = 2 * OPTION_NOTE_LINE + 12;
+/// The line under the buttons ([`OptionList::under`]): two lines of it,
+/// and the gap over them.
+const OPTION_UNDER_LINE: i32 = 18;
+/// Lines the note under the buttons may take: a fourth ends the third
+/// with an ellipsis, never cut off unsaid.
+const OPTION_UNDER_LINES: usize = 3;
+const OPTION_UNDER_H: i32 = OPTION_UNDER_LINES as i32 * OPTION_UNDER_LINE + 8;
 const VALUE_W: i32 = 300;
 const ARROW_W: i32 = 64;
+/// `text` wrapped at its spaces into lines no wider than `w` by
+/// `measure`, `most` of them at most: words past them end the last line
+/// with an ellipsis, so nothing is cut off unsaid.
+fn wrap_lines(
+    text: &str,
+    w: i32,
+    most: usize,
+    mut measure: impl FnMut(&str) -> i32,
+) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(l) if measure(&format!("{l} {word}")) <= w => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    if lines.len() > most && most > 0 {
+        lines.truncate(most);
+        let last = &mut lines[most - 1];
+        // Whole words go first; a word alone too long goes a letter at a
+        // time.
+        while !last.is_empty() && measure(&format!("{last}\u{2026}")) > w {
+            match last.rfind(' ') {
+                Some(k) => last.truncate(k),
+                None => {
+                    last.pop();
+                }
+            }
+        }
+        last.push('\u{2026}');
+    }
+    lines
+}
+
 /// Rows narrower than this draw narrow (see [`OptionList`]): below it the
 /// usual value box (half the row) has no room for its two 64 px arrows and
 /// a value between them.
@@ -1707,6 +1756,7 @@ impl OptionList {
             rows: Vec::new(),
             buttons: Vec::new(),
             note: None,
+            under: String::new(),
             empty: "nothing here".to_string(),
             back: None,
             selected: 0,
@@ -1723,10 +1773,34 @@ impl OptionList {
         r.inset(14).take_top(34).1
     }
 
+    /// Inside, over the line under the buttons if there is one.
+    fn over_under(&self, r: Rect) -> Rect {
+        let inside = OptionList::inside(r);
+        if self.under.is_empty() {
+            inside
+        } else {
+            inside.take_bottom(OPTION_UNDER_H).1
+        }
+    }
+
+    /// Where the line under the buttons is, if there is one.
+    pub fn under_rect(&self, r: Rect) -> Option<Rect> {
+        if self.under.is_empty() {
+            return None;
+        }
+        let u = OptionList::inside(r).take_bottom(OPTION_UNDER_H).0;
+        Some(Rect::new(
+            u.x + 2,
+            u.y + 8,
+            u.w - 2,
+            OPTION_UNDER_LINES as i32 * OPTION_UNDER_LINE,
+        ))
+    }
+
     /// Where the rows are: inside, over the buttons and the note if there
     /// are any.
     fn body(&self, r: Rect) -> Rect {
-        let inside = OptionList::inside(r);
+        let inside = self.over_under(r);
         let buttons = if self.buttons.is_empty() {
             0
         } else {
@@ -1748,7 +1822,7 @@ impl OptionList {
         } else {
             OPTION_BUTTON_H + OPTION_BUTTON_GAP
         };
-        let above = OptionList::inside(r).take_bottom(foot).1;
+        let above = self.over_under(r).take_bottom(foot).1;
         let note = above.take_bottom(OPTION_NOTE_H).0;
         Some(Rect::new(
             note.x + 2,
@@ -1800,7 +1874,7 @@ impl OptionList {
         if i >= self.buttons.len() {
             return None;
         }
-        let foot = OptionList::inside(r).take_bottom(OPTION_BUTTON_H).0;
+        let foot = self.over_under(r).take_bottom(OPTION_BUTTON_H).0;
         let w = (foot.w - (n - 1) * OPTION_BUTTON_GAP) / n;
         let x = foot.x + i as i32 * (w + OPTION_BUTTON_GAP);
         Some(Rect::new(x, foot.y, w, foot.h))
@@ -2264,6 +2338,27 @@ impl Widget for OptionList {
                 },
                 &b.label,
             );
+        }
+        if let Some(u) = self.under_rect(r) {
+            let px = t.size_small - 1.0;
+            let lines = wrap_lines(&self.under, u.w, OPTION_UNDER_LINES, |s| {
+                cx.measure(FontId::Sans, px, s)
+            });
+            for (i, line) in lines.iter().enumerate() {
+                cx.text(
+                    FontId::Sans,
+                    px,
+                    Rect::new(
+                        u.x,
+                        u.y + i as i32 * OPTION_UNDER_LINE,
+                        u.w,
+                        OPTION_UNDER_LINE,
+                    ),
+                    Align::Left,
+                    t.text_dim,
+                    line,
+                );
+            }
         }
         if self.rows.is_empty() {
             let body = self.body(r);
@@ -2859,6 +2954,35 @@ mod tests {
         ui.add_page("p", "o").unwrap();
         let mut c = SoftCanvas::new(260, r.h);
         assert!(!ui.paint(&mut c).is_empty());
+    }
+
+    /// The note under a list's buttons wraps at its spaces, three lines at
+    /// most: more ends the third with an ellipsis, never cut off unsaid.
+    #[test]
+    fn the_note_under_the_buttons_wraps_to_three_lines_and_says_when_it_stops() {
+        let measure = |s: &str| 10 * s.chars().count() as i32;
+        let text = "Its 3 layers as heard, before the track's effects. Row 1 still plays the loop.";
+        let lines = wrap_lines(text, 300, OPTION_UNDER_LINES, measure);
+        assert_eq!(
+            lines,
+            [
+                "Its 3 layers as heard, before",
+                "the track's effects. Row 1",
+                "still plays the loop.",
+            ]
+        );
+        // Narrower, it needs a fourth: the third ends on a whole word and
+        // an ellipsis.
+        let cut = wrap_lines(text, 260, OPTION_UNDER_LINES, measure);
+        assert_eq!(
+            cut,
+            [
+                "Its 3 layers as heard,",
+                "before the track's",
+                "effects. Row 1 still\u{2026}",
+            ]
+        );
+        assert!(cut.iter().all(|l| measure(l) <= 260), "{cut:?}");
     }
 
     /// An audio clip's card (layout spec 4j): two lines between the rows

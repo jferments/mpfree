@@ -283,6 +283,8 @@ impl LoopHost {
             unsaved: std::array::from_fn(|n| self.unsaved_layers(n) > 0),
             copy_making: self.printer.making(),
             copy_no_room: std::array::from_fn(|n| self.printer.no_room_for(n)),
+            printing: self.print_shown(),
+            coming_back: self.print_back_progress(),
         }
     }
 }

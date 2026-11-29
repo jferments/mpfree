@@ -663,6 +663,10 @@ pub struct LoopHost {
     prints: Vec<PrintRecord>,
     print_back: Option<PrintBack>,
     prints_look: u32,
+    /// A Print's pass made and going into its cell (the app's side,
+    /// `loop_print::LoopPrints`): its loop's lasting id, so its card still
+    /// says it prints.
+    print_bringing: Option<u128>,
 }
 
 impl LoopHost {
@@ -758,6 +762,7 @@ impl LoopHost {
             prints: Vec::new(),
             print_back: None,
             prints_look: 0,
+            print_bringing: None,
             heard_peaks: vec![
                 0.0;
                 if seconds > 0 {

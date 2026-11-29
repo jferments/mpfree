@@ -52,16 +52,19 @@ pub struct PrintRecord {
     pub txn: TransactionId,
     pub id: u128,
     n: usize,
+    cell: (usize, usize),
     file: LoopFile,
     recs: Vec<u128>,
 }
 
 /// A printed loop coming back for its step's UNDO: the step, the slot it
-/// goes into, and whether it is loading.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// goes into, how much of its files is read (0 to 1), and whether it is
+/// loading.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrintBack {
     pub txn: TransactionId,
     pub slot: usize,
+    pub read: f32,
     pub loading: bool,
 }
 
@@ -78,7 +81,8 @@ impl LoopHost {
     /// stick yet.
     pub fn print_cell(&mut self, n: usize, cell: (usize, usize)) -> Result<String, String> {
         let name = format!("Loop {}", n + 1);
-        if self.print.is_some() || self.print_back.is_some() {
+        // One at a time, from its render until its pass is in its cell.
+        if self.print.is_some() || self.print_bringing.is_some() || self.print_back.is_some() {
             return Err("Another Print is under way: a moment".into());
         }
         let id = self
@@ -164,6 +168,22 @@ impl LoopHost {
         Some(self.printer.take_progress(&self.looper))
     }
 
+    /// The loop whose Print is under way, from its render to its cell: its
+    /// lasting id and how far it has got, 0 to 1 (its card's "Printing:
+    /// 40 %"): the render to 90 %, then its pass going in.
+    pub fn print_shown(&self) -> Option<(u128, f32)> {
+        match &self.print {
+            Some(p) => Some((p.id, self.print_progress().unwrap_or(0.0))),
+            None => self.print_bringing.map(|id| (id, 0.95)),
+        }
+    }
+
+    /// The app's side says which loop's pass is going into its cell, if
+    /// one is ([`LoopHost::print_shown`]).
+    pub fn print_bringing(&mut self, id: Option<u128>) {
+        self.print_bringing = id;
+    }
+
     /// Each period: the Print's pass, once made (its audio, stereo, at the
     /// loop's own tempo, and the Print), or why it was called off (the
     /// loop changed or was cleared while it was bounced). The loop must
@@ -242,6 +262,7 @@ impl LoopHost {
             txn,
             id: p.id,
             n: p.n,
+            cell: p.cell,
             file,
             recs,
         });
@@ -368,6 +389,7 @@ impl LoopHost {
         self.print_back = Some(PrintBack {
             txn,
             slot,
+            read: 0.0,
             loading: false,
         });
         Ok(recs)
@@ -448,20 +470,31 @@ impl LoopHost {
         (s.phase == Phase::Playing).then_some((back.slot, id))
     }
 
-    /// How far the loop coming back has loaded, 0 to 1, by its lasting id
-    /// (its cell shows "loading 40 %").
-    pub fn print_back_progress(&self) -> Option<(u128, f32)> {
+    /// The share of the loop coming back's files read so far, 0 to 1 (the
+    /// one history reads them in turn).
+    pub fn print_back_read(&mut self, read: f32) {
+        if let Some(b) = self.print_back.as_mut() {
+            b.read = read.clamp(0.0, 1.0);
+        }
+    }
+
+    /// The cell a loop coming back for UNDO turns back into, and how far
+    /// it has got, 0 to 1: its files read to a third, then loading (the
+    /// cell's "loading" and its line, board 7).
+    pub fn print_back_progress(&self) -> Option<((usize, usize), f32)> {
         let back = self.print_back?;
         let r = self.prints.iter().find(|r| r.txn == back.txn)?;
-        let p = match back.loading {
-            false => 0.0,
-            true => self
+        let p = if back.loading {
+            let loaded = self
                 .looper
                 .loop_status(back.slot)
                 .and_then(|s| s.loading)
-                .unwrap_or(1.0),
+                .unwrap_or(1.0);
+            0.34 + 0.66 * loaded
+        } else {
+            0.33 * back.read
         };
-        Some((r.id, p))
+        Some((r.cell, p))
     }
 
     /// The loop coming back is called off (a file couldn't be read): the

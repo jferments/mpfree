@@ -39,7 +39,7 @@ Every audio track has a lane, in its place in the track list. To add another, ta
 
 On the Clips grid an audio track is a column like the others, with a wave mark and its input (**In L**) under its name. Tap its name to arm it, as for any track. **+ Track** on the grid opens the same choice: **Note track** (plays a kit or an instrument and records notes) or **Audio track** (records sound from an input: loops in its cells, takes on the song, with its own mixer channel). **SHIFT + + Track** adds an audio track at once, and **UNDO** takes a new track away.
 
-An audio track's cells hold **audio clips** of your takes (below) and **loops** you record into them (see [Loops on audio tracks](looping.md#loops-on-audio-tracks)). A loop cell shows **⟳** and the loop's name, where a clip shows a small wave.
+An audio track's cells hold **audio clips** of your takes (below) and **loops** you record into them (see [Loops on audio tracks](looping.md#loops-on-audio-tracks)). A loop cell shows **⟳** and the loop's name, where a clip shows a small wave. A finished loop can become an audio clip in its cell, sounding the same, with **Print to a take clip** on its card ([Print a loop to a take clip](looping.md#print-a-loop-to-a-take-clip)): its slot on the Looper tab is then free for a new loop.
 
 ### The input list
 

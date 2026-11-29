@@ -61,7 +61,10 @@ pub fn press(
         }
         let said = looper.print_cell(n, (track, slot))?;
         out.note(&format!("{said}, into {} row {}", t.name, slot + 1));
-        Ok(format!("Printing Loop {}: a moment", n + 1))
+        Ok(format!(
+            "Printing Loop {}: it becomes a take clip in this cell, same sound and length   \u{b7}   UNDO brings the loop back",
+            n + 1
+        ))
     })();
     match line {
         Ok(l) => l,
@@ -163,6 +166,9 @@ impl LoopPrints {
                 out.note(&line);
             }
         }
+        // Its card says it prints until its pass is in its cell.
+        let bringing = self.coming.as_ref().or(self.made.as_ref().map(|m| &m.0));
+        looper.print_bringing(bringing.map(|p| p.id));
         if let Some(s) = &said {
             out.note(&format!("print: {s}"));
         }

@@ -1924,6 +1924,8 @@ pub struct LoopFacts {
     pub tempo: LoopTempoFacts,
     /// Its level (the looper's: 1.0 is 0 dB), its cell card's Gain.
     pub level: f32,
+    /// Its layers, for its card's Print line ("Its 3 layers as heard").
+    pub layers: u8,
 }
 
 /// How a loop follows the song's tempo, for its cell's card (audio
@@ -1960,6 +1962,13 @@ pub struct LoopsInfo {
     /// Loops on audio tracks (phase 4): each slot's loop's lasting id (0:
     /// none), so a loop cell finds its loop's facts by its id.
     pub ids: [u128; mpfree_seq::LOOPS],
+    /// A loop cell's Print under way (audio tracks 5e, board 7): its
+    /// loop's lasting id and how far it has got, 0 to 1.
+    pub printing: Option<(u128, f32)>,
+    /// A printed loop coming back for UNDO: the cell it turns back into,
+    /// which shows "loading", and how far it has got, 0 to 1 (a line filling
+    /// along its foot).
+    pub coming_back: Option<((usize, usize), f32)>,
 }
 
 /// Put in a cell's cell (audio tracks phase 2): the armed track's first
@@ -4713,6 +4722,11 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
                     _ => None,
                 };
             }
+            // A loop cell's Print (5e, board 7): not while it prints.
+            if focused_loop(st).is_some() {
+                return (*b == 0 && focused_printing(st).is_none())
+                    .then_some(TimeAction::PrintLoop { track, slot });
+            }
             if let Some((_, _, c)) = focused_audio(st) {
                 // From its length (phase 5c): one take.
                 let bpm = from_length(c, c.audio.as_ref()?, st.transport.meter).ok()?;
@@ -4780,6 +4794,10 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
         }
         (MORPH, EventKind::Tab(0 | 1)) if !st.morph.on => {
             Some("Move the crossfader first: Snap back and Keep work on a morph".to_string())
+        }
+        (CLIP_CARD, EventKind::Toggle(0)) if focused_printing(st).is_some() => {
+            let (_, _, c, _) = focused_loop(st)?;
+            Some(format!("{} is printing: a moment", c.name))
         }
         (CLIP_CARD, EventKind::Toggle(0)) if focused_audio(st).is_some() => {
             let (_, _, c) = focused_audio(st)?;
@@ -5631,14 +5649,102 @@ pub fn card_buttons(st: &TimeState) -> Vec<OptionButton> {
     if let Some(b) = from_length_button(st) {
         return vec![b];
     }
-    // A loop cell's foot is its two lines alone (5d.4c, board 5b): its
-    // settings are its loop's, with no state of the clip's to keep.
+    // A loop cell's foot is its two lines (5d.4c, board 5b) and Print
+    // (5e, board 7): its settings are its loop's, with no state of the
+    // clip's to keep.
     if focused_loop(st).is_some() {
-        return Vec::new();
+        return print_button(st).into_iter().collect();
     }
     let mut reload = OptionButton::new("Reload", st.saved.contains(&(track, slot)));
     reload.waiting = st.reload_waiting((track, slot));
     vec![OptionButton::new("Save state", true), reload]
+}
+
+/// The loop a loop cell's Print is rendering is the focused cell's: how
+/// far it has got, 0 to 1 (audio tracks 5e).
+fn focused_printing(st: &TimeState) -> Option<f32> {
+    let (_, _, c, _) = focused_loop(st)?;
+    let id = c.loop_id?.0;
+    st.loops.printing.filter(|p| p.0 == id).map(|p| p.1)
+}
+
+/// A loop cell's Print to a take clip (audio tracks 5e, board 7), at the
+/// foot of its card: or, while it prints, how far it has got, a line
+/// filling along it.
+fn print_button(st: &TimeState) -> Option<OptionButton> {
+    focused_loop(st)?;
+    Some(match focused_printing(st) {
+        Some(p) => OptionButton {
+            progress: Some(p),
+            ..OptionButton::new(&format!("Printing: {} %", (p * 100.0).floor() as u32), true)
+        },
+        None => OptionButton::new(PRINT_BUTTON, true),
+    })
+}
+
+/// A loop cell's Print button's label (board 7).
+pub const PRINT_BUTTON: &str = "Print to a take clip";
+
+/// The rows other than `cell` whose cells name loop `id`, by their
+/// scene's name (else "row 4"): they play the loop on after a Print.
+pub fn others_naming(st: &TimeState, id: mpfree_seq::LoopId, cell: (usize, usize)) -> Vec<String> {
+    let mut out = Vec::new();
+    for (t, track) in st.tracks.iter().enumerate() {
+        for (row, c) in track.slots.iter().enumerate() {
+            let Some(c) = c else { continue };
+            if (t, row) == cell || c.loop_id != Some(id) {
+                continue;
+            }
+            let name = st
+                .scenes
+                .get(row)
+                .map(|n| n.trim())
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| format!("row {}", row + 1), str::to_string);
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// "Verse", "Verse and Outro", "Verse, Bridge and Outro".
+pub fn names_and(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => a.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The line under a loop cell's Print (board 7): what it prints, and
+/// what else plays the loop ("Its 3 layers as heard, before the track's
+/// effects. Verse and Outro still play the loop."), or that its slot is
+/// freed. Empty off a loop cell.
+pub fn print_under(st: &TimeState) -> String {
+    let Some((track, slot, c, f)) = focused_loop(st) else {
+        return String::new();
+    };
+    let Some(id) = c.loop_id else {
+        return String::new();
+    };
+    let layers = match f.layers {
+        0 | 1 => "Its layer".to_string(),
+        n => format!("Its {n} layers"),
+    };
+    let others = others_naming(st, id, (track, slot));
+    let after = match others.len() {
+        0 => "The loop's slot is freed.".to_string(),
+        1 => format!("{} still plays the loop.", others[0]),
+        _ => format!("{} still play the loop.", names_and(&others)),
+    };
+    // A sentence of its own: "Row 3 still plays the loop."
+    let mut chars = after.chars();
+    let after = chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect());
+    format!("{layers} as heard, before the track's effects. {after}")
 }
 
 /// The card's rows for a clip `length` ticks long (its own ticks) with
@@ -7713,6 +7819,15 @@ fn audio_cell(
                 }
             }
         }
+    }
+    // A printed loop coming back for UNDO (5e, board 7): "loading", a
+    // line filling along its foot to say how far, while the take clip
+    // plays on. (Board 7's "loading 40 %" is wider than a cell's 72 px.)
+    if let Some((_, p)) = st.loops.coming_back.filter(|b| b.0 == (track, slot)) {
+        cell.foot = "loading".to_string();
+        cell.alert = CellAlert::Info;
+        cell.copy = Some(p);
+        cell.word_plays = cell.state == CellState::Playing;
     }
     cell
 }
@@ -10953,11 +11068,17 @@ impl TimePage {
         }
         let buttons = card_buttons(st);
         let note = card_note(st);
+        let under = print_under(st);
         let focus = st.focus();
         let refocus = focus != self.card_focus;
         self.card_focus = focus;
         if ui.get::<OptionList>(CLIP_CARD).is_some_and(|l| {
-            refocus || l.rows != rows || l.tabs != tabs || l.buttons != buttons || l.note != note
+            refocus
+                || l.rows != rows
+                || l.tabs != tabs
+                || l.buttons != buttons
+                || l.note != note
+                || l.under != under
         }) {
             if let Some(l) = ui.get_mut::<OptionList>(CLIP_CARD) {
                 // Another clip: its card starts at the top.
@@ -10968,6 +11089,7 @@ impl TimePage {
                 l.tabs = tabs.clone();
                 l.buttons = buttons;
                 l.note = note;
+                l.under = under;
             }
         }
         // The Make a phrase sheet, while it shows.
@@ -14420,7 +14542,11 @@ mod tests {
             ]
         );
         assert_eq!(clip_card_row_hint(&st, LOOP_TEMPO), LOOP_CARD_HINT);
-        assert!(card_buttons(&st).is_empty(), "its foot has no buttons");
+        assert_eq!(
+            card_buttons(&st),
+            vec![OptionButton::new(PRINT_BUTTON, true)],
+            "its foot's one button is Print (5e)"
+        );
         let step = |st: &TimeState, index, delta, shift| card_action(st, index, delta, shift);
         let set = |set| Ok(TimeAction::LoopCard { id: 70, set });
         // Length: its loop's bars, with why.
@@ -14555,6 +14681,94 @@ mod tests {
         // A free loop goes by its free clock's tempo.
         st.loops.loops[3].tempo.free = Some(120.0);
         assert_eq!(foot(&st).1, "its free clock's tempo");
+    }
+
+    /// Audio tracks 5e (board 7): a loop cell's card's Print. Its button
+    /// at the foot asks for the Print of its cell; the line under it says
+    /// what it prints and what else plays the loop, by scene name (else
+    /// the row), or that its slot is freed. While it prints, the button
+    /// says how far it has got, a line filling, and a tap says to wait.
+    /// UNDO bringing the loop back: the cell says "loading", a line
+    /// filling along its foot, while its take clip plays on.
+    #[test]
+    fn a_loop_cells_card_prints_it_to_a_take_clip() {
+        let mut st = state();
+        st.tracks[2].audio = true;
+        {
+            let c = st.tracks[2].slots[0].as_mut().unwrap();
+            c.loop_id = Some(mpfree_seq::LoopId(70));
+            c.notes = 0;
+        }
+        st.loops.ids[3] = 70;
+        st.loops.loops[3].layers = 3;
+        let name = st.clip(2, 0).unwrap().name.clone();
+        let print = ev(CLIP_CARD, EventKind::Toggle(0));
+        assert_eq!(
+            action(&print, &st),
+            Some(TimeAction::PrintLoop { track: 2, slot: 0 })
+        );
+        assert_eq!(why_not(&print, &st), None);
+        assert_eq!(
+            print_under(&st),
+            "Its 3 layers as heard, before the track's effects. The loop's slot is freed."
+        );
+        // Other rows naming it: by their scene's name, else the row.
+        let mut other = st.tracks[2].slots[0].clone();
+        other.as_mut().unwrap().name = "Again".into();
+        while st.tracks[2].slots.len() < 4 {
+            st.tracks[2].slots.push(None);
+        }
+        st.tracks[2].slots[3] = other.clone();
+        st.scenes = vec!["".into(), "".into(), "".into(), "Outro".into()];
+        assert_eq!(
+            print_under(&st),
+            "Its 3 layers as heard, before the track's effects. Outro still plays the loop."
+        );
+        st.tracks[2].slots[2] = other;
+        assert_eq!(
+            print_under(&st),
+            "Its 3 layers as heard, before the track's effects. Row 3 and Outro still play the loop."
+        );
+        st.loops.loops[3].layers = 1;
+        assert!(print_under(&st).starts_with("Its layer as heard"));
+        // While it prints.
+        st.loops.printing = Some((70, 0.4));
+        let b = &card_buttons(&st)[0];
+        assert_eq!(
+            (b.label.as_str(), b.progress),
+            ("Printing: 40 %", Some(0.4))
+        );
+        assert_eq!(action(&print, &st), None);
+        assert_eq!(
+            why_not(&print, &st),
+            Some(format!("{name} is printing: a moment"))
+        );
+        // Another loop printing: this one's button as it was.
+        st.loops.printing = Some((71, 0.4));
+        assert_eq!(card_buttons(&st)[0].label, PRINT_BUTTON);
+        // Off a loop cell: no line.
+        st.loops.ids[3] = 0;
+        assert_eq!(print_under(&st), "");
+        // A printed loop coming back for UNDO into its take clip's cell.
+        let mut st = state();
+        st.armed = None;
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 4.0,
+            wave: [9; crate::widgets::CELL_WAVE],
+            ..AudioCellInfo::default()
+        });
+        assert_eq!(cell_of(&st, 2, 0).foot, "");
+        st.loops.coming_back = Some(((2, 0), 0.4));
+        let c = cell_of(&st, 2, 0);
+        assert_eq!(
+            (c.foot.as_str(), c.alert, c.copy),
+            ("loading", CellAlert::Info, Some(0.4))
+        );
+        st.loops.coming_back = Some(((2, 1), 0.4));
+        assert_eq!(cell_of(&st, 2, 0).foot, "");
     }
 
     /// Audio tracks 5d.4d: a loop's cell on keep pitch whose launch waits
