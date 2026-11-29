@@ -630,8 +630,11 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install the pinned clippy
+        # Every rustup install and target add in this file holds one lock: the four runners share
+        # one rustup, and two jobs syncing a new stable at once break each other's download
+        # ("could not rename 'downloaded' file", train 216 on 29 Nov 2026).
         run: |
-          rustup toolchain install "$MPFREE_CLIPPY_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install "$MPFREE_CLIPPY_TOOLCHAIN" --profile minimal --component clippy,rustfmt
           cargo "+$MPFREE_CLIPPY_TOOLCHAIN" clippy --version
           cargo "+$MPFREE_CLIPPY_TOOLCHAIN" fmt --version
       - name: rustfmt (the code is formatted; run `cargo fmt` to fix)
@@ -654,7 +657,7 @@ jobs:
         # code differs per system, so mpfree-stick and the window are also checked
         # for Windows and macOS; checking needs only each target's standard library.
         run: |
-          rustup target add --toolchain "$MPFREE_CLIPPY_TOOLCHAIN" x86_64-pc-windows-gnu x86_64-apple-darwin
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup target add --toolchain "$MPFREE_CLIPPY_TOOLCHAIN" x86_64-pc-windows-gnu x86_64-apple-darwin
           for target in x86_64-unknown-linux-gnu x86_64-pc-windows-gnu x86_64-apple-darwin; do
             cargo "+$MPFREE_CLIPPY_TOOLCHAIN" clippy --manifest-path rust/Cargo.toml -p mpfree-stick \
               --all-targets --locked --target "$target" -- -D warnings \
@@ -700,7 +703,7 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install the pinned toolchain
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustc --version
       - name: The gate's own tests
         run: python3 tools/ci/test_instr_gate.py
@@ -753,7 +756,7 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install cargo-llvm-cov (kept between runs on self-hosted)
         run: |
-          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal --component llvm-tools-preview
           root="${RUNNER_WORKSPACE:-$RUNNER_TEMP}/tools"
           if ! "$root/bin/cargo-llvm-cov" --version >/dev/null 2>&1; then
             cargo install cargo-llvm-cov --locked --root "$root"
@@ -816,7 +819,7 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Rust stable
         run: |
-          rustup toolchain install stable --profile minimal
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal
           rustc --version
       - name: The song for 2^21 periods; fails on any allocation
         shell: bash
@@ -876,8 +879,8 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Rust stable with ARMv7 target
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup target add --toolchain stable armv7-unknown-linux-gnueabihf
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup target add --toolchain stable armv7-unknown-linux-gnueabihf
           rustc --version
           cargo --version
       - name: Test Rust core natively (debug, once)
@@ -1172,7 +1175,7 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Rust stable
         run: |
-          rustup toolchain install stable --profile minimal
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal
           rustc --version
           cargo --version
       - name: Test the app natively (debug, every target)
@@ -1244,8 +1247,8 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Rust stable with ARMv7 target
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup target add --toolchain stable armv7-unknown-linux-gnueabihf
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup target add --toolchain stable armv7-unknown-linux-gnueabihf
           rustc --version
           cargo --version
       - name: Install GNU ARMv7 hard-float cross-linker
@@ -1686,7 +1689,7 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Rust stable (self-hosted only; GitHub's hosts have it)
         if: runner.environment == 'self-hosted'
-        run: rustup toolchain install stable --profile minimal
+        run: flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal
       - name: Install SDL3 build dependencies and Mesa
         run: |
           [ "$RUNNER_ENVIRONMENT" = self-hosted ] || sudo apt-get update -qq
@@ -1759,9 +1762,9 @@ jobs:
         run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Rust stable (self-hosted only; GitHub's hosts have it)
         if: runner.environment == 'self-hosted'
-        run: rustup toolchain install stable --profile minimal --component clippy
+        run: flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install stable --profile minimal --component clippy
       - name: Install the lint job's pinned clippy
-        run: rustup toolchain install "$MPFREE_CLIPPY_TOOLCHAIN" --profile minimal --component clippy
+        run: flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup toolchain install "$MPFREE_CLIPPY_TOOLCHAIN" --profile minimal --component clippy
       - name: Install Mesa (GitHub-hosted only; the runners have it)
         run: |
           [ "$RUNNER_ENVIRONMENT" = self-hosted ] || sudo apt-get update -qq
@@ -1779,7 +1782,7 @@ jobs:
           CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
         run: |
           [ "$RUNNER_ENVIRONMENT" = self-hosted ] || sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-          rustup target add --toolchain stable armv7-unknown-linux-gnueabihf
+          flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup target add --toolchain stable armv7-unknown-linux-gnueabihf
           cargo build --release --manifest-path rust/mpfree-gpu/Cargo.toml --locked \
             --target armv7-unknown-linux-gnueabihf --bin mpfree-gpu-bench
           python3 - <<'PY'
