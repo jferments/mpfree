@@ -278,6 +278,8 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             crate::SETS_HINT
         } else if name.contains("save-to") {
             crate::SAVE_TO_HINT
+        } else if name.contains("card-out") {
+            crate::CARD_OUT_HINT
         } else {
             BROWSER_HINT
         };
@@ -698,6 +700,38 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             b.go_source(source("Projects"));
             b.save_as(1_794_431_040);
             type_over(b, "Night drive 2");
+        },
+    )?;
+    // Saving Tape loops with the card out (screen 4b): two takes on it.
+    shot(
+        "34-save-card-out",
+        "Saving a project that is on the SD card while the card is out: put it back to save there, or save it on the USB stick, the card's copy as it was; two takes on the card wait for it",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+            b.push();
+            b.library().set_card(None);
+            b.library().set_card_saves(false);
+            b.set_card(CardState::Closed);
+            let card = Path::new("/run/sd-card-out/MPFree/.work/audiotracks");
+            let snap = Snapshot {
+                meta: Meta {
+                    name: "Tape loops".into(),
+                    tempo: 84.0,
+                    ..Meta::default()
+                },
+                parts: vec![("transport".into(), "bpm = 84\n".into())],
+            };
+            b.save_with(
+                snap,
+                vec![
+                    mpfree_library::NewSample::file("take_3.wav", card.join("take_3.wav")),
+                    mpfree_library::NewSample::file("take_4.wav", card.join("take_4.wav")),
+                ],
+                1_794_431_100,
+            );
         },
     )?;
     lib.set_card_saves(false);

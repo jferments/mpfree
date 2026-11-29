@@ -2717,3 +2717,151 @@ fn save_as_saves_to_the_drive_picked_and_the_first_save_goes_to_the_card() {
     b.closed();
     assert_eq!(b.screen().modal, Modal::None);
 }
+
+/// The SD card plan's screen 4b: a project on the card, saved while the
+/// card is out, asks first. Cancel keeps nothing new anywhere; Save on the
+/// USB stick saves it there, the card's copy as it was, with the takes
+/// still on the card waiting; once the same card is back, the next save
+/// copies them in.
+#[test]
+fn a_card_project_saves_on_the_stick_while_the_card_is_out() {
+    use mpfree_browser_ui::state::{CardOutAsk, Confirm};
+    use mpfree_library::NewSample;
+    let (mut b, lib) = browser();
+    let snap = |bpm: f64| Snapshot {
+        meta: Meta {
+            tempo: bpm,
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), format!("bpm = {bpm}\n"))],
+    };
+    let t = 1_794_431_040;
+    let card = card_beside(&lib);
+    let work = card.join("MPFree/.work/audiotracks");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("take_1.wav"), b"take one").unwrap();
+    let stick_work = lib.work_dir("audiotracks").unwrap();
+    std::fs::write(stick_work.join("take_2.wav"), b"take two").unwrap();
+    let takes = || {
+        vec![
+            NewSample::file("take_1.wav", work.join("take_1.wav")),
+            NewSample::file("take_2.wav", stick_work.join("take_2.wav")),
+        ]
+    };
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+    });
+    b.save_as(t);
+    mpfree_browser_ui::sample::type_over(&mut b, "Tape loops");
+    b.input(Input::Key(Key::Done));
+    b.save_with(snap(84.0), takes(), t);
+    let on_card = Library::card_projects().join("Tape loops").unwrap();
+    assert_eq!(b.project(), Some(&on_card));
+    let card_dir = card.join("MPFree/Projects/Tape loops");
+    assert!(card_dir.join("samples/take_1.wav").is_file());
+    let card_before = tree(&card_dir);
+    // The card comes out.
+    let gone = lib.root().parent().unwrap().join("card-out");
+    std::fs::rename(&card, &gone).unwrap();
+    lib.set_card(None);
+    lib.set_card_saves(false);
+    b.set_card(CardState::Closed);
+    b.take_actions();
+    b.save_with(snap(90.0), takes(), t + 60);
+    let s = b.screen();
+    match &s.modal {
+        Modal::Confirm { text, what } => {
+            assert_eq!(
+                text,
+                "\u{201c}Tape loops\u{201d} is on the SD card, which is out"
+            );
+            assert_eq!(
+                *what,
+                Confirm::SaveCardOut(CardOutAsk {
+                    read_only: false,
+                    on_card: 1,
+                    on_save: true,
+                })
+            );
+        }
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_OUT_HINT));
+    // The wheel to Cancel, and push: nothing saved anywhere.
+    b.dial(-1);
+    b.push();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b
+        .screen()
+        .status
+        .unwrap()
+        .0
+        .starts_with("Tape loops wasn't saved"));
+    let on_stick = Loc::new(Place::Projects, &["Tape loops"]).unwrap();
+    assert!(lib.open_project(&on_stick).is_err());
+    assert_eq!(b.project(), Some(&on_card));
+    // Again, and Save on the USB stick (+ then push).
+    b.save_with(snap(90.0), takes(), t + 60);
+    b.enter();
+    b.push();
+    assert_eq!(b.project(), Some(&on_stick));
+    assert_eq!(
+        lib.open_project(&on_stick).unwrap().part("transport"),
+        Some("bpm = 90\n")
+    );
+    let stick_dir = lib.root().join("Projects/Tape loops");
+    assert!(stick_dir.join("samples/take_2.wav").is_file());
+    assert!(!stick_dir.join("samples/take_1.wav").exists());
+    let said = b.screen().status.unwrap().0;
+    assert!(
+        said.starts_with("Saved Tape loops. A take is still on the SD card"),
+        "{said}"
+    );
+    // The same card back (read only is enough to read it): the next save
+    // copies the take in, and the card's copy is as it was.
+    std::fs::rename(&gone, &card).unwrap();
+    lib.set_card(Some(card.clone()));
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB · read only".into(),
+        dirty: false,
+    });
+    b.save_with(snap(92.0), takes(), t + 120);
+    assert_eq!(b.screen().modal, Modal::None, "the stick's project saves");
+    assert_eq!(
+        std::fs::read(stick_dir.join("samples/take_1.wav")).unwrap(),
+        b"take one"
+    );
+    assert_eq!(b.screen().status.unwrap().0, "Saved Tape loops");
+    assert_eq!(tree(&card_dir), card_before, "the card's copy as it was");
+    // The card's copy opened from a card in read only: a save asks too,
+    // and says so; its takes can be read, so none waits.
+    b.go_source(src("Projects"));
+    select_card_project(&mut b);
+    b.push();
+    assert_eq!(b.project(), Some(&on_card));
+    b.save_with(snap(96.0), takes(), t + 180);
+    match &b.screen().modal {
+        Modal::Confirm { text, what } => {
+            assert_eq!(
+                text,
+                "\u{201c}Tape loops\u{201d} is on the SD card, which is read only"
+            );
+            assert_eq!(
+                *what,
+                Confirm::SaveCardOut(CardOutAsk {
+                    read_only: true,
+                    on_card: 0,
+                    on_save: true,
+                })
+            );
+        }
+        m => panic!("{m:?}"),
+    }
+    // BROWSE closes the browser: no save.
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert_eq!(tree(&card_dir), card_before);
+}

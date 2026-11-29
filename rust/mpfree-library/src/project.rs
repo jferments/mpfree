@@ -147,6 +147,12 @@ pub struct NewSample {
     /// there is this sound and is not written again.
     pub file: String,
     pub data: Arc<dyn SampleData>,
+    /// The file it is copied from ([`NewSample::file`]).
+    pub from: Option<PathBuf>,
+    /// It may wait ([`NewSample::may_wait`]): when its file can't be
+    /// opened, the save goes on without it and names it in
+    /// [`Saved::waiting`].
+    pub may_wait: bool,
 }
 
 impl NewSample {
@@ -154,14 +160,29 @@ impl NewSample {
         NewSample {
             file: file.into(),
             data,
+            from: None,
+            may_wait: false,
         }
+    }
+
+    /// The SD card plan's screen 4b: a project on the card saved on the
+    /// stick while the card is out. A take whose file is on the card can't
+    /// be read then: the save goes on without it (it is copied in at a
+    /// later save, once the same card is back) instead of failing. Only a
+    /// sound copied from a file ([`NewSample::file`]) can wait; one that
+    /// opens is copied as any other, and a failure while copying still
+    /// fails the save.
+    pub fn may_wait(mut self) -> NewSample {
+        self.may_wait = self.from.is_some();
+        self
     }
 
     /// A sound already in a file (an audio track's take in its
     /// [`Library::work_dir`]), copied in whole with the save as any other
     /// (the project keeps its own copy). A link is not followed.
     pub fn file(file: impl Into<String>, path: PathBuf) -> NewSample {
-        NewSample::new(
+        let from = path.clone();
+        let mut s = NewSample::new(
             file,
             Arc::new(move |w: &mut dyn Write| {
                 let mut f = OpenOptions::new()
@@ -170,7 +191,9 @@ impl NewSample {
                     .open(&path)?;
                 io::copy(&mut f, w).map(|_| ())
             }),
-        )
+        );
+        s.from = Some(from);
+        s
     }
 }
 
@@ -377,6 +400,10 @@ pub struct Saved {
     /// Audio track takes moved to the Trash, as neither this save nor an
     /// earlier one still kept names them.
     pub cleared: usize,
+    /// Sounds that waited ([`NewSample::may_wait`]): their files couldn't
+    /// be opened (on the SD card, which is out), so this save hasn't got
+    /// them yet.
+    pub waiting: Vec<String>,
 }
 
 /// A whole project as text: its meta and its parts by owner.
@@ -738,7 +765,7 @@ impl Library {
         // parts in a hidden folder: all written first, then made durable
         // together (one flush, not one per file), and only then the sounds
         // renamed into place, so a sound's name never holds half a file.
-        let incoming = write_samples(&dir.join(SAMPLES), samples)?;
+        let (incoming, waiting) = write_samples(&dir.join(SAMPLES), samples)?;
         let new = dir.join(NEW_PARTS);
         let written = (|| {
             if real_dir(&new) {
@@ -811,6 +838,7 @@ impl Library {
         if !meta.is_autosave() {
             saved.cleared = self.clear_takes(project, &dir, let_go);
         }
+        saved.waiting = waiting;
         Ok(saved)
     }
 
@@ -901,6 +929,7 @@ impl Library {
             id,
             copy_of,
             cleared: 0,
+            waiting: Vec::new(),
         }
     }
 
@@ -1186,8 +1215,14 @@ impl Library {
 /// of its own, without waiting for the disk; returns each hidden file with
 /// the name it goes to ([`place_samples`], once they are durable). If one
 /// can't be written, none is kept.
-fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+type Incoming = Vec<(PathBuf, PathBuf)>;
+
+/// Writes each sound the project hasn't got yet to a hidden file beside
+/// its name, all synced together: those files and their names, and the
+/// names of the sounds that waited ([`NewSample::may_wait`]).
+fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<(Incoming, Vec<String>)> {
     let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut waiting = Vec::new();
     let mut files = Vec::new();
     let r = (|| {
         for (i, s) in samples.iter().enumerate() {
@@ -1204,6 +1239,15 @@ fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, 
             }
             if out.iter().any(|(_, d)| *d == dst) {
                 continue;
+            }
+            // Its file on a drive that's out (screen 4b): it waits.
+            if let (true, Some(from)) = (s.may_wait, &s.from) {
+                if fs::File::open(from).is_err() {
+                    if !waiting.contains(&s.file) {
+                        waiting.push(s.file.clone());
+                    }
+                    continue;
+                }
             }
             // Longer than the sound's own name, so renaming it to that
             // name needs no more of exFAT's name entries: the SD card's
@@ -1236,7 +1280,7 @@ fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, 
         }
         return Err(e);
     }
-    Ok(out)
+    Ok((out, waiting))
 }
 
 /// Renames the durable hidden files [`write_samples`] made to their names.

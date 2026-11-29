@@ -487,8 +487,25 @@ struct Ask {
     text: Rect,
     /// Where [`confirm_body`]'s lines go (empty when it has none).
     body: Rect,
+    /// [`confirm_note`]'s box, under the body, when it has one.
+    note: Option<Rect>,
     no: Rect,
     yes: Rect,
+}
+
+/// A box under a confirm sheet's lines: its heading (in the warning
+/// colour) and its words. Screen 4b's takes still on the card.
+fn confirm_note(what: &crate::state::Confirm) -> Option<(String, String)> {
+    match what {
+        crate::state::Confirm::SaveCardOut(a) if a.on_card > 0 => Some((
+            match a.on_card {
+                1 => "A take is on the card".to_string(),
+                n => format!("{n} takes are on the card"),
+            },
+            "On the stick they're silent until the same card is back and you save again: then they're copied in.".to_string(),
+        )),
+        _ => None,
+    }
 }
 
 /// The lines a confirm sheet says under its question, each with whether
@@ -509,13 +526,30 @@ fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
                 true,
             ),
         ],
+        crate::state::Confirm::SaveCardOut(a) => vec![(
+            if a.read_only {
+                "MPFree can save there again once the card is checked. Or save it whole on the USB stick: the card's copy stays as it was."
+            } else if a.on_card > 0 {
+                "Put the same card back in to save it there. Or save it on the USB stick: the card's copy stays as it was."
+            } else {
+                "Put the same card back in to save it there. Or save it whole on the USB stick: the card's copy stays as it was."
+            }
+            .to_string(),
+            false,
+        )],
         _ => Vec::new(),
     }
 }
 
 fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
     let tall = !confirm_body(what).is_empty();
-    let (w, h) = if tall { (760, 300) } else { (620, 230) };
+    let note = confirm_note(what).is_some();
+    let (w, h) = match what {
+        // Screen 4b: wider, and taller with the takes' box.
+        crate::state::Confirm::SaveCardOut(_) => (820, if note { 372 } else { 268 }),
+        _ if tall => (760, 300),
+        _ => (620, 230),
+    };
     let w = w.min(r.w - 40);
     let card = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
     let inner = card.inset(24);
@@ -526,11 +560,19 @@ fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
     } else {
         (text, Rect::new(text.x, text.bottom(), text.w, 0))
     };
+    let (body, note) = if note {
+        // The box at the body's foot, 94 high, under the lines.
+        let (n, b) = body.take_bottom(96);
+        (b, Some(n.take_bottom(94).0))
+    } else {
+        (body, None)
+    };
     let bw = (btns.w - 12) / 2;
     Ask {
         card,
         text,
         body,
+        note,
         no: Rect::new(btns.x, btns.y, bw, btns.h),
         yes: Rect::new(btns.x + bw + 12, btns.y, bw, btns.h),
     }
@@ -2167,6 +2209,34 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                 }
                 y += 6;
             }
+            // Screen 4b's box: the takes still on the card.
+            if let (Some(nr), Some((head, words))) = (a.note, confirm_note(what)) {
+                cx.canvas.fill_round_rect(nr, t.round(10), t.bg);
+                let inner = nr.inset_xy(16, 10);
+                let (hr, wr) = inner.take_top(26);
+                cx.text(FontId::Bold, t.size_small, hr, Align::Left, t.warn, &head);
+                let mut y = wr.y;
+                for l in wrap(cx, FontId::Sans, t.size_small, &words, wr.w) {
+                    cx.text(
+                        FontId::Sans,
+                        t.size_small,
+                        Rect::new(wr.x, y, wr.w, 22),
+                        Align::Left,
+                        t.text_dim,
+                        &l,
+                    );
+                    y += 22;
+                }
+            }
+            if let crate::state::Confirm::SaveCardOut(ask) = what {
+                // Screen 4b: Save on the USB stick lit, and the wheel's
+                // pick outlined.
+                button(cx, a.no, "Cancel", false, false);
+                button(cx, a.yes, "Save on the USB stick", true, false);
+                let on = if ask.on_save { a.yes } else { a.no };
+                cx.canvas.stroke_round_rect(on, t.round(10), 2, t.text);
+                return paint_export_over(cx, r, s);
+            }
             button(cx, a.no, "Cancel", false, false);
             let yes = match what {
                 crate::state::Confirm::Delete(_) => "Move to Trash",
@@ -2177,11 +2247,16 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                 crate::state::Confirm::PlaySet(..) => "Play set",
                 crate::state::Confirm::ReplacePreset { .. } => "Replace",
                 crate::state::Confirm::OpenWhatReads(_) => "Open what reads",
+                crate::state::Confirm::SaveCardOut(_) => "Save on the USB stick",
             };
             button(cx, a.yes, yes, false, true);
         }
     }
-    // The Export panel, over everything.
+    paint_export_over(cx, r, s);
+}
+
+/// The Export panel, over everything.
+fn paint_export_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
     if let Some(p) = &s.export {
         paint_export(cx, r, p);
     }

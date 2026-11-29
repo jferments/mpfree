@@ -737,6 +737,23 @@ pub enum Confirm {
     /// A1): a file it names is missing or damaged, or something of it
     /// can't be made here.
     OpenWhatReads(Box<OpenAsk>),
+    /// Save a project that is on the SD card while the card is out or
+    /// read only (the SD card plan's screen 4b): on the USB stick instead,
+    /// the card's copy as it was. The save waits in
+    /// [`Browser::card_out_save`].
+    SaveCardOut(CardOutAsk),
+}
+
+/// Screen 4b's question ([`Confirm::SaveCardOut`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardOutAsk {
+    /// The card is in but read only (else it is out).
+    pub read_only: bool,
+    /// Takes whose files are on the card, which a save on the stick can't
+    /// copy while the card is out: they come in at a later save.
+    pub on_card: usize,
+    /// The wheel's pick: Save on the USB stick (else Cancel).
+    pub on_save: bool,
 }
 
 /// A job a set being played waits on ([`Browser::send_tracked`]).
@@ -1044,6 +1061,10 @@ pub struct Browser {
     /// The SD card's projects, listed in Projects beside the stick's
     /// while the card is open (the SD card plan's screen 5a).
     card_projects: Vec<Entry>,
+    /// A save of a project on the SD card, held while screen 4b asks
+    /// whether to save it on the stick: the project, the snapshot and
+    /// its sounds.
+    card_out_save: Option<(Loc, Snapshot, Vec<NewSample>)>,
     trash: Vec<TrashItem>,
     factory: Vec<String>,
     /// The SD card place's state, from the app.
@@ -1175,6 +1196,7 @@ impl Browser {
             folder: Loc::top(Place::Samples),
             entries: Vec::new(),
             card_projects: Vec::new(),
+            card_out_save: None,
             trash: Vec::new(),
             factory: Vec::new(),
             card: CardState::Closed,
@@ -1686,6 +1708,12 @@ impl Browser {
                         loc.name()
                     ),
                     (None, None) => format!("Saved {}{on}", loc.name()),
+                };
+                // Takes on a card that's out, waiting (screen 4b).
+                let line = match saved.waiting.len() {
+                    0 => line,
+                    1 => format!("{line}. A take is still on the SD card: save again once the card is back to copy it in"),
+                    n => format!("{line}. {n} takes are still on the SD card: save again once the card is back to copy them in"),
                 };
                 // Takes no kept save names went to the Trash: where to get
                 // one back, or the room.
@@ -2342,6 +2370,16 @@ impl Browser {
     pub fn card_hint(&self) -> Option<&'static str> {
         if matches!(
             self.modal,
+            Modal::Confirm {
+                what: Confirm::SaveCardOut(_),
+                ..
+            }
+        ) {
+            // Screen 4b's question.
+            return Some(crate::CARD_OUT_HINT);
+        }
+        if matches!(
+            self.modal,
             Modal::Keyboard {
                 purpose: Purpose::SaveAs(Some(_)),
                 ..
@@ -2424,6 +2462,9 @@ impl Browser {
 
     /// Up one folder (the - button, Back).
     pub fn back(&mut self) {
+        if self.card_out_pick(Some(false)) {
+            return;
+        }
         if self.send_plugins(PluginInput::Back) || self.send_sets(SetKey::Back) {
             return;
         }
@@ -2458,6 +2499,9 @@ impl Browser {
 
     /// Into the selected folder (the + button).
     pub fn enter(&mut self) {
+        if self.card_out_pick(Some(true)) {
+            return;
+        }
         if self.send_plugins(PluginInput::Enter) || self.send_sets(SetKey::Enter) {
             return;
         }
@@ -2484,6 +2528,10 @@ impl Browser {
 
     /// The data dial: moves the selection.
     pub fn dial(&mut self, delta: i32) {
+        // Screen 4b: the wheel picks Cancel or Save on the USB stick.
+        if self.card_out_pick(if delta > 0 { Some(true) } else { Some(false) }) {
+            return;
+        }
         if self.pick.is_none() {
             if let Some(p) = self.export.as_mut() {
                 // The panel's bar count, while it is ready.
@@ -2824,6 +2872,18 @@ impl Browser {
             return self.export_input(i);
         }
         match &self.modal {
+            // Screen 4b: the button the wheel picked.
+            Modal::Confirm {
+                what: Confirm::SaveCardOut(a),
+                ..
+            } => {
+                let yes = a.on_save;
+                return self.input(if yes {
+                    Input::ConfirmYes
+                } else {
+                    Input::ConfirmNo
+                });
+            }
             Modal::Confirm { .. } => return self.input(Input::ConfirmYes),
             Modal::Keyboard { .. } => return self.input(Input::Key(Key::Done)),
             Modal::None => {}
@@ -3500,6 +3560,18 @@ impl Browser {
                 false,
             ));
         }
+        if let (false, Confirm::SaveCardOut(_)) = (yes, &what) {
+            self.saving_beside = None;
+            if let Some((loc, ..)) = self.card_out_save.take() {
+                self.status = Some((
+                    format!(
+                        "{} wasn't saved: it is on the SD card. Put the card back in, or save it on the USB stick",
+                        loc.name()
+                    ),
+                    false,
+                ));
+            }
+        }
         if let (false, Confirm::ReplacePreset { name, .. }) = (yes, &what) {
             self.status = Some((
                 format!("{name} wasn't saved: Save preset again with another name"),
@@ -3525,6 +3597,7 @@ impl Browser {
                     self.send(Job::DeleteForGood(loc));
                 }
                 Confirm::EmptyTrash => self.send(Job::EmptyTrash),
+                Confirm::SaveCardOut(_) => self.save_card_out_on_stick(),
                 Confirm::Open(loc) => self.send(Job::OpenProject(loc)),
                 Confirm::PlaySet(loc, set) => {
                     self.actions.push(BrowseAction::PlaySet { loc, set: *set })
@@ -3779,6 +3852,11 @@ impl Browser {
             snap.meta.created = self.created;
         }
         snap.meta.saved = now;
+        // A project on the SD card while the card can't take it (out, or
+        // read only): screen 4b asks first.
+        if loc.place == Place::Card && !self.library().card_saves() {
+            return self.ask_card_out(loc, snap, samples);
+        }
         // Said before the job is sent: an inline library answers at once.
         let beside = self.saving_beside();
         self.status = Some((
@@ -3884,6 +3962,101 @@ impl Browser {
         ) {
             self.modal = Modal::None;
         }
+        // Screen 4b's question too ("BROWSE: Cancel").
+        if matches!(
+            self.modal,
+            Modal::Confirm {
+                what: Confirm::SaveCardOut(_),
+                ..
+            }
+        ) {
+            self.confirm(false);
+        }
+    }
+
+    /// Screen 4b's question is open: the wheel's or - / +'s pick moves to
+    /// Save on the USB stick (`Some(true)`) or Cancel. False when it isn't
+    /// open.
+    fn card_out_pick(&mut self, save: Option<bool>) -> bool {
+        let Modal::Confirm {
+            what: Confirm::SaveCardOut(a),
+            ..
+        } = &mut self.modal
+        else {
+            return false;
+        };
+        if let Some(v) = save {
+            a.on_save = v;
+        }
+        true
+    }
+
+    /// Screen 4b: a save of `loc`, a project on the SD card, while the
+    /// card is out or read only. The save waits while the sheet asks:
+    /// Save on the USB stick ([`Browser::save_card_out_on_stick`]) or
+    /// Cancel.
+    fn ask_card_out(
+        &mut self,
+        loc: Loc,
+        snap: Snapshot,
+        samples: Vec<NewSample>,
+    ) -> Option<String> {
+        let read_only =
+            matches!(self.card, CardState::Open { .. }) && self.library().card().is_some();
+        // A take copied from a file outside the library (its projects and
+        // its work folder are all in it) is on the card; while the card is
+        // out it can't be read.
+        let stick = self.library().root().to_path_buf();
+        let on_card = if read_only {
+            0
+        } else {
+            samples
+                .iter()
+                .filter(|s| s.from.as_ref().is_some_and(|f| !f.starts_with(&stick)))
+                .count()
+        };
+        let which = if read_only { "read only" } else { "out" };
+        self.modal = Modal::Confirm {
+            text: format!(
+                "\u{201c}{}\u{201d} is on the SD card, which is {which}",
+                loc.name()
+            ),
+            what: Confirm::SaveCardOut(CardOutAsk {
+                read_only,
+                on_card,
+                on_save: true,
+            }),
+        };
+        self.card_out_save = Some((loc, snap, samples));
+        None
+    }
+
+    /// Screen 4b's Save on the USB stick: the project goes to the stick's
+    /// Projects under its name (or the next free one), whole but for the
+    /// takes still on a card that's out, which wait for a later save
+    /// ([`mpfree_library::NewSample::may_wait`]). The card's copy stays
+    /// as it was, and the stick's is the project from now on.
+    fn save_card_out_on_stick(&mut self) {
+        let Some((from, mut snap, samples)) = self.card_out_save.take() else {
+            return;
+        };
+        let name = self.library().copy_project_name(from.name());
+        let Ok(loc) = Loc::top(Place::Projects).join(&name) else {
+            return;
+        };
+        let samples: Vec<NewSample> = samples.into_iter().map(NewSample::may_wait).collect();
+        // Named by its folder on the stick (as a save beside is).
+        snap.meta.name = String::new();
+        self.saving_beside = None;
+        self.left_out.clear();
+        self.project = Some(loc.clone());
+        self.status = Some((format!("Saving {name} on the USB stick"), false));
+        self.send(Job::SaveProject {
+            project: loc,
+            snap,
+            keep: KEEP_VERSIONS,
+            samples,
+        });
     }
 
     /// Forgets the current project (a new, empty one is being made).
