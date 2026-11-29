@@ -36,7 +36,7 @@ use std::sync::OnceLock;
 
 use crate::msg::Place;
 use crate::player::{Gaps, Lead, Player};
-use crate::resample::{near_kernel, near_sum, Kernel, NEAR_HALF, NEAR_TAPS};
+use crate::resample::{near_kernel, near_sum, near_sum2, Kernel, NEAR_HALF, NEAR_TAPS};
 
 /// The fastest a cursor moves: four file frames an output frame.
 pub const MAX_SPEED: f64 = 4.0;
@@ -481,6 +481,21 @@ impl Cursor {
         missed
     }
 
+    /// The file frame the `j`th output frame from the place reads at when
+    /// read at `speed` (held as [`Cursor::read_ahead`] holds it), round
+    /// the loop: the frame its read is centred on, worked out as the read
+    /// works it out. For a voice that keeps to a region's end or fades by
+    /// where it is.
+    pub fn frame_at(&self, j: usize, speed: f64) -> u64 {
+        let top = if self.span.ch == 0 {
+            MAX_SPEED
+        } else {
+            self.span.top
+        };
+        let x = self.frac + j as f64 * held(speed, top);
+        self.wrap(self.pos + x as u64)
+    }
+
     /// The frames [`Cursor::move_on`] found missing since the last take,
     /// for the player's count on the sound thread
     /// ([`Player::count_missed`]).
@@ -633,10 +648,12 @@ fn copy(g: &[f32], ch: usize, lead: usize, out: &mut [f32]) {
 /// least [`NEAR_HALF`]) into `out`, stereo, at the file's own speed or
 /// slower: each frame from the 8 round its place, with the weights the
 /// sampler's pads take from the same table for the same fraction
-/// ([`near_kernel`], a 32-bit fraction), summed the same way.
+/// ([`near_kernel`], a 32-bit fraction), summed the same way: a mono
+/// sound as the pads sum one channel ([`near_sum`]), a stereo one as they
+/// sum two at once ([`near_sum2`]), so a voice reading from the stick
+/// plays bit for bit what it plays from memory (sampler plan step 22b).
 fn near(g: &[f32], ch: usize, lead: usize, frac: f64, speed: f64, out: &mut [f32]) {
     let k = near_kernel();
-    let last = ch - 1;
     for (j, o) in out.chunks_exact_mut(2).enumerate() {
         // The same sum as `last` in play, so it never reads past it.
         let x = frac + j as f64 * speed;
@@ -644,13 +661,18 @@ fn near(g: &[f32], ch: usize, lead: usize, frac: f64, speed: f64, out: &mut [f32
         let c = k.weights(((x - i as f64) * 4_294_967_296.0) as u32);
         // Frames i - 3 to i + 4.
         let at = lead + i + 1 - NEAR_HALF;
-        let (mut a, mut b) = ([0.0f32; NEAR_TAPS], [0.0f32; NEAR_TAPS]);
-        for m in 0..NEAR_TAPS {
-            a[m] = g[(at + m) * ch];
-            b[m] = g[(at + m) * ch + last];
+        if ch == 2 {
+            let w: &[f32; 2 * NEAR_TAPS] =
+                g[2 * at..2 * (at + NEAR_TAPS)].try_into().expect("taps");
+            (o[0], o[1]) = near_sum2(&c, w);
+        } else {
+            let mut a = [0.0f32; NEAR_TAPS];
+            for (m, x) in a.iter_mut().enumerate() {
+                *x = g[(at + m) * ch];
+            }
+            let v = near_sum(&c, &a);
+            (o[0], o[1]) = (v, v);
         }
-        o[0] = near_sum(&c, &a);
-        o[1] = near_sum(&c, &b);
     }
 }
 
