@@ -133,6 +133,12 @@ pub const GUARD_HINT: &str = "Hold to delete";
 /// Perform, and after a tap on one (the Arrange refactor's 5.4).
 pub const MAKE_HINT: &str =
     "Perform: hold an empty cell to make a clip there   ·   a tap makes nothing, so a stray finger can't stop what plays";
+/// [`GUARD_HINT`] at Prefs' "Hold or tap twice" (touch A10): after the
+/// first tap, a second within a second deletes.
+pub const GUARD_AGAIN_HINT: &str = "Tap again to delete, or hold";
+/// [`MAKE_HINT`] at "Hold or tap twice".
+pub const MAKE_AGAIN_HINT: &str =
+    "Perform: tap the empty cell again to make a clip there, or hold it   ·   one tap makes nothing";
 /// The longest name the text keyboard takes for a song marker.
 const MARKER_NAME_LEN: usize = 32;
 
@@ -162,6 +168,16 @@ struct GuardPress {
     /// What the hint line says while it is held and after a lift too
     /// soon: [`GUARD_HINT`], or [`MAKE_HINT`] on an empty cell.
     hint: &'static str,
+}
+
+/// A guarded button tapped once at Prefs' "Hold or tap twice" (touch A10):
+/// a second tap on it within [`crate::access::TAP_AGAIN_S`] presses it.
+#[derive(Clone, Debug, PartialEq)]
+struct GuardTap {
+    widget: String,
+    rect: mpfree_ui::Rect,
+    /// Seconds since the first tap's lift.
+    since: f32,
 }
 
 /// Whether target `t` of widget `widget` deletes or clears: in Perform it
@@ -3206,6 +3222,8 @@ pub struct Player {
     /// and a finger whose hold has acted (the rest of its touch is its
     /// own).
     guard_press: Option<GuardPress>,
+    /// The guarded button tapped once, waiting for a second tap.
+    guard_tap: Option<GuardTap>,
     /// A finger resting on a step of the Sequencer's Steps: (finger, the
     /// lane's pad, the step on the page, seconds held), for
     /// [`Self::step_hold_tick`].
@@ -3669,6 +3687,7 @@ impl Player {
             tempo_press: None,
             keep_press: None,
             guard_press: None,
+            guard_tap: None,
             step_hold: None,
             row_hold: None,
             guard_done: None,
@@ -19262,9 +19281,24 @@ impl Player {
             match phase {
                 Touch::Move if g.rect.inset(-20).contains(x, y) => {}
                 Touch::Move | Touch::Up | Touch::Cancel => {
-                    // Slid off or let go early: nothing happens.
+                    // Slid off or let go early: nothing happens. At "Hold
+                    // or tap twice" a lift on it waits for a second tap.
                     println!("guard: {}: let go early, nothing done", g.label);
-                    let hint = g.hint;
+                    let again = phase == Touch::Up
+                        && self.settings.holds == crate::access::Holds::TapTwice
+                        && g.rect.inset(-20).contains(x, y);
+                    let hint = match (again, g.hint == MAKE_HINT) {
+                        (false, _) => g.hint,
+                        (true, false) => GUARD_AGAIN_HINT,
+                        (true, true) => MAKE_AGAIN_HINT,
+                    };
+                    if again {
+                        self.guard_tap = Some(GuardTap {
+                            widget: g.widget.clone(),
+                            rect: g.rect,
+                            since: 0.0,
+                        });
+                    }
                     self.guard_press = None;
                     self.ui.set_hold_fill(None);
                     if phase != Touch::Move {
@@ -19289,6 +19323,18 @@ impl Player {
         }) else {
             return false;
         };
+        // The second tap on the button tapped a moment ago: pressed now.
+        if let Some(tap) = self.guard_tap.take() {
+            if tap.widget == pt.widget
+                && tap.rect == pt.target.rect
+                && tap.since < crate::access::TAP_AGAIN_S
+                && self.settings.holds == crate::access::Holds::TapTwice
+            {
+                println!("guard: {}: tapped twice", pt.target.label);
+                self.press_guarded(finger, x, y);
+                return true;
+            }
+        }
         let hint = if self.empty_cell(&pt.widget, &pt.target) {
             MAKE_HINT
         } else {
@@ -19423,6 +19469,12 @@ impl Player {
     /// The guard's hold, from `tick`: the fill crosses the button, and
     /// once it is across the button is pressed, as a tap would.
     fn guard_tick(&mut self, dt: f32) {
+        if let Some(tap) = self.guard_tap.as_mut() {
+            tap.since += dt.max(0.0);
+            if tap.since >= crate::access::TAP_AGAIN_S {
+                self.guard_tap = None;
+            }
+        }
         let Some(mut g) = self.guard_press.take() else {
             return;
         };
@@ -19434,11 +19486,19 @@ impl Player {
             return;
         }
         self.ui.set_hold_fill(None);
-        self.guard_done = Some(g.finger);
         println!("guard: {}: held half a second", g.label);
         let (x, y) = g.at;
+        self.press_guarded(g.finger, x, y);
+    }
+
+    /// A guarded button held long enough, or tapped twice: pressed as a
+    /// tap would press it in Make, and the rest of `finger`'s touch is the
+    /// guard's.
+    fn press_guarded(&mut self, finger: u64, x: i32, y: i32) {
+        self.guard_tap = None;
+        self.guard_done = Some(finger);
         for phase in [Touch::Down, Touch::Up] {
-            let ev = self.ui.touch(g.finger, phase, x, y);
+            let ev = self.ui.touch(finger, phase, x, y);
             if let Some(a) = ev.and_then(|ev| self.on_event(ev)) {
                 self.outbox.push(a);
             }
@@ -31588,6 +31648,65 @@ mod tests {
             a.into_iter().chain(p.take_actions()).collect::<Vec<_>>(),
             deleted
         );
+    }
+
+    #[test]
+    fn perform_guards_take_two_taps_at_hold_or_tap_twice() {
+        // Prefs › Touch and text › Perform's holds (touch A10, step 2).
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let mut st = mpfree_time_ui::sample::song_state().unwrap();
+        let sel = st.selected.expect("a block selected");
+        st.perform = true;
+        let mut p = quiet_player(Fonts::embedded());
+        p.apply(ToUi::Settings(Settings {
+            holds: crate::access::Holds::TapTwice,
+            ..Settings::default()
+        }));
+        p.apply(ToUi::Time(Box::new(st.clone())));
+        p.apply(ToUi::Show(View::Arrange));
+        let mut c = SoftCanvas::new(1280, 800);
+        p.ui.paint(&mut c);
+        p.take_actions();
+        let b =
+            p.ui.targets()
+                .into_iter()
+                .find(|t| t.widget == time_view::SONG && t.target.label == "Delete")
+                .expect("the Song view's Delete")
+                .target
+                .rect;
+        let (x, y) = (b.x + b.w / 2, b.y + b.h / 2);
+        let deleted = vec![FromUi::Time(TimeAction::DeletePlacement(sel))];
+        let tap = |p: &mut Player, finger: u64| {
+            let a = p.touch(finger, Touch::Down, x, y);
+            p.tick(0.1);
+            a.into_iter()
+                .chain(p.touch(finger, Touch::Up, x, y))
+                .chain(p.take_actions())
+                .collect::<Vec<_>>()
+        };
+        // One tap: nothing, and the hint says a second deletes.
+        assert!(tap(&mut p, 1).is_empty());
+        assert_eq!(hint(&p), GUARD_AGAIN_HINT);
+        // A second within the second: deleted, once.
+        p.tick(0.4);
+        assert_eq!(tap(&mut p, 2), deleted);
+        assert!(tap(&mut p, 3).is_empty(), "a third tap starts again");
+        // Too slow: nothing.
+        p.tick(1.2);
+        assert!(tap(&mut p, 4).is_empty());
+        // The hold still works.
+        p.tick(1.2);
+        p.touch(5, Touch::Down, x, y);
+        p.tick(0.3);
+        p.tick(0.25);
+        assert_eq!(p.take_actions(), deleted);
+        p.touch(5, Touch::Up, x, y);
+        // At Hold (the default), two taps do nothing.
+        p.apply(ToUi::Settings(Settings::default()));
+        p.tick(1.2);
+        assert!(tap(&mut p, 6).is_empty());
+        assert_eq!(hint(&p), GUARD_HINT);
+        assert!(tap(&mut p, 7).is_empty());
     }
 
     /// Perform's clip grid (the touch usability plan's A8): a clip plays

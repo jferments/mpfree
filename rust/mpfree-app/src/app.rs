@@ -874,6 +874,9 @@ pub struct Settings {
     /// Prefs › Touch and text: how far a finger moves before a touch is a
     /// drag (12, 20 or 28 px). `access.rs`.
     pub drag_after: crate::access::DragAfter,
+    /// Prefs › Touch and text: Perform's guarded buttons held, or held or
+    /// tapped twice. `access.rs`.
+    pub holds: crate::access::Holds,
     /// Prefs › Playing: the custom curve's Shape, Softest and Loudest,
     /// kept while another curve is chosen.
     pub curve_bend: crate::play_feel::Bend,
@@ -982,6 +985,7 @@ impl Default for Settings {
             hints_seen: crate::hints::Seen::default(),
             contrast: crate::access::Contrast::Theme,
             drag_after: crate::access::DragAfter::Near,
+            holds: crate::access::Holds::Hold,
             curve_bend: crate::play_feel::Bend::default(),
             pad_threshold: crate::play_feel::THRESHOLD_MIN,
             qlink_speed: crate::play_feel::Speed::Normal,
@@ -1099,6 +1103,9 @@ pub enum Item {
     Contrast,
     /// Prefs › Touch and text: how far a finger moves before a drag.
     DragAfter,
+    /// Prefs › Touch and text: Perform's guarded buttons, held or tapped
+    /// twice.
+    Holds,
     /// Prefs › Playing: the custom curve's Shape, Softest and Loudest.
     CurveShape,
     CurveSoftest,
@@ -5622,6 +5629,7 @@ impl App {
             Item::Hints => ("Hints", s.hints.name().to_string()),
             Item::Contrast => ("Contrast", s.contrast.name().to_string()),
             Item::DragAfter => ("A drag starts after", s.drag_after.name()),
+            Item::Holds => ("Perform's holds", s.holds.name().to_string()),
             Item::CurveShape => ("Shape", s.curve_bend.shape_text()),
             Item::CurveSoftest => ("Softest", s.curve_bend.softest.to_string()),
             Item::CurveLoudest => ("Loudest", s.curve_bend.loudest.to_string()),
@@ -5983,6 +5991,7 @@ impl App {
             | Item::Hints
             | Item::Contrast
             | Item::DragAfter
+            | Item::Holds
             | Item::CurveShape
             | Item::CurveSoftest
             | Item::CurveLoudest
@@ -6436,6 +6445,7 @@ impl App {
             Item::DragAfter => {
                 s.drag_after = cycle(&crate::access::DragAfter::ALL, s.drag_after, d)
             }
+            Item::Holds => s.holds = cycle(&crate::access::Holds::ALL, s.holds, d),
             Item::CurveShape | Item::CurveSoftest | Item::CurveLoudest => {
                 use crate::play_feel::Bend;
                 let b = &mut s.curve_bend;

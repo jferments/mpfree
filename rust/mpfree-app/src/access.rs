@@ -9,11 +9,53 @@
 //!   may move before a tap becomes a drag, a clip or block lifts, or a
 //!   held row lets go ([`mpfree_ui::Thresholds::drag_after`]). Faders,
 //!   knobs and the XY pad still follow the finger from where it lands.
+//! - **Perform's holds**: Perform's guarded buttons (Delete, Clear,
+//!   Erase, Remove, a layer's × and ½, and an empty clip cell that makes a
+//!   clip) act after a half-second hold; **Hold or tap twice** lets a second tap
+//!   on the same button within [`TAP_AGAIN_S`] do it too (touch A10, step
+//!   2). Only there: everywhere else a tap already does something of its
+//!   own (a step goes in, the BPM taps the tempo, a row's number launches
+//!   its scene), so two taps can't stand in for a hold.
 //!
-//! Text size, control size and holds come in the profile's later steps.
+//! Text size and control size come in the profile's later steps.
 
 use mpfree_ui::touch::DRAG_AFTER;
 use mpfree_ui::{Theme, Thresholds};
+
+/// How soon a second tap must follow the first on a guarded button, at
+/// Hold or tap twice, in seconds.
+pub const TAP_AGAIN_S: f32 = 1.0;
+
+/// How Perform's guarded buttons take a deliberate press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Holds {
+    /// Held half a second, as before.
+    #[default]
+    Hold,
+    /// Held, or tapped twice within a second.
+    TapTwice,
+}
+
+impl Holds {
+    pub const ALL: [Holds; 2] = [Holds::Hold, Holds::TapTwice];
+
+    pub fn name(self) -> &'static str {
+        ["Hold", "Hold or tap twice"][self as usize]
+    }
+
+    /// The line under its button in Prefs.
+    pub fn line(self) -> &'static str {
+        ["half a second", "within a second"][self as usize]
+    }
+
+    pub fn key(self) -> &'static str {
+        ["hold", "tap-twice"][self as usize]
+    }
+
+    pub fn parse(v: &str) -> Option<Holds> {
+        Holds::ALL.into_iter().find(|h| h.key() == v.trim())
+    }
+}
 
 /// How strong the words and edges are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +153,9 @@ mod tests {
         }
         for d in DragAfter::ALL {
             assert_eq!(DragAfter::parse(&d.key()), Some(d));
+        }
+        for h in Holds::ALL {
+            assert_eq!(Holds::parse(h.key()), Some(h));
         }
         assert_eq!(Contrast::parse("loud"), None);
         assert_eq!(DragAfter::parse("16"), None);

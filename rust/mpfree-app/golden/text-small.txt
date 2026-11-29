@@ -55,7 +55,7 @@ pads-perform-knobs 68
 pads-perform-scenes 66
 pads-types 56
 prefs 7
-prefs-access 5
+prefs-access 7
 prefs-appearance 1
 prefs-curve 7
 prefs-customise 17

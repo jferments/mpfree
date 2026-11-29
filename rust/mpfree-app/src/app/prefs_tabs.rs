@@ -249,7 +249,7 @@ const ACCESS: &[CardPlan] = &[
         "for a finger that shakes",
         Hue::Pink,
         1,
-        &[Item::DragAfter],
+        &[Item::DragAfter, Item::Holds],
     ),
 ];
 
@@ -362,7 +362,7 @@ const LIGHTS_ROWS: &[Item] = &[
     Item::Hints,
     Item::PadsShow,
 ];
-const ACCESS_ROWS: &[Item] = &[Item::Contrast, Item::DragAfter];
+const ACCESS_ROWS: &[Item] = &[Item::Contrast, Item::DragAfter, Item::Holds];
 const PROJECTS_ROWS: &[Item] = &[
     Item::Export,
     Item::ExportFile,
@@ -449,7 +449,7 @@ impl PrefsTab {
             PrefsTab::Playing => "Pads, latch, controls",
             PrefsTab::Sound => "Buffer, memory, input",
             PrefsTab::Themes | PrefsTab::Customise | PrefsTab::Lights => "Themes and lights",
-            PrefsTab::Access => "Contrast, drags",
+            PrefsTab::Access => "Contrast, drags, holds",
             PrefsTab::Projects => "Start, export, sets",
             PrefsTab::System => "Info, setup, checks",
         }
@@ -908,6 +908,13 @@ impl App {
                     .position(|&c| c == s.contrast)
                     .unwrap_or(0),
             ),
+            Item::Holds => (
+                crate::access::Holds::ALL
+                    .iter()
+                    .map(|h| (h.name().to_string(), h.line().to_string()))
+                    .collect(),
+                usize::from(s.holds == crate::access::Holds::TapTwice),
+            ),
             Item::DragAfter => (
                 crate::access::DragAfter::ALL
                     .iter()
@@ -1144,6 +1151,7 @@ impl App {
                 picture: Some(Picture::Drag(s.drag_after.px())),
                 ..choice("How far a finger moves before a tap is a drag")
             },
+            Item::Holds => choice("Delete, Clear, Erase, Remove and a new clip, in Perform"),
             Item::PadsShow => RowView {
                 picture: Some(Picture::Pads(
                     crate::pad_look::example(crate::akai::kit_colour(0), &self.pad_look()).to_vec(),
@@ -1410,6 +1418,7 @@ impl App {
                 let s = &mut self.settings;
                 s.contrast = d.contrast;
                 s.drag_after = d.drag_after;
+                s.holds = d.holds;
             }
             PrefsTab::Projects => {
                 let s = &mut self.settings;
@@ -1657,7 +1666,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_and_text_sets_contrast_and_the_drag_start_and_keeps_them() {
+    fn touch_and_text_sets_contrast_the_drag_start_and_holds_and_keeps_them() {
         // Touch A10: the profile's tab, kept on this MPC.
         let mut app = App::new(44_100, false);
         app.open_tab(View::Prefs);
@@ -1676,19 +1685,25 @@ mod tests {
         app.step_item(drag, 1);
         app.step_item(drag, 1);
         assert_eq!(app.settings.drag_after.px(), 28);
+        let holds = app.prefs_go_to(Item::Holds).expect("a row");
+        app.choose(holds, 1);
+        assert_eq!(app.settings.holds, crate::access::Holds::TapTwice);
         // Kept for the next start.
         let kept = app.app_settings();
         assert_eq!(kept.get_str("contrast"), Some("high"));
         assert_eq!(kept.get_str("drag-after"), Some("28"));
+        assert_eq!(kept.get_str("holds"), Some("tap-twice"));
         let mut next = App::new(44_100, false);
         next.restore(&kept, &mpfree_store::Settings::default());
         assert_eq!(next.settings.contrast, crate::access::Contrast::High);
         assert_eq!(next.settings.drag_after.px(), 28);
-        // Its Reset puts both back.
+        assert_eq!(next.settings.holds, crate::access::Holds::TapTwice);
+        // Its Reset puts them back.
         app.prefs_reset();
         app.prefs_reset();
         assert_eq!(app.settings.contrast, crate::access::Contrast::Theme);
         assert_eq!(app.settings.drag_after.px(), 12);
+        assert_eq!(app.settings.holds, crate::access::Holds::Hold);
     }
 
     /// Screen and lights' rows change the settings, and the pads' look

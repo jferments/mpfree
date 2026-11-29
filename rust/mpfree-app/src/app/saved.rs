@@ -135,6 +135,7 @@ impl App {
         out.set_str("hints", s.hints.key());
         out.set_str("contrast", s.contrast.key());
         out.set_str("drag-after", &s.drag_after.key());
+        out.set_str("holds", s.holds.key());
         if s.hints_seen != crate::hints::Seen::default() {
             out.set_str("hints-seen", &s.hints_seen.text());
         }
@@ -400,6 +401,9 @@ impl App {
                     .is_some(),
                 "drag-after" => crate::access::DragAfter::parse(v)
                     .map(|d| s.drag_after = d)
+                    .is_some(),
+                "holds" => crate::access::Holds::parse(v)
+                    .map(|h| s.holds = h)
                     .is_some(),
                 // Prefs redesign 3's switch, before the four ways: On was
                 // Persistent, Off is Off.
