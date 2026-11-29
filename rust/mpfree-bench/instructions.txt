@@ -206,7 +206,7 @@
 713542	Sampler x16 held, vowel
 501519	Sampler x4 held, 4 layers each
 469791	Sampler, 16 long pads from memory
-685645	Sampler, 16 long pads from the stick
+707364	Sampler, 16 long pads from the stick
 1430435	Sampler, 20 pads
 2083227	Sampler, 20 pads + master grains
 448674	Sampler, 4 Stretch pads at half speed

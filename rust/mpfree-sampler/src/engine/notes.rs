@@ -1489,13 +1489,8 @@ impl Engine {
             let looping = v
                 .looping
                 .then_some((v.loop_start.max(0) as u64, v.loop_end.max(0) as u64));
-            let read = if s.top * ONE as f64 > CLEAN_ABOVE as f64 {
-                StreamRead::Sinc8
-            } else {
-                StreamRead::Near
-            };
             let (from, to) = (start_frame.max(0) as u64, end.max(0) as u64);
-            if v.stream.start(s.source, from, looping, to, s.top, read) {
+            if v.stream.start(s.source, from, looping, to, s.top) {
                 v.data = None;
             }
         }

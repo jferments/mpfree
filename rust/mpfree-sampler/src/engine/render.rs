@@ -1268,12 +1268,44 @@ pub(super) fn render_voice_stream<const FOLLOW: bool>(
     let top = v.stream.top;
     let n = left.len().min(right.len());
     let mut buf = [0.0f32; 2 * STREAM_CHUNK];
+    let mut old = [0.0f32; 2 * STREAM_CHUNK];
     let mut done = 0;
     while done < n && v.active {
         let m = (n - done).min(STREAM_CHUNK);
         let seen = v.step;
         let speed = (seen as f64 / ONE as f64).min(top);
-        k.read_ahead(speed, &mut buf[..2 * m]);
+        // The read its step calls for, as from memory: past two semitones
+        // up the band-limited one, for the rest of its life; at its
+        // sound's own speed on a whole frame the frames themselves; else
+        // the pads' 8-point read. A change of read fades in.
+        if seen > v.bl_above.0 {
+            v.bl = true;
+        }
+        let now = if v.bl {
+            Heard::Band
+        } else if speed == 1.0 && k.on_frame() {
+            Heard::Exact
+        } else {
+            Heard::Near
+        };
+        hear(v, now);
+        let read = |h: Heard| match h {
+            Heard::Band => StreamRead::Sinc8,
+            Heard::Exact | Heard::Near => StreamRead::Near,
+        };
+        k.read_ahead_as(read(now), speed, &mut buf[..2 * m]);
+        let xf = v.xf_left;
+        if xf > 0 {
+            // The read it heard before, under the new one: for the frames
+            // themselves, the band-limited read (exact on a whole frame,
+            // as they are), else the 8-point read.
+            let was = match v.xf_from {
+                Heard::Exact => StreamRead::Sinc8,
+                Heard::Near | Heard::Band => StreamRead::Near,
+            };
+            k.read_ahead_as(was, speed, &mut old[..2 * m]);
+            fade_reads(&mut buf[..2 * m], &old[..2 * m], xf);
+        }
         let mut used = m;
         // A chunk read straight through, all of it inside the region and
         // clear of its fades, needs no look at each frame's place: the
@@ -1297,7 +1329,8 @@ pub(super) fn render_voice_stream<const FOLLOW: bool>(
                     break;
                 }
             }
-            k.move_on(used, speed);
+            move_on(&mut k, v, used, seen, speed, top);
+            v.xf_left = xf.saturating_sub(used as u16);
             done += used;
             continue;
         }
@@ -1331,7 +1364,8 @@ pub(super) fn render_voice_stream<const FOLLOW: bool>(
                 break;
             }
         }
-        k.move_on(used, speed);
+        move_on(&mut k, v, used, seen, speed, top);
+        v.xf_left = xf.saturating_sub(used as u16);
         done += used;
     }
     v.stream.cursor = Some(k);
@@ -1339,6 +1373,35 @@ pub(super) fn render_voice_stream<const FOLLOW: bool>(
         v.stream.on = false;
     }
     done
+}
+
+/// Moves a streamed voice's cursor on past the `used` frames of a chunk
+/// read at `speed` (step `seen`): as a voice from memory moves, whose step
+/// changed on the last frame (in [`finish`]) moves on from that frame by
+/// the new step, so the two stay on the same place.
+#[inline]
+fn move_on(k: &mut Cursor, v: &Voice, used: usize, seen: i64, speed: f64, top: f64) {
+    if v.step != seen && used > 0 {
+        k.move_on(used - 1, speed);
+        k.move_on(1, (v.step as f64 / ONE as f64).min(top));
+    } else {
+        k.move_on(used, speed);
+    }
+}
+
+/// A streamed voice's chunk `new` (stereo, interleaved) with the read it
+/// heard before faded under it: frame `j` takes `old` by `(xf - j) /`
+/// [`XF_FRAMES`], as [`faded`] does a frame from memory, until the fade
+/// is done.
+fn fade_reads(new: &mut [f32], old: &[f32], xf: u16) {
+    for (j, (n, o)) in new.chunks_exact_mut(2).zip(old.chunks_exact(2)).enumerate() {
+        let Some(left) = xf.checked_sub(j as u16).filter(|&x| x > 0) else {
+            break;
+        };
+        let g = f32::from(left) * (1.0 / f32::from(XF_FRAMES));
+        n[0] += (o[0] - n[0]) * g;
+        n[1] += (o[1] - n[1]) * g;
+    }
 }
 
 /// The voice went round its loop (or turned at an end of a ping-pong

@@ -513,7 +513,6 @@ impl VoiceStream {
         looping: Option<(u64, u64)>,
         end: u64,
         top: f64,
-        read: StreamRead,
     ) -> bool {
         let Some(k) = self.cursor.as_deref_mut() else {
             self.on = false;
@@ -523,7 +522,10 @@ impl VoiceStream {
         k.seek(frame);
         k.set_loop(looping);
         k.set_end(Some(end));
-        k.set_read(read);
+        // Gathered for the widest read it may take, the band-limited one:
+        // the voice reads with the one its step calls for
+        // ([`render_voice_stream`]), as a voice from memory does.
+        k.set_read(StreamRead::Sinc8);
         self.top = top.clamp(f64::MIN_POSITIVE, MAX_STREAM_SPEED);
         self.on = true;
         true

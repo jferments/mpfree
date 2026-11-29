@@ -385,6 +385,81 @@ fn a_slice_and_a_keygroup_from_the_stick_play_what_they_play_from_memory() {
     assert_eq!(e.stats().stream_missed, 0, "held in memory, never late");
 }
 
+/// The largest step between neighbouring frames of one channel of `x`
+/// (interleaved stereo).
+fn largest_step(x: &[f32]) -> f32 {
+    x.chunks_exact(2)
+        .zip(x.chunks_exact(2).skip(1))
+        .map(|(a, b)| (b[0] - a[0]).abs().max((b[1] - a[1]).abs()))
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_pitch_that_moves_changes_read_as_from_memory_and_fades_between() {
+    // A vibrato three semitones either way: the voice starts on the
+    // frames themselves, moves onto the 8-point read, and past two
+    // semitones up onto the band-limited one for good, fading each time.
+    let data = sound(60_000, 7);
+    let s = Source::new("long", RATE, 2, data.clone()).unwrap();
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    let mut pad = Pad::new("vibrato", Layer::new(Region::whole(&s)));
+    pad.lfo = PadLfo {
+        shape: LfoShape::Sine,
+        rate_hz: 3.0,
+        target: LfoTarget::Pitch,
+        depth: 0.25,
+        ..PadLfo::default()
+    };
+    p.set_pad(0, Some(pad), None).unwrap();
+    let make = |streamed: bool| {
+        let mut view = EngineView::build(&p, RATE);
+        if streamed {
+            let l = StreamLayer {
+                source: source(0),
+                top: (3.0f64 / 12.0).exp2() * 1.01,
+            };
+            assert!(view.set_stream(0, 0, Some(l)));
+        }
+        let mut e = Engine::new(RATE, 8);
+        e.set_view(view);
+        if streamed {
+            e.enable_streams();
+        }
+        e
+    };
+    let events = |b: usize| match b {
+        1 => vec![(
+            20,
+            Event::NoteOn {
+                pad: 0,
+                velocity: 100,
+            },
+        )],
+        _ => Vec::new(),
+    };
+    let mut rig = memory_rig(&data);
+    let mem = perform_with(&mut make(false), None, 300, events);
+    let stick = perform_with(&mut make(true), Some(&mut rig), 300, events);
+    assert!(mem[0].iter().any(|x| x.abs() > 0.05), "it plays");
+    // On the 8-point read a little past its sound's speed, the stick's
+    // read widens its cut with the speed and memory's doesn't: the same
+    // within 1e-3. On the band-limited read, for good from about 2,000
+    // frames in, the same within rounding.
+    let all = worst(&mem[0], &stick[0]);
+    assert!(all < 1e-3, "as from memory: {all}");
+    let late = 4_096 * 2;
+    let band = worst(&mem[0][late..], &stick[0][late..]);
+    assert!(band < 1e-6, "on the band-limited read: {band}");
+    // Each change of read fades in, as from memory: no step between
+    // neighbouring frames bigger than memory's.
+    let (a, b) = (largest_step(&mem[0]), largest_step(&stick[0]));
+    assert!(
+        b <= a * 1.01,
+        "no step bigger than memory's: {b} against {a}"
+    );
+}
+
 #[test]
 fn the_stick_late_plays_silence_counted_never_wrong_sound() {
     let data = sound(120_000, 5);
