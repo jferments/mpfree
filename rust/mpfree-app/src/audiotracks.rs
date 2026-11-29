@@ -671,6 +671,9 @@ pub struct TrackHost {
     cell_sound: Option<CellSound>,
     /// The frame the last period ended on, for a ringing clip's playhead.
     frame_now: u64,
+    /// The frames of the last period, for the player's end when it is
+    /// shared ([`TrackHost::player_end`]).
+    period_frames: u32,
     /// The recordings the project opened last listed, with the take each
     /// was ("take 4"), for a clip whose audio is missing.
     opened: Vec<(RecId, String)>,
@@ -762,6 +765,7 @@ impl TrackHost {
             waits_looked: 0,
             cell_sound: None,
             frame_now: 0,
+            period_frames: 0,
             opened: Vec::new(),
             time_sig: mpfree_transport::time::Meter::default(),
             loops: LoopPlayer::new(),
@@ -1630,6 +1634,30 @@ impl TrackHost {
         self.host.tracks.fresh_rec().0
     }
 
+    /// Share the stream player with the sound loop (sampler plan step 22:
+    /// one player, coordinator and cache budget for the audio tracks and
+    /// the sampler's long sounds; `AudioTracks::share_player`). Shared, the
+    /// tracks' period no longer begins and ends the player's: the loop calls
+    /// [`TrackHost::player_begin`] before the tracks' period and
+    /// [`TrackHost::player_end`] once every engine has read through it,
+    /// lending it to the other engines between (sampler plan step 22b).
+    pub fn share_player(&mut self, on: bool) {
+        self.host.tracks.share_player(on);
+    }
+
+    /// Begin the player's period (shared: before the tracks' period).
+    /// Nothing without a player. Real-time safe.
+    pub fn player_begin(&mut self) {
+        self.host.tracks.player_begin();
+    }
+
+    /// End the player's period, of the last period's frames (shared: after
+    /// every engine has read through it). Nothing without a player.
+    /// Real-time safe.
+    pub fn player_end(&mut self) {
+        self.host.tracks.player_end(self.period_frames);
+    }
+
     /// [`TrackHost::period`] with the tracks' loops (phase 4b): planned
     /// before the looper ran
     /// ([`TrackHost::plan_loops`]), and each loop's sound in the period by
@@ -1660,6 +1688,7 @@ impl TrackHost {
             self.active = song_on;
         }
         self.frame_now = block.start_frame + u64::from(block.frames);
+        self.period_frames = block.frames.min(PERIOD as u32);
         for f in 0..PERIOD {
             self.input[2 * f] = line.0[f];
             self.input[2 * f + 1] = line.1[f];
