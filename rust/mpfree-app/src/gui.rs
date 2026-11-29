@@ -42154,6 +42154,9 @@ mod tests {
         use mpfree_audiotracks::streaming::{SamplerAnswer, SamplerAsk};
         use mpfree_sampler::model::{Layer, MemoryRule, Pad, Region};
         use mpfree_sampler::wav;
+        use mpfree_sampler_ui::source::{cache_file, SourceView};
+        use mpfree_sampler_ui::wave_tab;
+        use mpfree_sampler_ui::widgets::PadBar;
         let dir = std::env::temp_dir().join(format!("mpfree-pad-stick-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -42172,6 +42175,9 @@ mod tests {
         let (text, sounds) = p.sample.save_part();
         for (f, s) in &sounds {
             std::fs::write(dir.join(f), wav::bytes(s)).unwrap();
+            // Its waveform, saved beside it as a save keeps it.
+            let view = SourceView::analyse(s).to_cache().unwrap();
+            std::fs::write(dir.join(cache_file(s)), view).unwrap();
         }
         // On another page, so nothing shows the sound.
         p.apply(ToUi::Show(View::Play));
@@ -42249,9 +42255,40 @@ mod tests {
         assert!(streams, "plays from the stick");
         // A save elsewhere copies its file: it has no samples to write.
         assert_eq!(p.sample.stick_path(id), Some(dir.join(format!("{id}.wav"))));
-        // Shown on the Sample page, it loads whole first, and closes on the
-        // stick.
+        // Shown on the Sample page, it stays on the stick, drawn from its
+        // saved waveform, and the name card's line says where it plays
+        // from.
         p.apply(ToUi::Show(View::Sample));
+        for _ in 0..5 {
+            p.tick(0.01);
+        }
+        assert_eq!(p.page(), sample_page::PAGE);
+        assert!(!p.sample.project(0).unwrap().source(id).unwrap().loaded());
+        let line = |p: &Player| p.ui.get::<PadBar>(wave_tab::BAR).unwrap().subtitle.clone();
+        assert!(
+            line(&p).ends_with(" · plays from the stick"),
+            "{}",
+            line(&p)
+        );
+        // Its first edit loads it whole, says so and isn't made on the
+        // stick.
+        let region = |p: &Player| {
+            p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+                .region
+                .clone()
+        };
+        let before = region(&p);
+        p.apply(ToUi::SampleQLink(0, 40));
+        p.apply(ToUi::SampleLift);
+        p.tick(0.01);
+        assert_eq!(region(&p), before, "not edited on the stick");
+        assert!(
+            p.told
+                .as_ref()
+                .is_some_and(|t| t.0 == "Loading Break 92 from the stick to edit it"),
+            "{:?}",
+            p.told
+        );
         tick_until(&mut p, |p| {
             p.sample.project(0).unwrap().source(id).unwrap().loaded()
         });
@@ -42274,6 +42311,74 @@ mod tests {
         }
         assert!(closed);
         assert_eq!(p.sample.stick_path(id), None);
+        // In memory now: the line says no more, and edits are made.
+        for _ in 0..5 {
+            p.tick(0.01);
+        }
+        assert!(!line(&p).contains("plays from the stick"), "{}", line(&p));
+        p.apply(ToUi::SampleQLink(0, 40));
+        p.apply(ToUi::SampleLift);
+        assert_ne!(region(&p), before, "edited in memory");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sampler plan step 22c: a sound on the stick with no waveform saved
+    /// beside it can't be drawn from the stick, so the Sample page loads it
+    /// whole to show it.
+    #[test]
+    fn a_sound_on_the_stick_with_no_saved_waveform_loads_whole_to_be_shown() {
+        use mpfree_sampler::model::{Layer, MemoryRule, Pad, Region, Source};
+        use mpfree_sampler::wav;
+        let dir = std::env::temp_dir().join(format!("mpfree-pad-stick-raw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        // A sound the page has never worked out a waveform for.
+        let data = (0..88_200).map(|i| (i as f32 * 0.01).sin() * 0.5).collect();
+        let src = Source::new("Hum", 44_100, 2, data).unwrap();
+        let whole = Region::whole(&src);
+        let kit = p.sample.project_mut(0).unwrap();
+        let id = kit.add_source(src);
+        kit.set_pad(pad, Some(Pad::new("long", Layer::new(whole))), None)
+            .unwrap();
+        kit.set_memory(id, MemoryRule::Stream).unwrap();
+        let (text, sounds) = p.sample.save_part();
+        for (f, s) in &sounds {
+            std::fs::write(dir.join(f), wav::bytes(s)).unwrap();
+        }
+        p.apply(ToUi::Show(View::Play));
+        p.take_actions();
+        p.apply(ToUi::Settings(Settings {
+            pad_streams: true,
+            ..p.settings.clone()
+        }));
+        let (from, at) = (dir.clone(), dir.clone());
+        p.sample.open_part_at(
+            text,
+            Box::new(move |f| std::fs::read(from.join(f)).map_err(|e| e.to_string())),
+            Some(Box::new(move |f| Some(at.join(f)))),
+        );
+        tick_until(&mut p, |p| {
+            events_log(p)
+                .iter()
+                .any(|l| l == "sample: 1 sound left on the stick (Dev, MENU: Pads from the stick)")
+        });
+        assert!(!p.sample.project(0).unwrap().source(id).unwrap().loaded());
+        p.apply(ToUi::Show(View::Sample));
+        for _ in 0..3 {
+            p.tick(0.01);
+        }
+        assert!(
+            p.told
+                .as_ref()
+                .is_some_and(|t| t.0 == "Loading Hum from the stick"),
+            "{:?}",
+            p.told
+        );
+        tick_until(&mut p, |p| {
+            p.sample.project(0).unwrap().source(id).unwrap().loaded()
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

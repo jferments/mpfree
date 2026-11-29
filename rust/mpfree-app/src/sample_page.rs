@@ -743,6 +743,28 @@ pub fn save_export(
 
 /// The warp for a sound kept as whole bars played at `bpm` (none when
 /// not), and what the log line adds for it.
+/// Whether `a` edits the sound shown or reads its samples (a mark moved,
+/// Normalize, Process, a slice exported or put on an audio track), so a
+/// sound on the stick loads whole first. Hearing it, the Sound section's
+/// settings, a typed number and the recorder don't.
+fn edits_the_sound(a: &WaveAction) -> bool {
+    match a {
+        WaveAction::Region { .. }
+        | WaveAction::Normalize { .. }
+        | WaveAction::Process { .. }
+        | WaveAction::Chop(ChopAction::Export { .. } | ChopAction::ToAudio { .. }) => true,
+        WaveAction::Audition { .. }
+        | WaveAction::Play(_)
+        | WaveAction::Ask(_)
+        | WaveAction::StopProcess
+        | WaveAction::Rec(_)
+        | WaveAction::Say(_)
+        | WaveAction::Chop(
+            ChopAction::Audition { .. } | ChopAction::Live { .. } | ChopAction::ToPads { .. },
+        ) => false,
+    }
+}
+
 fn warp_at(bpm: Option<f64>) -> (Option<Warp>, String) {
     let warp = bpm.map(|b| Warp::new((b as f32).clamp(*WARP_BPM.start(), *WARP_BPM.end())));
     let warped = warp
@@ -2672,15 +2694,13 @@ impl SamplePage {
             None => p.pad(self.pad)?,
         };
         let source = p.source(sound.layers.get(layer)?.region.source)?;
-        // A sound left on the stick is edited in memory: it loads whole,
-        // and the page shows it once it has (sampler plan step 22c).
-        if !source.loaded() {
-            let id = source.id();
-            if self.stick.load(id) {
-                self.told
-                    .push(format!("Loading {} from the stick", source.name));
-            }
-            self.start_wholes();
+        // A sound left on the stick is shown from the waveform saved with
+        // the project, and stays there until it is edited
+        // ([`SamplePage::act`]). With none saved, it loads whole to be
+        // drawn, and the page shows it once it has (sampler plan step 22c).
+        if !source.loaded() && self.sources.ready(source.id()).is_none() {
+            let (id, name) = (source.id(), source.name.clone());
+            self.load_from_stick(id, &name, "");
             return None;
         }
         let view = self.sources.get(source);
@@ -4577,6 +4597,16 @@ impl SamplePage {
 
     fn act(&mut self, ui: &mut Ui, mut a: WaveAction, out: &mut Vec<FromUi>) {
         self.seat_grains(&mut a);
+        // A sound on the stick is edited in memory (sampler plan step 22c):
+        // the first edit loads it whole and is said, not made; the page
+        // shows it in memory once it has, and edits go on from there.
+        if edits_the_sound(&a) {
+            if let Some((id, name)) = self.shown_on_stick() {
+                self.load_from_stick(id, &name, " to edit it");
+                self.refresh(ui);
+                return;
+            }
+        }
         // A take kept on the page: its edits go to the take.
         let a = match self.shown_take() {
             Some(i) => match self.act_take(ui, i, a, out) {
@@ -7770,12 +7800,12 @@ impl SamplePage {
         self.poll_auto(ui, showing);
         self.poll_process(ui, showing);
         self.poll_open(ui);
-        self.poll_wholes();
+        let whole = self.poll_wholes();
         self.poll_kit(ui);
         self.poll_load(ui);
-        // A sound's view came in from the worker: the page shows it (now,
-        // or when it is next shown).
-        if self.sources.take_done() {
+        // A sound's view came in from the worker, or a sound from the stick
+        // came in whole: the page shows it (now, or when it is next shown).
+        if self.sources.take_done() || whole {
             if showing && self.state.is_some() {
                 self.refresh(ui);
             } else {
@@ -8739,8 +8769,10 @@ impl SamplePage {
     }
 
     /// Sounds left on the stick that came in whole take their place in
-    /// every kit (and its undo), which gets a new view.
-    fn poll_wholes(&mut self) {
+    /// every kit (and its undo), which gets a new view. True when one did,
+    /// for the page to show it in memory.
+    fn poll_wholes(&mut self) -> bool {
+        let mut came = false;
         while let Ok((on, r)) = self.wholes.1.try_recv() {
             match r {
                 Ok(whole) if whole.id() == on.id => {
@@ -8754,7 +8786,7 @@ impl SamplePage {
                         }
                     }
                     self.stick.loaded(on.id);
-                    self.stale = true;
+                    came = true;
                     if let Some(name) = name {
                         self.lines
                             .push(format!("sample: {name} is in memory now, from the stick"));
@@ -8769,6 +8801,7 @@ impl SamplePage {
                 )),
             }
         }
+        came
     }
 
     /// Kit `kit`'s view found no room on its way: build it again next time.
@@ -9949,6 +9982,28 @@ impl SamplePage {
             }
             Err(e) => self.lines.push(format!("sample: {what} not kept ({e:?})")),
         }
+    }
+
+    /// The sound the Wave page shows, when it plays from the stick with
+    /// none of its samples in memory: its id and name.
+    fn shown_on_stick(&self) -> Option<(SourceId, String)> {
+        let p = self.projects.get(self.kit)?;
+        let sound = match self.shown_take() {
+            Some(i) => p.take(i)?,
+            None => p.pad(self.pad)?,
+        };
+        let s = p.source(sound.layers.get(self.layer())?.region.source)?;
+        (!s.loaded()).then(|| (s.id(), s.name.clone()))
+    }
+
+    /// Loads sound `id` (`name`) whole from the stick, once, saying so with
+    /// `why` after it ("Loading Break from the stick to edit it").
+    fn load_from_stick(&mut self, id: SourceId, name: &str, why: &str) {
+        if self.stick.load(id) {
+            self.told
+                .push(format!("Loading {name} from the stick{why}"));
+        }
+        self.start_wholes();
     }
 
     fn has_sound(&self, pad: usize) -> bool {
