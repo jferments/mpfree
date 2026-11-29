@@ -733,8 +733,9 @@ pub struct AudioBlock {
 }
 
 /// A button on a region's Edit card ([`CardButton`]): `name`, and under
-/// it its line; faint when it can't run (and isn't running); a line
-/// filling along its foot while it runs.
+/// it its line in up to two rows (touch A9: 14 px, so a long line
+/// wraps); faint when it can't run (and isn't running); a line filling
+/// along its foot while it runs.
 fn paint_card_button(cx: &mut PaintCx, b: Rect, name: &str, k: &CardButton) {
     let t = cx.theme.clone();
     cx.canvas.fill_round_rect(b, t.round(8), t.raised);
@@ -746,22 +747,25 @@ fn paint_card_button(cx: &mut PaintCx, b: Rect, name: &str, k: &CardButton) {
     };
     cx.text(
         FontId::Bold,
-        t.size_small - 1.0,
-        Rect::new(b.x + 12, b.y + 9, b.w - 24, 22),
+        SIZE_FLOOR,
+        Rect::new(b.x + 12, b.y + 8, b.w - 24, 20),
         Align::Left,
         ink,
         name,
     );
-    cx.text(
-        FontId::Sans,
-        t.size_small - 3.0,
-        Rect::new(b.x + 12, b.y + 34, b.w - 24, 20),
-        Align::Left,
-        words,
-        &k.line,
-    );
+    let rows = crate::clip_tools::wrap(cx, &k.line, SIZE_FLOOR, b.w - 24);
+    for (i, row) in rows.iter().take(2).enumerate() {
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            Rect::new(b.x + 12, b.y + 30 + i as i32 * 18, b.w - 24, 18),
+            Align::Left,
+            words,
+            row,
+        );
+    }
     if let Some(done) = k.progress {
-        let bar = Rect::new(b.x + 12, b.bottom() - 10, b.w - 24, 3);
+        let bar = Rect::new(b.x + 12, b.bottom() - 7, b.w - 24, 3);
         cx.canvas.fill_rect(bar, t.surface);
         let w = (bar.w as f32 * done.clamp(0.0, 1.0)).round() as i32;
         cx.canvas

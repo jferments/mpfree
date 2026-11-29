@@ -1872,7 +1872,7 @@ fn paint_tempo(cx: &mut PaintCx, c: &TempoChip, x: i32, right: i32, h: Rect) -> 
     let ww = if c.words.is_empty() {
         0
     } else {
-        cx.measure(FontId::Sans, 12.5, &c.words)
+        cx.measure(FontId::Sans, SIZE_FLOOR, &c.words)
     };
     let base = 14 + lw + 8 + fw + 14;
     let with_words = base + 8 + ww;
@@ -1913,7 +1913,7 @@ fn paint_tempo(cx: &mut PaintCx, c: &TempoChip, x: i32, right: i32, h: Rect) -> 
         };
         cx.text(
             FontId::Sans,
-            12.5,
+            SIZE_FLOOR,
             Rect::new(at, chip.y, ww + 2, chip.h),
             Align::Left,
             t.readable(ink, t.raised),
