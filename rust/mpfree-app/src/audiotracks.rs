@@ -749,6 +749,12 @@ impl TrackHost {
         self.host.own_device(lease);
     }
 
+    /// Takes record on the SD card now (a scripted run that needs sd-card
+    /// starts its steps then, script.rs). Does not allocate.
+    pub fn records_on_card(&self) -> bool {
+        self.host.records_on_card()
+    }
+
     /// What System status's Storage says about the drives (the SD card
     /// plan's B2c): the tracks whose takes wait for a part from the SD
     /// card that came out, what uses the card now, the tracks armed, and

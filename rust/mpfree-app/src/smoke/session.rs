@@ -2988,6 +2988,7 @@ impl Session {
             FromUi::OpenAudio(a) => self.tracks.open(*a),
             FromUi::AudioFiles(dir) => self.tracks.record_to(dir),
             FromUi::AudioDrive(lease) => self.tracks.own_drive(lease),
+            FromUi::AudioJoin(mark, places) => self.tracks.join_card(mark, places),
             FromUi::CardUse => self.out.show(ToUi::CardUse(self.tracks.card_use())),
             FromUi::StorageAsk => self
                 .out

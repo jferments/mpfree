@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D3: the whole app streaming on the stick. STATE-CHANGING: the stick's partition 4 only, in its own folder.
+"""D3: the whole app streaming on the stick, or with --sd-card on the SD card. STATE-CHANGING: the stick's partition 4 in its own folder (and with --sd-card the card's MPFree folder).
 
 The disk streaming plan's device session D3 (docs/dev/design/disk-streaming.md#d3-the-app-streaming-on-the-stick):
 mpfree itself plays the stream test's workflows (tools/mpc-one/streamtest/workflows/*.mpw) on the test build, as
@@ -9,6 +9,12 @@ layer on ("Audio tracks from their files", for that run only). Like the other ho
 test build: it uses the newest ~/mpfree-work/kexec-stick-* or creator-stick-* folder's known_hosts, so Akai's
 system (a different host key) is refused before anything runs. It asks for Enter twice; everything else runs by
 itself.
+
+Without --sd-card it plays the workflows that don't need the SD card, and those leave it alone: their mpfree
+never asks for the card's write window (script.rs, SD_CARD), so their takes go to partition 4. With --sd-card it
+plays only the workflows that say `needs sd-card` (card-takes.mpw, the SD card round's B2 checks): their takes
+record on the card, in its MPFree folder, through the write window the pad player uses (it checks the card
+before it opens it and closes it cleanly). sd-card-round.py runs it both ways.
 
   1. Workstation, read-only: checks that the program
      (rust/target/armv7-unknown-linux-gnueabihf/release/mpfree, built from the same commit as the workflows) is a
@@ -20,7 +26,9 @@ itself.
   3. Test build RAM: copies the program and the workflows to /run/mpfree-streamtest and checks every hash. Then
      it stops our own pad player and log display (mpfree-test-app and mpfree-test-screen, RAM state only; Akai's
      services are never touched), because the workflows' mpfree needs the screen, the pads and the sound card;
-     whichever was running starts again at the end, also when a run fails or you stop it.
+     whichever was running starts again at the end, also when a run fails or you stop it. Each SD card window
+     the pad player held is asked to close, as the pad player asks, and the run waits for it (host_app_mpc.py
+     CARD_LET_GO), so no window is open when the workflows start.
   4. Every workflow, one after the other: `mpfree play --script WORKFLOW --kits /run/mpfree-kits/kits.bin
      --data /run/mpfree-data/mpfree-streamtest/data-NAME --gain-db -12`. Each plays its steps by itself, says
      each step and every 30 s its totals in its log (the audio tracks' line counts what played from the files and
@@ -35,13 +43,18 @@ What it changes:
     deleted after each workflow, at the end, after an error and on Ctrl-C; one a cut-off run left is deleted
     before the first workflow. Nothing else on partition 4 (your projects, settings, library and backup) is
     opened: each run's mpfree has its own data folder.
-  - Nothing here writes to the eMMC (the test build cannot see it), the U-Boot environment or the SD card.
+  - Without --sd-card, nothing here writes to the SD card. With --sd-card, the card's MPFree folder only, through
+    the write window: each take the workflows record, in MPFree/.work/audiotracks while it records (about 50 MB
+    for card-takes), and the card's marker file MPFree/.mpfree-card (made once, if missing). Their takes stay on
+    the card: the pad player's next start keeps them in MPFree/Recordings, where the Browser or a computer can
+    delete them. Undo: delete MPFree/.work, MPFree/Recordings and MPFree/.mpfree-card on a computer.
+  - Nothing here writes to the eMMC (the test build cannot see it) or the U-Boot environment.
 
 To go back after a cut (power off or the stick pulled mid-run): run this again (it deletes the folder first), or
 switch the MPC off with its power switch, take out the stick, wait 10 s and switch it on: the folder then stays
 on the stick until the next run.
 
-MPFREE_STREAMTEST_ONLY=NAME,NAME plays only those workflows.
+MPFREE_STREAMTEST_ONLY=NAME,NAME plays only those workflows (of the ones the mode plays).
 """
 import argparse
 import importlib.util
@@ -67,6 +80,36 @@ NEED_KIB = 4 << 20
 RUN_TIMEOUT = 1200
 LISTEN = ("Did anything click, drop out, stick or sound wrong while they played? Name the workflow and the "
           "part the terminal showed (or just press Enter if nothing did).")
+# The SD card round's person question about Eject card (card-out-feel).
+LISTEN_CARD = ("When the card went (Eject card, while the eight tracks recorded), did any track click, stop or go "
+               "out of time? (Or just press Enter if nothing did.)")
+
+
+def needs_card(path):
+    """Whether a workflow says `needs sd-card` (script.rs SD_CARD)."""
+    with open(path, errors="replace") as fh:
+        for raw in fh:
+            words = raw.split("#", 1)[0].strip()
+            if words.startswith("needs ") and "sd-card" in [n.strip() for n in words[6:].split(",")]:
+                return True
+    return False
+
+
+def chosen(folder, only, card):
+    """The workflows this mode plays: those that need the SD card with --sd-card, the others without; of them,
+    only those MPFREE_STREAMTEST_ONLY names. Says which the mode leaves out."""
+    names = sorted(f[:-4] for f in os.listdir(folder) if f.endswith(".mpw")) if os.path.isdir(folder) else []
+    missing = [n for n in only if n not in names]
+    if missing:
+        raise Stop("MPFREE_STREAMTEST_ONLY names no workflow called " + ", ".join(missing))
+    mine = [n for n in names if needs_card(os.path.join(folder, f"{n}.mpw")) == card]
+    others = [n for n in only if n in names and n not in mine]
+    if others:
+        raise Stop(("without --sd-card, these need the SD card: " if not card else
+                    "with --sd-card, these don't need the SD card: ") + ", ".join(others))
+    if not mine:
+        raise Stop(f"no workflow in {folder} " + ("needs the SD card" if card else "plays without the SD card"))
+    return [n for n in mine if n in only] if only else mine
 
 # Every remote script starts with R='' (an empty root prefix). Only the tests' fake ssh changes it.
 # Read-only: partition 4 as the workflows need it: mounted at /run/mpfree-data, ext4, read-write, partition 4 of
@@ -164,21 +207,34 @@ def main(argv):
     p.add_argument("--program", default=app.PROGRAM_BUILT)
     p.add_argument("--workflows", default=WORKFLOWS)
     p.add_argument("--report")
+    p.add_argument("--sd-card", action="store_true",
+                   help="play only the workflows that need the SD card: their takes record in its MPFree folder")
     args = p.parse_args(argv)
     only = [n for n in os.environ.get("MPFREE_STREAMTEST_ONLY", "").split(",") if n]
     if os.environ.get("MPFREE_ACCEPT_STREAMTEST") != "YES":
         raise Stop("opt-in required (copies mpfree and the workflows into the test build's RAM and plays them "
-                   "with their data on the stick's partition 4, in its own folder, deleted after): "
-                   "MPFREE_ACCEPT_STREAMTEST=YES python3 tools/mpc-one/host_streamtest_mpc.py")
+                   "with their data on the stick's partition 4, in its own folder, deleted after"
+                   + ("; their takes record in the SD card's MPFree folder" if args.sd_card else "") + "): "
+                   "MPFREE_ACCEPT_STREAMTEST=YES python3 tools/mpc-one/host_streamtest_mpc.py"
+                   + (" --sd-card" if args.sd_card else ""))
     if not app.TESTING and not app.ROUND and not sys.stdin.isatty():
         raise Stop("run this from a terminal: it asks for Enter before the copy and before the workflows")
     out = kexec.Out(args.report)
-    out.say("MPFree stream test (D3) on the test build (changes RAM, and partition 4 in its own folder only)")
+    if args.sd_card:
+        out.say("MPFree stream test on the SD card on the test build (changes RAM, partition 4 in its own folder, "
+                "and the SD card's MPFree folder through its write window)")
+    else:
+        out.say("MPFree stream test (D3) on the test build (changes RAM, and partition 4 in its own folder only)")
     total = 4
 
     out.say(f"\n[1/{total}] Workstation checks (read-only)")
     program, digest = devtest.check_program(out, args.program)
-    listed = devtest.workflows(out, os.path.realpath(args.workflows), only)
+    folder_w = os.path.realpath(args.workflows)
+    if os.path.isdir(folder_w):
+        mode_only = chosen(folder_w, only, args.sd_card)
+    else:
+        mode_only = only
+    listed = devtest.workflows(out, folder_w, mode_only)
     folder = kexec.newest_build(os.path.realpath(args.work))
     out.say(f"  test build: {folder}")
     releases = app.test_build_releases(folder)
@@ -243,6 +299,13 @@ def main(argv):
         for line in text.strip().splitlines():
             out.say(f"  {line}")
         out.say("  (mpfree needs the screen, pads and sound; whichever was running starts again at the end)")
+        # The pad player held the SD card open for its takes (B2c): its window closes before any workflow plays.
+        rc, text = mpc.run(kexec.fill(app.CARD_LET_GO, WAIT=str(app.CARD_LET_GO_S)), test=True)
+        for line in text.strip().splitlines():
+            if not line.startswith("pad player: "):
+                out.say(f"  {line}")
+        if rc != 0:
+            raise Stop("the SD card's windows didn't close (above); no workflow was played")
 
         minutes = sum(s for _, _, _, s in listed) / 60 + len(listed) * 0.5
         out.say(f"\n[4/{total}] The workflows, one after the other, with their data on the stick")
@@ -258,7 +321,7 @@ def main(argv):
             if not cleared:
                 raise Stop(f"{name}'s data folder could not be deleted; the next workflows are left out")
         out.say("")
-        app.note(out, LISTEN)
+        app.note(out, LISTEN_CARD if args.sd_card else LISTEN)
         result = 0 if not failed else 1
     except (Stop, KeyboardInterrupt) as err:
         out.say(f"\nSTOP: {str(err) or 'interrupted (Ctrl-C)'}")
@@ -277,7 +340,7 @@ def main(argv):
         out.say(f"  {text.strip() or f'no answer, exit code {rc}'} (started again)")
     if failed:
         out.say("\nFAILED: " + ", ".join(failed))
-    out.say(f"\nRESULT: {played} workflows played" + ("." if result == 0 else ", stopped early or with failures (above)."))
+    out.say(f"\nRESULT: {played} workflow{'' if played == 1 else 's'} played" + ("." if result == 0 else ", stopped early or with failures (above)."))
     out.say("NEXT: python3 tools/mpc-one/devtest_report.py with this report reads each part's numbers. Then")
     out.say("switch the MPC off with its power switch, take out the stick, wait 10 s, switch it on, and run the")
     out.say("boot-map block to confirm nothing on the eMMC changed.")

@@ -28,6 +28,7 @@ title A beat from scratch           the workflow's name in reports
 covers rec-arm, step-pads           the device checks it stands in for
 needs demo-songs                    the three demo songs in the run's library first
 needs stream-audio                  takes play from their files for this run (the stick test D3)
+needs sd-card                       takes record on the SD card; the steps start once they do
 wait 1.5                            seconds
 tap header tab Sequencer            widget, id, then the label exactly as the page has it
 button PLAY                         a hardware button by the mapper's name
@@ -131,6 +132,8 @@ The other device checks are left out of a hands-off round unless an owner names 
 4. The device round plays every file in the folder. `MPFREE_DEVTEST_ONLY=NAME` plays just one.
 
 A workflow for the stick test D3 goes in `tools/mpc-one/streamtest/workflows/` instead, says `needs stream-audio` (its takes record to files and play from them, for that run only), and is listed in `stream_workflows!`. CI plays it in a session that streams, with every wait over 1 s played as 1 s; `MPFREE_SCRIPT` does the same for a file that needs stream-audio. The device round's workflows never need it: their data folders are in RAM.
+
+**The SD card.** A scripted run leaves the SD card's write window alone (`Slot::read_only`): its takes go to its data folder, and a card in the slot opens read-only, for browsing. Only a workflow that says `needs sd-card` asks for the write window, as the pad player does; its steps start once its takes record on the card (it waits up to 5 minutes for the window's check, `script::CARD_WAIT_S`, and fails the run if they don't). `card-takes.mpw` is the one today (the SD card round's B2 checks 1 and 4). `host_streamtest_mpc.py --sd-card` plays only the workflows that need the card, and without `--sd-card` only the others. In CI the smoke session plays it against a stand-in for the stick's two windows, a folder as the card, at the real pace.
 
 ## What comes next
 

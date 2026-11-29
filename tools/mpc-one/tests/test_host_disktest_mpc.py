@@ -51,6 +51,10 @@ if [ -n "$FAKE_VM_CHANGE" ]; then echo 33554432 > "$FAKE_ROOT/proc/sys/vm/dirty_
 echo "free before: 900.0 MiB on /run/mpfree-data"
 echo "  write: 1488 ops, p50 0.10 ms, p99 31.00 ms, max 412.00 ms; over 50/100/250/500 ms: 9/4/1/0"
 echo "free after: 900.0 MiB (the folder is deleted)"
+case "$*" in *--sd-card-pull*)
+  echo "PULL-NOW: YOUR TURN: pull the SD card out of the MPC's slot now."
+  echo "PULL-RESULT: the reads failed first, 40 ms before the window said so; back with the same 4490 files" ;;
+esac
 exit "$FAKE_DISKTEST_RC"
 '''
 
@@ -458,6 +462,25 @@ class DiskTestTests(unittest.TestCase):
         self.assertIn("MPFREE_ACCEPT_DISKTEST=YES python3 tools/mpc-one/host_disktest_mpc.py --sd-card", res.stdout)
         self.assertEqual(len(self.lines("disktest: ")), 1)
 
+    def test_sd_card_has_the_pad_player_let_go_of_the_card_first_and_starts_it_again(self):
+        # The pad player runs (setUp) and holds the card's write window open for its takes (B2c).
+        os.makedirs(f"{self.root}/run/mpfree-app", exist_ok=True)
+        res = self.run_helper(extra=["--sd-card"], FAKE_WINDOW="1")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        for text in ("the pad player lets go of the SD card first", "pad player: was active, now inactive",
+                     "SD card windows: none open (waited 2 s)", "pad player: active (started again)"):
+            self.assertIn(text, res.stdout)
+        # Asked to close as the pad player asks; the window removes the file itself.
+        self.assertTrue(os.path.exists(f"{self.root}/run/mpfree-app/sd-card-write.close"))
+        with open(self.log) as fh:
+            log = fh.read()
+        self.assertLess(log.index("systemctl: stop mpfree-test-app.service"), log.index("disktest: "))
+        self.assertLess(log.index("disktest: "), log.index("systemctl: start mpfree-test-app.service"))
+        # A failed run starts it again too.
+        res = self.run_helper(extra=["--sd-card"], FAKE_DISKTEST_RC="1")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("pad player: active (started again)", res.stdout)
+
     def test_repair_card_asks_the_sd_card_test_for_a_repair_in_the_mpc(self):
         res = self.run_helper(extra=["--sd-card", "--repair-card"])
         self.assertEqual(res.returncode, 0, res.stdout)
@@ -471,6 +494,36 @@ class DiskTestTests(unittest.TestCase):
             self.assertEqual(res.returncode, 1, res.stdout)
             self.assertIn("--repair-card goes with --sd-card", res.stdout)
         self.assertEqual(len(self.lines("disktest: ")), 1)
+
+    def test_sd_card_pull_reads_the_card_read_only_and_waits_for_the_pull(self):
+        os.makedirs(f"{self.root}/run/mpfree-app", exist_ok=True)
+        res = self.run_helper(extra=["--sd-card-pull"], MPFREE_ACCEPT_DISKTEST="READ-ONLY", FAKE_WINDOW="1")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        for text in ("MPFree SD card pull on the test build", "nothing is written to the card or the stick",
+                     "the pad player lets go of the SD card first", "SD card windows: none open",
+                     "When it says PULL-NOW, pull the SD card out; when it says PULL-BACK, put it back.",
+                     "  PULL-RESULT: the reads failed first, 40 ms before the window said so",
+                     "the SD card windows' own logs (read-only):", "pad player: active (started again)",
+                     "RESULT: the SD card was pulled and put back while read-only (above); nothing was written."):
+            self.assertIn(text, res.stdout)
+        self.assertEqual(self.lines("disktest: "), ["[--sd-card-pull --card-wait 120]"])
+        # Refused or failed: said, and the pad player starts again.
+        res = self.run_helper(extra=["--sd-card-pull"], FAKE_DISKTEST_RC="3")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("the SD card pull refused (reason above); nothing was written", res.stdout)
+        res = self.run_helper(extra=["--sd-card-pull"], FAKE_DISKTEST_RC="1")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("mpfree-disktest --sd-card-pull ended with exit code 1 (reason above); it writes nothing",
+                      res.stdout)
+        self.assertIn("pad player: active (started again)", res.stdout)
+        # It needs the opt-in, and is a run of its own.
+        res = self.run_helper(extra=["--sd-card-pull"], MPFREE_ACCEPT_DISKTEST="")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("MPFREE_ACCEPT_DISKTEST=READ-ONLY python3 tools/mpc-one/host_disktest_mpc.py --sd-card-pull",
+                      res.stdout)
+        res = self.run_helper(extra=["--sd-card-pull", "--sd-card"])
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(len(self.lines("disktest: ")), 3)
 
     def test_a_refused_or_failed_sd_card_run_says_so(self):
         res = self.run_helper(extra=["--sd-card"], FAKE_DISKTEST_RC="3")
