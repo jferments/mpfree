@@ -76,6 +76,21 @@ pub struct ViewLayer {
     /// use: built with the view, so a hit only reads them. Empty when
     /// none has any or it isn't sliced.
     pub(super) slice_sets: Vec<ViewSlice>,
+    /// It plays from the stream layer's source instead of from memory
+    /// ([`EngineView::set_stream`], sampler plan step 22b).
+    pub(super) stream: Option<StreamLayer>,
+}
+
+/// A layer that plays from the stick (sampler plan step 22b): its sound's
+/// source on the stream layer's player (one of
+/// [`mpfree_stream::msg::SAMPLER_SOURCES`], opened on the coordinator
+/// with the same frames as the layer's sound) and the fastest its voices
+/// read it, file frames an output frame: the promise the source's start
+/// was held for (`policy::Kind::top`), which its voices keep to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamLayer {
+    pub source: u16,
+    pub top: f64,
 }
 
 /// A slice's own settings as a voice uses them ([`SliceSet`]).
@@ -122,6 +137,27 @@ impl ViewLayer {
     /// Whether the layer plays a stretched copy (and how long it is).
     pub fn stretched_frames(&self) -> Option<i64> {
         (self.warp_bpm > 0.0 && self.copy).then_some(self.end - self.start)
+    }
+
+    /// Whether its voices can read it from the stick, straight through
+    /// once (sampler plan step 22b): forward, with no loop or a forward
+    /// one without a crossfade, not as grains and not a stretched copy.
+    /// A sound read any other way (backwards, a ping-pong or crossfaded
+    /// loop, grains jumping about, a reversed slice) stays in memory.
+    pub fn streamable(&self) -> bool {
+        !self.reverse
+            && !self.copy
+            && self.mode != PlayMode::Granular
+            && self
+                .sustain_loop
+                .as_ref()
+                .is_none_or(|lp| !lp.ping_pong && lp.crossfade == 0)
+            && self.slice_sets.iter().all(|s| !s.reverse)
+    }
+
+    /// Where it plays from the stick, if it does ([`EngineView::set_stream`]).
+    pub fn stream(&self) -> Option<StreamLayer> {
+        self.stream
     }
 }
 
@@ -390,6 +426,27 @@ impl EngineView {
         self.pads.get(pad)?.as_ref()?.layers.get(layer)
     }
 
+    /// Layer `layer` of pad `pad` (as [`EngineView::layer`] counts them)
+    /// plays from the stick, from `stream`'s source, or from memory again
+    /// (None), for the hits from the view's next use on (sampler plan step
+    /// 22b). False, changing nothing, where there is no such layer or it
+    /// can't be read from the stick ([`ViewLayer::streamable`]).
+    pub fn set_stream(&mut self, pad: usize, layer: usize, stream: Option<StreamLayer>) -> bool {
+        let Some(l) = self
+            .pads
+            .get_mut(pad)
+            .and_then(Option::as_mut)
+            .and_then(|p| p.layers.get_mut(layer))
+        else {
+            return false;
+        };
+        if stream.is_some() && !l.streamable() {
+            return false;
+        }
+        l.stream = stream;
+        true
+    }
+
     pub fn empty() -> EngineView {
         EngineView {
             revision: 0,
@@ -559,6 +616,7 @@ impl EngineView {
                                 .map(|x| ViewSlice::of(x, s.rate()))
                                 .collect()
                         },
+                        stream: None,
                     };
                     if r.mode == PlayMode::Granular && r.grain_mode == GrainMode::Stretch {
                         hits::prepare(s.hits(), s.data(), s.channels(), s.rate());

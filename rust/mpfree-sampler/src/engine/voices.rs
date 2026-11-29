@@ -481,6 +481,87 @@ pub(super) struct Voice {
     /// block that carry them ([`render_chain`]).
     pub(super) hosting: bool,
     pub(super) host_until: usize,
+    /// Its read from the stream layer, for a layer that plays from the
+    /// stick (sampler plan step 22b, [`VoiceStream`]).
+    pub(super) stream: VoiceStream,
+}
+
+/// A voice slot's read from the stream layer's player (sampler plan step
+/// 22b): its cursor, made with the pool once streams are on
+/// ([`Engine::enable_streams`]) and kept by the slot from voice to voice,
+/// and whether the voice playing now reads through it. Such a voice reads
+/// what the sound thread gathered for it each part of the block
+/// ([`Engine::run`]), wherever it renders; it has no sound in memory.
+#[derive(Default)]
+pub(super) struct VoiceStream {
+    pub(super) cursor: Option<Box<Cursor>>,
+    /// The voice playing now reads through the cursor.
+    pub(super) on: bool,
+    /// The fastest it reads (file frames an output frame): its layer's
+    /// promise ([`StreamLayer::top`]). Its step is held to it.
+    pub(super) top: f64,
+}
+
+impl VoiceStream {
+    /// Start reading `source` from `frame`, round `looping` while it
+    /// loops, silent from `end`, at most `top` fast, with `read`. False
+    /// (and off) with no cursor in the slot.
+    pub(super) fn start(
+        &mut self,
+        source: u16,
+        frame: u64,
+        looping: Option<(u64, u64)>,
+        end: u64,
+        top: f64,
+    ) -> bool {
+        let Some(k) = self.cursor.as_deref_mut() else {
+            self.on = false;
+            return false;
+        };
+        k.set_source(source);
+        k.seek(frame);
+        k.set_loop(looping);
+        k.set_end(Some(end));
+        // Gathered for the widest read it may take, the band-limited one:
+        // the voice reads with the one its step calls for
+        // ([`render_voice_stream`]), as a voice from memory does.
+        k.set_read(StreamRead::Sinc8);
+        self.top = top.clamp(f64::MIN_POSITIVE, MAX_STREAM_SPEED);
+        self.on = true;
+        true
+    }
+
+    /// The file frame it plays next (a streamed voice's playhead).
+    pub(super) fn frame(&self) -> Option<u64> {
+        self.cursor
+            .as_deref()
+            .filter(|_| self.on)
+            .map(Cursor::frame)
+    }
+}
+
+/// A clone has no cursor: voices are cloned only as the pool's idle
+/// voices, before any has one.
+impl Clone for VoiceStream {
+    fn clone(&self) -> VoiceStream {
+        VoiceStream::default()
+    }
+}
+
+impl std::fmt::Debug for VoiceStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceStream")
+            .field(
+                "cursor",
+                &self
+                    .cursor
+                    .as_ref()
+                    .map(|k| (k.source(), k.id(), k.frame())),
+            )
+            .field("on", &self.on)
+            .field("top", &self.top)
+            .finish()
+    }
 }
 
 impl Voice {
@@ -758,7 +839,7 @@ impl Voice {
 /// An output channel from a read's left and right: the left (0), the
 /// right (1) or their average.
 #[inline(always)]
-fn pick_of(l: f32, r: f32, pick: u8) -> f32 {
+pub(super) fn pick_of(l: f32, r: f32, pick: u8) -> f32 {
     match pick {
         0 => l,
         1 => r,
@@ -1260,6 +1341,27 @@ impl Engine {
     /// the oldest voice of the pad holding the most voices, whatever its
     /// kit; never a follower ([`Role`]), whose hit goes with its lead.
     /// `held` is [`Engine::held`], all 0, and left so. Never allocates.
+    /// With the streamed voice limit reached ([`Engine::set_stream_limit`]),
+    /// the streamed voice a new one takes the slot of: one releasing or
+    /// fading first, then the oldest; a hit's follower only if every
+    /// streamed voice is one. None while there is room.
+    pub(super) fn stream_victim(&self) -> Option<usize> {
+        let streamed = |v: &Voice| v.active && v.stream.on;
+        let n = self.pool.iter().filter(|(v, _)| streamed(v)).count();
+        if n < self.stream_limit {
+            return None;
+        }
+        let rel = |x: &Voice| {
+            x.kill_left > 0 || x.ringing || x.amp.as_ref().is_some_and(|a| a.is_releasing())
+        };
+        self.pool
+            .iter()
+            .enumerate()
+            .filter(|(_, (v, _))| streamed(v))
+            .max_by_key(|(_, (v, _))| (v.role != Role::Follower, rel(v), std::cmp::Reverse(v.age)))
+            .map(|(i, _)| i)
+    }
+
     pub(super) fn victim(pool: &Voices, held: &mut [u16], full_only: bool) -> usize {
         let rel = |x: &Voice| {
             x.kill_left > 0 || x.ringing || x.amp.as_ref().is_some_and(|a| a.is_releasing())
@@ -1391,6 +1493,8 @@ impl Engine {
     pub(super) fn source_frame(&self, v: &Voice, g: &GrainVoice) -> u64 {
         let at = if v.granular {
             v.start + (f64::from(g.playhead()) * (v.end - v.start) as f64) as i64
+        } else if let Some(f) = v.stream.frame() {
+            f as i64
         } else {
             let pos = v.pos >> 32;
             match self.copy_map(v) {

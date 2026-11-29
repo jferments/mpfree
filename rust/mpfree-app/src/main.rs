@@ -16240,9 +16240,19 @@ fn player_session(
             _ => {}
         }
         let mut pads = mix.pads_homed(&homes);
+        // The stream player's period (sampler plan step 22): what the
+        // stick brought comes in before any engine reads through it, the
+        // sampler's voices playing from the stick first, then the audio
+        // tracks; it ends once both have.
+        tracks.player_begin();
         // With the drums split (Cores 3 and 2), the lane's voices are waited
-        // for until the period's deadline at most.
-        player.render_routed_until(PERIOD, &mut pads, lane_until);
+        // for until the period's deadline at most. The voices playing from
+        // the stick have their frames gathered here each part of the
+        // period, whichever core renders them.
+        match tracks.player_mut() {
+            Some(stream) => player.render_routed_with(PERIOD, &mut pads, lane_until, stream),
+            None => player.render_routed_until(PERIOD, &mut pads, lane_until),
+        }
         let played = pads.played();
         mix.drums(played, &mut drums_l, &mut drums_r);
         let t_synth = Instant::now();
@@ -16375,9 +16385,6 @@ fn player_session(
             |n| looper.slot_out(n),
             |n| loop_group::reaches(&set, armed, looper.slot_track(n)),
         );
-        // The stream player's period (sampler plan step 22): what the
-        // stick brought comes in before any engine reads through it.
-        tracks.player_begin();
         // Each loop on a track into its track (phase 4b).
         tracks.period_with_loops(
             time.block(),

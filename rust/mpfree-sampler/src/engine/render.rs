@@ -53,12 +53,17 @@ pub(super) enum Read {
     /// The band-limited read, from the frame its step passed
     /// [`Voice::bl_above`] on.
     Band,
+    /// From the stick: what the sound thread gathered for it
+    /// ([`render_voice_stream`]).
+    Stream,
 }
 
 /// The read for a voice's next block.
 #[inline]
 pub(super) fn read_for(v: &Voice) -> Read {
-    if v.bl || v.step > v.bl_above.0 {
+    if v.stream.on {
+        Read::Stream
+    } else if v.bl || v.step > v.bl_above.0 {
         Read::Band
     } else if !v.follow.moving && plain_now(v) {
         Read::Plain
@@ -589,6 +594,8 @@ pub(super) fn render_voice(v: &mut Voice, rate: f32, left: &mut [f32], right: &m
             let (l, r) = (&mut left[done..], &mut right[done..]);
             let read = read_for(v);
             done += match (read, v.follow.moving) {
+                (Read::Stream, true) => render_voice_stream::<true>(v, rate, l, r),
+                (Read::Stream, false) => render_voice_stream::<false>(v, rate, l, r),
                 (Read::Band, _) => render_voice_bl(v, rate, l, r),
                 (Read::Plain, _) => {
                     render_plain(v, l, r);
@@ -1228,6 +1235,173 @@ fn faded<S: Sample>(v: &Voice, data: &[S], pos: i64, new: (f32, f32), xf: u16) -
     };
     let g = f32::from(xf) * (1.0 / f32::from(XF_FRAMES));
     (new.0 + (old.0 - new.0) * g, new.1 + (old.1 - new.1) * g)
+}
+
+/// Frames a streamed voice reads at one speed before its step can move
+/// ([`render_voice_stream`]): a step moves at most once every
+/// [`FILTER_STEP`] frames, but each of the pitch's movers keeps its own
+/// count.
+const STREAM_CHUNK: usize = FILTER_STEP as usize;
+
+/// A streamed voice's next frames, added into `left` and `right` (sampler
+/// plan step 22b): read from what the sound thread gathered for it this
+/// part of the block ([`Engine::run`], `Cursor::gather`), never from the
+/// player, so it renders on a lane as on the sound thread. It reads a
+/// chunk at its step (held to its top), then each frame takes the
+/// region's fades, the gains, envelopes and filter of every voice
+/// ([`finish`]); a step that moves ends the chunk on that frame, and the
+/// next one reads at the new step. It ends at its region's end; round a
+/// loop the cursor keeps it inside. A frame the stick was late for is
+/// silence, faded at the gap's edges and counted where it was gathered.
+/// Returns the frames it rendered: all, unless it ended.
+#[inline(never)]
+pub(super) fn render_voice_stream<const FOLLOW: bool>(
+    v: &mut Voice,
+    rate: f32,
+    left: &mut [f32],
+    right: &mut [f32],
+) -> usize {
+    let Some(mut k) = v.stream.cursor.take() else {
+        v.active = false;
+        return 0;
+    };
+    let top = v.stream.top;
+    let n = left.len().min(right.len());
+    let mut buf = [0.0f32; 2 * STREAM_CHUNK];
+    let mut old = [0.0f32; 2 * STREAM_CHUNK];
+    let mut done = 0;
+    while done < n && v.active {
+        let m = (n - done).min(STREAM_CHUNK);
+        let seen = v.step;
+        let speed = (seen as f64 / ONE as f64).min(top);
+        // The read its step calls for, as from memory: past two semitones
+        // up the band-limited one, for the rest of its life; at its
+        // sound's own speed on a whole frame the frames themselves; else
+        // the pads' 8-point read. A change of read fades in.
+        if seen > v.bl_above.0 {
+            v.bl = true;
+        }
+        let now = if v.bl {
+            Heard::Band
+        } else if speed == 1.0 && k.on_frame() {
+            Heard::Exact
+        } else {
+            Heard::Near
+        };
+        hear(v, now);
+        let read = |h: Heard| match h {
+            Heard::Band => StreamRead::Sinc8,
+            Heard::Exact | Heard::Near => StreamRead::Near,
+        };
+        k.read_ahead_as(read(now), speed, &mut buf[..2 * m]);
+        let xf = v.xf_left;
+        if xf > 0 {
+            // The read it heard before, under the new one: for the frames
+            // themselves, the band-limited read (exact on a whole frame,
+            // as they are), else the 8-point read.
+            let was = match v.xf_from {
+                Heard::Exact => StreamRead::Sinc8,
+                Heard::Near | Heard::Band => StreamRead::Near,
+            };
+            k.read_ahead_as(was, speed, &mut old[..2 * m]);
+            fade_reads(&mut buf[..2 * m], &old[..2 * m], xf);
+        }
+        let mut used = m;
+        // A chunk read straight through, all of it inside the region and
+        // clear of its fades, needs no look at each frame's place: the
+        // same sound, for less work.
+        let clear = k.straight(m, speed).is_some_and(|(a, b)| {
+            let (a, b) = (a as i64, b as i64);
+            a >= v.start
+                && b < v.end
+                && v.fade_in.is_none_or(|f| a - v.start >= i64::from(f.frames))
+                && v.fade_out
+                    .is_none_or(|f| v.end - 1 - b >= i64::from(f.frames))
+        });
+        if clear {
+            for j in 0..m {
+                let (sl, sr) = (buf[2 * j], buf[2 * j + 1]);
+                let (l, r) = (pick_of(sl, sr, v.pick_l), pick_of(sl, sr, v.pick_r));
+                let g = v.pre.gain;
+                finish::<FOLLOW>(v, rate, l, r, g, (&mut *left, &mut *right), done + j);
+                if !v.active || v.step != seen {
+                    used = j + 1;
+                    break;
+                }
+            }
+            move_on(&mut k, v, used, seen, speed, top);
+            v.xf_left = xf.saturating_sub(used as u16);
+            done += used;
+            continue;
+        }
+        for j in 0..m {
+            let i = k.frame_at(j, speed) as i64;
+            if i < v.start || i >= v.end {
+                v.active = false;
+                // A lead's followers may play on ([`render_voice`]).
+                v.hosting = v.role == Role::Lead;
+                used = j;
+                break;
+            }
+            let (sl, sr) = (buf[2 * j], buf[2 * j + 1]);
+            let (l, r) = (pick_of(sl, sr, v.pick_l), pick_of(sl, sr, v.pick_r));
+            let mut g = v.pre.gain;
+            if let Some(f) = v.fade_in {
+                let d = i - v.start;
+                if d < i64::from(f.frames) {
+                    g *= f.shape(d as f32 / f.frames as f32);
+                }
+            }
+            if let Some(f) = v.fade_out {
+                let d = v.end - 1 - i;
+                if d < i64::from(f.frames) {
+                    g *= f.shape(d as f32 / f.frames as f32);
+                }
+            }
+            finish::<FOLLOW>(v, rate, l, r, g, (&mut *left, &mut *right), done + j);
+            if !v.active || v.step != seen {
+                used = j + 1;
+                break;
+            }
+        }
+        move_on(&mut k, v, used, seen, speed, top);
+        v.xf_left = xf.saturating_sub(used as u16);
+        done += used;
+    }
+    v.stream.cursor = Some(k);
+    if !v.active {
+        v.stream.on = false;
+    }
+    done
+}
+
+/// Moves a streamed voice's cursor on past the `used` frames of a chunk
+/// read at `speed` (step `seen`): as a voice from memory moves, whose step
+/// changed on the last frame (in [`finish`]) moves on from that frame by
+/// the new step, so the two stay on the same place.
+#[inline]
+fn move_on(k: &mut Cursor, v: &Voice, used: usize, seen: i64, speed: f64, top: f64) {
+    if v.step != seen && used > 0 {
+        k.move_on(used - 1, speed);
+        k.move_on(1, (v.step as f64 / ONE as f64).min(top));
+    } else {
+        k.move_on(used, speed);
+    }
+}
+
+/// A streamed voice's chunk `new` (stereo, interleaved) with the read it
+/// heard before faded under it: frame `j` takes `old` by `(xf - j) /`
+/// [`XF_FRAMES`], as [`faded`] does a frame from memory, until the fade
+/// is done.
+fn fade_reads(new: &mut [f32], old: &[f32], xf: u16) {
+    for (j, (n, o)) in new.chunks_exact_mut(2).zip(old.chunks_exact(2)).enumerate() {
+        let Some(left) = xf.checked_sub(j as u16).filter(|&x| x > 0) else {
+            break;
+        };
+        let g = f32::from(left) * (1.0 / f32::from(XF_FRAMES));
+        n[0] += (o[0] - n[0]) * g;
+        n[1] += (o[1] - n[1]) * g;
+    }
 }
 
 /// The voice went round its loop (or turned at an end of a ping-pong
