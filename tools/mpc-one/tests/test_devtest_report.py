@@ -215,6 +215,41 @@ class ReportTests(unittest.TestCase):
         self.assertIn("set `GRAIN_BUDGET` to **180** (now 256)", out)
         self.assertIn("- Keys Tines", out)
 
+    def test_steady_stretchs_cost_against_the_samplers_budget(self):
+        """host_bench_mpc.py --only steady-stretch: the two cases, their difference and the verdict."""
+        case = lambda name, mean, p999, worst: {"name": name, "module": "sampler", "mean_ns": mean, "p99_ns": p999,
+                                                "p999_ns": p999, "max_ns": worst, "mem_bytes": 0}
+        report = {"schema": "mpfree-bench/1", "period": {"frames": 128, "rate": 44100},
+                  "cases": [case("Sampler, 4 Stretch pads at half speed", 300000, 400000, 450000),
+                            case("Sampler, 4 Stretch pads at half speed, steady", 330000, 440000, 500000)]}
+        lines = ["[4/4] The default build: the reference kernels, then steady-stretch (only computes)",
+                 "  ----- default-steady-stretch.json -----"]
+        lines += ["  " + ln for ln in json.dumps(report, indent=1).splitlines()]
+        lines += ["  ----- end of default-steady-stretch.json -----"]
+        res = self.report(self.write("04-bench-stretch.log", lines))
+        self.assertEqual(res.returncode, 0, res.stdout)
+        out = res.stdout
+        self.assertIn("## Sampler: steady Stretch's cost", out)
+        self.assertIn("From `default-steady-stretch.json`", out)
+        self.assertIn("| Stretch as it is | 300.0 | 400.0 | 450.0 | 13.8 % | fits |", out)
+        self.assertIn("| steady Stretch | 330.0 | 440.0 | 500.0 | 15.2 % | fits |", out)
+        self.assertIn("adds 30.0 µs to the mean (+10.0 %) and 40.0 µs to the p99.9 block (+10.0 %)", out)
+        self.assertIn("Verdict: **room:", out)
+        # Tight past three quarters of the budget, OVER past it.
+        report["cases"][1]["p999_ns"] = 600000
+        res = self.report(self.write("05-bench-stretch.log", lines[:2] + ["  " + ln for ln in json.dumps(
+            report, indent=1).splitlines()] + lines[-1:]))
+        self.assertIn("| 20.7 % | tight |", res.stdout)
+        self.assertIn("Verdict: **little room:", res.stdout)
+        report["cases"][1]["p999_ns"] = 800000
+        res = self.report(self.write("06-bench-stretch.log", lines[:2] + ["  " + ln for ln in json.dumps(
+            report, indent=1).splitlines()] + lines[-1:]))
+        self.assertIn("| 27.6 % | OVER |", res.stdout)
+        self.assertIn("Verdict: **no room:", res.stdout)
+        # A full bench run without the two cases says nothing about them.
+        res = self.report(self.write("03-bench.log", bench_report()))
+        self.assertNotIn("steady Stretch", res.stdout)
+
     def test_the_stream_tests_parts_say_what_went_silent(self):
         res = self.report(self.write("06-streamtest.log", run("eight-tracks", "default", eight())))
         self.assertEqual(res.returncode, 0, res.stdout)

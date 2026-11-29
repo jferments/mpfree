@@ -671,8 +671,14 @@ run (the round 8 ask), after the copy the tool stops our own pad player and log 
 again at the end, also when a run fails or is stopped. Like host_app_mpc.py it
 uses only the test build's own host key, so on stock 3.6 it runs nothing.
 It needs `MPFREE_ACCEPT_BENCH=YES` and a terminal; each step waits for
-Enter. Its tests (`tests/test_host_bench_mpc.py`) run it against a fake test
-build under BusyBox.
+Enter, unless a round's command runs it with `MPFREE_ROUND=1`, when every step goes on by itself. Its tests
+(`tests/test_host_bench_mpc.py`) run it against a fake test build under BusyBox.
+
+`--only NAME` runs one short, fixed set of cases instead, for a round that asks one question: the default build
+alone is checked, copied and run, `--calibrate` then the set's own `--filter ... --json default-NAME.json`, a
+minute or two in all. The one set so far is `steady-stretch` ("Sampler, 4 Stretch pads at half speed" with
+steady Stretch off and on, [sampler step 19](sampler-architecture.md#steady-stretch-step-19)); `devtest_report.py`
+prints the two, their difference and the steady case against the sampler's budget.
 
 The two builds it expects:
 
