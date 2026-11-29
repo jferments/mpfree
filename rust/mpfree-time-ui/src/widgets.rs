@@ -8,7 +8,7 @@ use crate::chord_strip::{
     chip_rects, paint_picker, paint_strip, picker_geo, picker_hit, strip_hit, ChordStrip,
     PickerGeo, PickerView, StripHit, PICKS, PICK_DISMISS,
 };
-use mpfree_ui::sizes::{TextRole, SIZE_FLOOR};
+use mpfree_ui::sizes::{ControlSize, TextRole, LARGE_CONTROL, SIZE_FLOOR};
 use mpfree_ui::widgets::Chip;
 use mpfree_ui::{
     Align, Canvas, Class, Color, Commit, Consequence, Context, EventKind, Fingers, FontId,
@@ -933,6 +933,19 @@ const PAGER_LABEL_W: i32 = 104;
 
 /// Tracks shown at once.
 pub const GRID_COLS: usize = 8;
+/// Perform's tracks shown at once at Prefs' Large control size (touch
+/// A10; the touch design set's tab 6: six, not eight).
+pub const LARGE_COLS: usize = 6;
+
+/// The tracks the grid shows at once: [`GRID_COLS`], or in Perform
+/// (`perform`) at Prefs' Large control size [`LARGE_COLS`].
+pub fn grid_cols(perform: bool) -> usize {
+    if perform && ControlSize::now().large() {
+        LARGE_COLS
+    } else {
+        GRID_COLS
+    }
+}
 /// The Rec song button's width (on the grid and the Song view).
 pub const REC_SONG_W: i32 = 112;
 
@@ -1283,7 +1296,7 @@ impl ClipGrid {
         let c = ((x - g.x0 + g.gap / 2) / (g.col_w + g.gap)) as usize;
         let row = g.row_at(y)?;
         let (track, slot) = (self.first_track + c, self.first_row + row);
-        (c < GRID_COLS && track < self.tracks.len() && row < g.rows && slot < self.slots)
+        (c < self.cols() && track < self.tracks.len() && row < g.rows && slot < self.slots)
             .then_some((track, slot))
     }
 
@@ -1326,7 +1339,7 @@ impl ClipGrid {
         let n = self.tracks.len();
         if clip && x < g.x0 + EDGE_PX && self.first_track > 0 {
             Some(PAGE_BACK)
-        } else if clip && x > g.body.right() - EDGE_PX && self.first_track + GRID_COLS < n {
+        } else if clip && x > g.body.right() - EDGE_PX && self.first_track + self.cols() < n {
             Some(PAGE_ON)
         } else if y < g.cells_y + EDGE_PX && y >= g.cells_y - 40 && self.first_row > 0 {
             Some(ROWS_BACK)
@@ -1437,7 +1450,7 @@ impl ClipGrid {
                     &format!("{}", row + 1),
                 );
                 let tracks =
-                    self.first_track..(self.first_track + GRID_COLS).min(self.tracks.len());
+                    self.first_track..(self.first_track + self.cols()).min(self.tracks.len());
                 for track in tracks {
                     let Some(c) = self.head_rect(r, track) else {
                         continue;
@@ -1456,7 +1469,7 @@ impl ClipGrid {
 
     /// More tracks than fit across: the pager shows.
     pub fn paged(&self) -> bool {
-        self.tracks.len() > GRID_COLS
+        self.tracks.len() > self.cols()
     }
 
     /// Where row `slot`'s scene button is, if it is in view.
@@ -1680,11 +1693,16 @@ impl ClipGrid {
         }
     }
 
+    /// The tracks shown at once ([`grid_cols`]).
+    pub fn cols(&self) -> usize {
+        grid_cols(self.big)
+    }
+
     fn geo(&self, r: Rect) -> Geo {
         // Matches PaintCx::titled_panel with the default theme's padding.
         let body = r.inset(14).take_top(34).1;
         let label_w = if self.big { LABEL_W_PERFORM } else { LABEL_W };
-        let cols = GRID_COLS as i32;
+        let cols = self.cols() as i32;
         let width = |gap: i32| {
             let x0 = body.x + label_w + gap;
             (x0, ((body.right() - x0 - gap * (cols - 1)) / cols).max(1))
@@ -1698,7 +1716,13 @@ impl ClipGrid {
         };
         let cells_y = body.y + self.head_h() + CELL_GAP;
         let avail = body.bottom() - cells_y;
-        let min_h = if self.big { ROW_MIN_H } else { ROW_MIN_H_MAKE };
+        // At Prefs' Large control size Perform's cells and scene buttons
+        // are the Large profile's 104 px at least (layout spec 1a).
+        let min_h = match (self.big, ControlSize::now().large()) {
+            (true, true) => LARGE_CONTROL,
+            (true, false) => ROW_MIN_H,
+            _ => ROW_MIN_H_MAKE,
+        };
         let fit = |avail: i32| ((avail + CELL_GAP) / (min_h + CELL_GAP)).max(1) as usize;
         let height = |avail: i32, n: usize| ((avail - CELL_GAP * (n as i32 - 1)) / n as i32).max(1);
         let slots = self.slots.max(1);
@@ -1789,7 +1813,7 @@ impl ClipGrid {
 
     fn col(&self, track: usize) -> Option<i32> {
         (track >= self.first_track
-            && track < self.first_track + GRID_COLS
+            && track < self.first_track + self.cols()
             && track < self.tracks.len())
         .then(|| (track - self.first_track) as i32)
     }
@@ -2037,7 +2061,7 @@ impl Widget for ClipGrid {
             // The pager: the tracks shown, with a step either way, dim at
             // either end.
             let n = self.tracks.len();
-            let last = (self.first_track + GRID_COLS).min(n);
+            let last = (self.first_track + self.cols()).min(n);
             for (b, glyph, live) in [(back, "‹", self.first_track > 0), (on, "›", last < n)] {
                 cx.canvas.fill_round_rect(b, t.round(10), t.raised);
                 let ink = if live { t.text } else { t.text_faint };
@@ -2468,7 +2492,7 @@ impl Widget for ClipGrid {
             }
         }
         if let Some((back, on)) = self.pager_rects(r) {
-            let last = self.first_track + GRID_COLS >= self.tracks.len();
+            let last = self.first_track + self.cols() >= self.tracks.len();
             out.push(
                 Target::tap("pager", 0, "Tracks before", back).disabled_if(self.first_track == 0),
             );
@@ -2516,7 +2540,7 @@ impl Widget for ClipGrid {
                 out.push(launch(t).object(format!("row {}", slot + 1)));
             }
         }
-        let tracks = self.first_track..(self.first_track + GRID_COLS).min(self.tracks.len());
+        let tracks = self.first_track..(self.first_track + self.cols()).min(self.tracks.len());
         for track in tracks {
             let name = &self.tracks[track].name;
             if let Some(h) = self.head_rect(r, track) {
@@ -2795,7 +2819,7 @@ impl Widget for ClipGrid {
                 return None;
             }
         }
-        let tracks = self.first_track..(self.first_track + GRID_COLS).min(self.tracks.len());
+        let tracks = self.first_track..(self.first_track + self.cols()).min(self.tracks.len());
         for track in tracks {
             if self.sound_rect(r, track).is_some_and(|s| s.contains(x, y)) {
                 return Some(EventKind::Tab(SOUND_TAP + track));
@@ -4874,6 +4898,56 @@ mod tests {
             Some(EventKind::Toggle(2))
         );
         let _ = mid;
+    }
+
+    /// Touch A10: at Prefs' Large control size Perform's grid shows six
+    /// tracks a page, its cells and scene buttons 104 px tall at least
+    /// (fewer rows), and the pager steps six at a time; Make's grid
+    /// keeps eight.
+    #[test]
+    fn at_large_controls_perform_shows_six_tracks_and_taller_rows() {
+        use mpfree_ui::ControlSize;
+        let folded = Rect::new(12, 140, 1056, 534);
+        let mid = |c: Rect| (c.x + c.w / 2, c.y + c.h / 2);
+        let mut g = grid(8);
+        g.big = true;
+        let standard = g.cell_rect(folded, 0, 0).unwrap();
+        ControlSize::set(ControlSize::Large);
+        assert_eq!(g.cols(), LARGE_COLS);
+        assert!(g.paged(), "eight tracks, six shown");
+        assert!(g.cell_rect(folded, LARGE_COLS - 1, 0).is_some());
+        assert!(g.cell_rect(folded, LARGE_COLS, 0).is_none());
+        let a = g.cell_rect(folded, 0, 0).unwrap();
+        assert!(a.h >= LARGE_CONTROL && a.w > standard.w, "{a:?}");
+        let s = g.scene_rect(folded, 0).unwrap();
+        assert!(s.h >= LARGE_CONTROL, "{s:?}");
+        let rows = g.visible_rows(folded);
+        assert!((1..5).contains(&rows), "{rows}");
+        // The last track shown's clip launches on the press; the head
+        // lines up.
+        let last = mid(g.cell_rect(folded, LARGE_COLS - 1, 0).unwrap());
+        assert_eq!(
+            g.touch(1, Touch::Down, last.0, last.1, folded),
+            Some(EventKind::Select((LARGE_COLS - 1) * 16))
+        );
+        g.touch(1, Touch::Up, last.0, last.1, folded);
+        assert_eq!(
+            g.head_rect(folded, 1).unwrap().x,
+            g.cell_rect(folded, 1, 0).unwrap().x
+        );
+        // The next page: tracks 7 and 8.
+        g.first_track = LARGE_COLS;
+        assert!(g.cell_rect(folded, 7, 0).is_some());
+        assert!(g.cell_rect(folded, 5, 0).is_none());
+        // Make keeps eight across.
+        g.big = false;
+        g.first_track = 0;
+        assert_eq!(g.cols(), GRID_COLS);
+        assert!(!g.paged());
+        ControlSize::set(ControlSize::Standard);
+        g.big = true;
+        assert_eq!(g.cols(), GRID_COLS);
+        assert_eq!(g.cell_rect(folded, 0, 0), Some(standard));
     }
 
     /// Jay, 14 Nov: drag and drop on the Clips grid. A clip lifts once

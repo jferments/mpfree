@@ -41,6 +41,7 @@ abletown clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none 
 abletown clips-mutes 5 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 abletown clips-perform 7 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 abletown clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 abletown clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 abletown clips-perform-standard 7 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -144,6 +145,7 @@ console clips-mutes 5 # touch A9 (29 Nov): a performance page, so words count un
 console clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 console clips-perform 10 # before the theme refactor (phase 0 baseline)
 console clips-perform-capture 8 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
+console clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 console clips-perform-open 10 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 console clips-perform-song 9 # the Clips grid's runs, as clips-perform; none of the preview's own
 console clips-perform-standard 7 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -242,6 +244,7 @@ default clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none o
 default clips-mutes 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 default clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 default clips-perform 7 # before the theme refactor (phase 0 baseline)
+default clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 default clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 default clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 default clips-perform-standard 8 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -307,6 +310,7 @@ light clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of 
 light clips-mutes 5 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 light clips-perform 7 # Light (phase 4): faint text, under 3:1 in Default too
+light clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 light clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 light clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 light clips-perform-standard 8 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -387,6 +391,7 @@ slate clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of 
 slate clips-mutes 5 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 slate clips-perform 7 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 slate clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 slate clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 slate clips-perform-standard 7 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -463,6 +468,7 @@ spaceship clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none
 spaceship clips-mutes 5 # before the theme refactor (phase 0 baseline)
 spaceship clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 spaceship clips-perform 7 # before the theme refactor (phase 0 baseline)
+spaceship clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 spaceship clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 spaceship clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 spaceship clips-perform-standard 7 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -510,6 +516,7 @@ stage clips-make-style 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostl
 stage clips-mutes 5 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 stage clips-pad-window 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 stage clips-perform 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 stage clips-perform-open 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 stage clips-perform-song 4 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 stage clips-perform-standard 8 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines
@@ -560,6 +567,7 @@ synthwave clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none
 synthwave clips-mutes 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 synthwave clips-perform 7 # before the theme refactor (phase 0 baseline)
+synthwave clips-perform-large 5 # touch A10 (29 Nov): the Perform grid at Large controls: the five playing clips' rings' faint tracks (marks), as on clips-perform-standard
 synthwave clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 synthwave clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 synthwave clips-perform-standard 7 # touch A10 (29 Nov): the Perform grid at Standard text: the clip rings' faint tracks (marks) as on clips-perform, and in some themes one ring read as words beside the bigger lines

@@ -10743,6 +10743,12 @@ impl Player {
                 self.ui
                     .set_theme(crate::access::at_controls(t, s.control_size));
             }
+            // The clip grid's columns and rows follow the control size
+            // (Perform at Large: six tracks a page, fewer, taller rows):
+            // its page and its "Rows" title catch up now.
+            if self.ready && self.settings.control_size != s.control_size {
+                self.time_page.update(&mut self.ui, &self.time);
+            }
         }
         // Prefs › Touch and text's "A drag starts after": every widget
         // reads it from the next touch.
@@ -25579,7 +25585,12 @@ fn add_io_sections(ui: &mut Ui, model: &mpfree_midi_ui::Shared) -> Vec<String> {
 /// cost nothing, and only the commands that draw every sample screen
 /// (`--preview`, `--display-lists`, `--check-theme`, `--contact-sheet`)
 /// and tests run on this stack.
-pub const SCREENS_STACK: usize = 64 << 20;
+///
+/// On 29 Nov (the touch plan's A10 text and control size samples) the
+/// frame was 61,935,888 bytes (measured the same way), and one more
+/// screen put the synth that `sample_phrase` builds under it past
+/// 64 MiB. 128 MiB leaves room again, on the same terms.
+pub const SCREENS_STACK: usize = 128 << 20;
 
 /// Held by each test that builds every sample screen at once, so no two
 /// of them run together: each holds about 0.9 GB in a debug build (the
@@ -27610,6 +27621,12 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     match sample_clips_perform(fonts(), false) {
         Ok(p) => out.push(("clips-perform-standard", standard(p))),
         Err(e) => eprintln!("clips-perform-standard sample: {e}"),
+    }
+    // At Prefs' Large Control size too (touch A10): six tracks a page,
+    // the cells and scene buttons 104 px tall at least.
+    match sample_clips_perform(fonts(), false) {
+        Ok(p) => out.push(("clips-perform-large", large_controls(standard(p)))),
+        Err(e) => eprintln!("clips-perform-large sample: {e}"),
     }
     // Perform's Capture scene (the Arrange refactor's 5.3) with a set
     // open: Show left of it, and nothing playing, so it is faint.

@@ -27,7 +27,8 @@
 //! - **Control size**: **Standard**, the screens as they are, or
 //!   **Large**: on a screen laid out for it, its buttons at
 //!   [`mpfree_ui::sizes::LARGE_CONTROL`] or more and fewer a page (the
-//!   Perform mixer's strips six a page, not eight)
+//!   Perform mixer's strips and the Perform clip grid's tracks six a
+//!   page, not eight)
 //!   ([`mpfree_ui::ControlSize`]).
 
 use mpfree_ui::touch::DRAG_AFTER;

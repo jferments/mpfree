@@ -1177,7 +1177,7 @@ impl App {
             Item::EmptyPads => choice("Pads with no sound on them"),
             Item::Hints => choice("What the line along the foot of the page says"),
             Item::TextSize => choice("Play, Perform, the number pad and the browser; more to come"),
-            Item::ControlSize => choice("Perform's mixer: six strips a page, MUTE and SOLO bigger"),
+            Item::ControlSize => choice("Perform's mixer and clips: six a page, bigger buttons"),
             Item::Contrast => RowView {
                 picture: Some(Picture::Contrast(
                     s.contrast == crate::access::Contrast::High,

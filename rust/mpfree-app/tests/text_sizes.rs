@@ -26,8 +26,9 @@
 //! at 28, the position and tempo at 36, and nothing under 16 but the marks
 //! a fixed space holds; the Perform mixer (`mixer-perform-standard`) with
 //! its names, levels and buttons at 20 and nothing under 16 but the
-//! master's safety title; the Perform clip grid (`clips-perform-standard`)
-//! with its names at 20, a clip's lines at 16 and the position at 28.
+//! master's safety title; the Perform clip grid (`clips-perform-standard`,
+//! and `clips-perform-large` at Large controls: six tracks a page) with
+//! its names at 20, a clip's lines at 16 and the position at 28.
 
 mod common;
 
@@ -332,7 +333,20 @@ fn perform_mixer_at_standard(page: &str, strips: usize) {
 
 #[test]
 fn the_perform_clip_grid_at_standard_draws_its_names_at_twenty() {
-    let page = "clips-perform-standard";
+    // At Standard controls, eight tracks across and five rows; at Large
+    // (touch A10, step 8), six tracks a page and three rows, the words
+    // the same.
+    for (page, tracks, bars) in [
+        ("clips-perform-standard", 8, 5),
+        ("clips-perform-large", 6, 3),
+    ] {
+        perform_clip_grid_at_standard(page, tracks, bars);
+    }
+}
+
+/// `page`'s clip grid at Standard text: `tracks` tracks across, and at
+/// least `bars` clips that say "2 bars".
+fn perform_clip_grid_at_standard(page: &str, tracks: usize, bars: usize) {
     let text = std::fs::read_to_string(dump().join(format!("{page}.text.tsv")))
         .unwrap_or_else(|e| panic!("{page}: {e}"));
     let lines = read_lines(&text);
@@ -347,11 +361,17 @@ fn the_perform_clip_grid_at_standard_draws_its_names_at_twenty() {
     assert_eq!(at("Intro"), [20.0], "a scene's name");
     assert_eq!(at("Hats 16"), [20.0], "a clip's name");
     assert_eq!(at("5.3.242"), [28.0], "the position");
-    let bars = at("2 bars");
+    let two = at("2 bars");
     assert!(
-        bars.len() >= 5 && bars.iter().all(|&p| p == 16.0),
-        "a clip's line: {bars:?}"
+        two.len() >= bars && two.iter().all(|&p| p == 16.0),
+        "{page}: a clip's line: {two:?}"
     );
+    // The seventh and eighth tracks (Dust, FX) are the next page's at
+    // Large: the pager says which show.
+    assert_eq!(at("FX"), [20.0; 1][..usize::from(tracks > 6)], "{page}");
+    if tracks < 8 {
+        assert_eq!(at("1–6 of 8").len(), 1, "{page}: the pager");
+    }
     // A clip's name too wide for its cell at 16 px keeps Compact's 15
     // ("Arp chords", queued, beside its marks).
     let small: Vec<Small> = lines
