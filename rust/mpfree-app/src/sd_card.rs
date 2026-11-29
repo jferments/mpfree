@@ -119,6 +119,13 @@ pub struct Timing {
 }
 
 impl Timing {
+    /// For a check or a repair ([`Slot::check`], [`Slot::repair`]): the
+    /// window reads the whole card, which takes a minute or two on a big
+    /// one; ten times an opening's wait.
+    pub fn mend(&self) -> Duration {
+        self.answer * 10
+    }
+
     pub fn on_the_mpc() -> Timing {
         Timing {
             poll: Duration::from_millis(250),
@@ -146,6 +153,18 @@ pub struct Status {
     pub write: Option<PathBuf>,
     /// exFAT's volume serial number (`serial=`, 8 hex digits).
     pub serial: Option<u32>,
+    /// A refusal that Check card and Repair the card can mend (`reason=`).
+    pub reason: Option<Unclean>,
+    /// A check's ([`check`]): the in-use mark (`marked=yes`) and the
+    /// disk-error bit (`diskerror=yes`) are set.
+    pub marked: bool,
+    pub diskerror: bool,
+    /// A check's: fsck.exfat -n's exit code (`problems=`), 0 when clean.
+    pub problems: Option<i32>,
+    /// A check's: the files it counted (`files=`), when it said.
+    pub files: Option<u64>,
+    /// What a repair mended (`repaired=`).
+    pub repaired: Option<String>,
 }
 
 pub fn parse_status(text: &str) -> Option<Status> {
@@ -167,6 +186,18 @@ pub fn parse_status(text: &str) -> Option<Status> {
             "serial" if v.len() == 8 && v.bytes().all(|c| c.is_ascii_hexdigit()) => {
                 s.serial = u32::from_str_radix(v, 16).ok()
             }
+            "reason" => {
+                s.reason = match v {
+                    "marked" => Some(Unclean::Marked),
+                    "problems" => Some(Unclean::Problems),
+                    _ => None,
+                }
+            }
+            "marked" => s.marked = v == "yes",
+            "diskerror" => s.diskerror = v == "yes",
+            "problems" => s.problems = v.parse().ok(),
+            "files" => s.files = v.parse().ok(),
+            "repaired" if !v.is_empty() => s.repaired = Some(v.to_string()),
             _ => {}
         }
     }
@@ -213,6 +244,53 @@ pub struct Card {
     /// with the marker file in `MPFree/` it says which card this is
     /// (`mpfree_stream::storage::CardMark`).
     pub serial: Option<u32>,
+    /// Read-only because the write window refused it for something a
+    /// repair in the MPC can mend: Check card is offered (the SD card
+    /// plan's screen 8a).
+    pub unclean: Option<Unclean>,
+}
+
+/// Why the write window refused a card that Check card and Repair the card
+/// can mend (the SD card plan's B4a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unclean {
+    /// Its exFAT is marked in use (it wasn't put away cleanly: the power
+    /// went, it came out while open, or Akai's system had it), or says a
+    /// disk error was seen.
+    Marked,
+    /// Its check (fsck.exfat -n) found problems.
+    Problems,
+}
+
+/// What Check card found ([`check`]): the write window read the whole
+/// card and changed nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checked {
+    /// fsck.exfat -n's exit code: 0 when its folders and files check
+    /// clean, 4 when it found problems a repair would mend; 8 or more, it
+    /// couldn't finish.
+    pub problems: i32,
+    /// The files it counted, when it said.
+    pub files: Option<u64>,
+    /// Its exFAT is marked in use.
+    pub marked: bool,
+    /// Its exFAT says a disk error was seen.
+    pub diskerror: bool,
+    /// The window's words, for the log.
+    pub message: String,
+}
+
+impl Checked {
+    /// Nothing to mend: the card opens for saving again.
+    pub fn clean(&self) -> bool {
+        self.problems == 0 && !self.marked && !self.diskerror
+    }
+
+    /// The check couldn't finish (fsck's operational error or worse): a
+    /// repair isn't offered.
+    pub fn unfinished(&self) -> bool {
+        self.problems >= 8 || self.problems < 0
+    }
 }
 
 impl Card {
@@ -241,6 +319,8 @@ pub enum NotOpened {
     /// The write window won't open this card for writing (it can still
     /// open read-only).
     Refused(String),
+    /// Refused for something a repair can mend ([`Unclean`]).
+    Unclean(String, Unclean),
     /// It could not be asked, or did not answer in time.
     NoAnswer(String),
 }
@@ -256,6 +336,7 @@ impl NotOpened {
             NotOpened::NoCard(m)
             | NotOpened::Failed(m)
             | NotOpened::Refused(m)
+            | NotOpened::Unclean(m, _)
             | NotOpened::NoAnswer(m) => m.clone(),
         }
     }
@@ -307,19 +388,148 @@ pub struct SdCard {
     closed: bool,
 }
 
+/// What a request asks a window for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    /// The card, open.
+    Open,
+    /// The write window's repair first (its request's second line
+    /// `repair`: Repair the card, the SD card plan's screen 8c), then the
+    /// card open for saving.
+    Repair,
+}
+
+/// Waits for the answer to the request `ask` in the window `paths` names:
+/// `done` says what a status of its means (None: not yet). Up to
+/// `timing.answer`, or [`Timing::mend`] once the window says it is
+/// checking or repairing the card (a big card takes a while). Not picked
+/// up in time, the request is taken back, so the card doesn't open later
+/// unasked; picked up, a window that opens anyway closes by itself once
+/// it hears nothing.
+fn wait_for<R>(
+    paths: &Paths,
+    timing: &Timing,
+    ask: &str,
+    late: &str,
+    mut done: impl FnMut(Status) -> Option<Result<R, NotOpened>>,
+) -> Result<R, NotOpened> {
+    let start = Instant::now();
+    let mut limit = timing.answer;
+    loop {
+        if let Some(s) = read_status(paths).filter(|s| s.ask == ask) {
+            if matches!(s.state.as_str(), "checking-card" | "repairing") {
+                limit = timing.mend();
+            }
+            if let Some(r) = done(s) {
+                return r;
+            }
+        }
+        if start.elapsed() >= limit {
+            let _ = fs::remove_file(&paths.request);
+            return Err(NotOpened::NoAnswer(late.to_string()));
+        }
+        thread::sleep(timing.poll);
+    }
+}
+
+/// A refusal, as [`NotOpened`]: one a repair can mend says so.
+fn refusal(s: Status) -> NotOpened {
+    match s.reason {
+        Some(u) => NotOpened::Unclean(s.message, u),
+        None => NotOpened::Refused(s.message),
+    }
+}
+
+/// Check card (the SD card plan's screen 8a): asks the write window
+/// `paths` names to check the card read-only and close (its request's
+/// second line `check`), and waits for what it found. Neither window may
+/// have the card open: [`Slot::check`] closes it first. Nothing is
+/// written to the card. Blocks: run it off the screen thread.
+pub fn check(
+    paths: &Paths,
+    timing: &Timing,
+    say: &mut dyn FnMut(String),
+) -> Result<Checked, NotOpened> {
+    if !paths.service.exists() {
+        return Err(NotOpened::NoService);
+    }
+    let ask = new_word();
+    put(&paths.request, &format!("{ask}\ncheck\n")).map_err(|e| {
+        NotOpened::NoAnswer(format!(
+            "The SD card's check could not be asked for ({}: {e}).",
+            paths.request.display()
+        ))
+    })?;
+    say(format!(
+        "sd card: asked for a check of the card ({})",
+        paths.request.display()
+    ));
+    wait_for(
+        paths,
+        timing,
+        &ask,
+        "The SD card's check didn't finish in time.",
+        |s| match s.state.as_str() {
+            "checked" => Some(Ok(Checked {
+                // No exit code said: taken as a check that didn't finish.
+                problems: s.problems.unwrap_or(-1),
+                files: s.files,
+                marked: s.marked,
+                diskerror: s.diskerror,
+                message: s.message,
+            })),
+            "none" => Some(Err(NotOpened::NoCard(s.message))),
+            "refused" => Some(Err(refusal(s))),
+            "failed" | "closed" => Some(Err(NotOpened::Failed(s.message))),
+            // A window from before checks (an older stick) opened the
+            // card instead: closed again at once.
+            "open" => {
+                let _ = put(&paths.close, "");
+                Some(Err(NotOpened::Failed(
+                    "This stick can't check the SD card: make it again with the latest USB creator."
+                        .to_string(),
+                )))
+            }
+            _ => None,
+        },
+    )
+}
+
 impl SdCard {
     /// Asks the window `paths` names for the card and waits until it is
-    /// open (up to `timing.answer`). Blocks: run it off the screen thread.
+    /// open (up to `timing.answer`, longer while it checks the card).
+    /// Blocks: run it off the screen thread.
     pub fn open(
         paths: &Paths,
         timing: &Timing,
+        say: &mut dyn FnMut(String),
+    ) -> Result<SdCard, NotOpened> {
+        SdCard::ask_for(paths, timing, How::Open, say)
+    }
+
+    /// Repair the card (screen 8c): the write window repairs the card,
+    /// checks it again and opens it for saving; or says why not (it stays
+    /// read-only). The card must not be open: [`Slot::repair`] closes it
+    /// first. Blocks.
+    fn repair(
+        paths: &Paths,
+        timing: &Timing,
+        say: &mut dyn FnMut(String),
+    ) -> Result<SdCard, NotOpened> {
+        SdCard::ask_for(paths, timing, How::Repair, say)
+    }
+
+    fn ask_for(
+        paths: &Paths,
+        timing: &Timing,
+        how: How,
         say: &mut dyn FnMut(String),
     ) -> Result<SdCard, NotOpened> {
         if !paths.service.exists() {
             return Err(NotOpened::NoService);
         }
         // A window opened before, by this program before it started again.
-        if let Some(s) = read_status(paths) {
+        if let (How::Open, Some(s)) = (how, read_status(paths)) {
             if let (Some(card), true) = (open_card(&s), s.state == "open") {
                 if mounted(&paths.mounts, &card.mount) {
                     say(format!(
@@ -332,69 +542,68 @@ impl SdCard {
             }
         }
         let ask = new_word();
-        put(&paths.request, &format!("{ask}\n")).map_err(|e| {
+        let request = match how {
+            How::Open => format!("{ask}\n"),
+            How::Repair => format!("{ask}\nrepair\n"),
+        };
+        put(&paths.request, &request).map_err(|e| {
             NotOpened::NoAnswer(format!(
                 "The SD card could not be asked for ({}: {e}).",
                 paths.request.display()
             ))
         })?;
         say(format!(
-            "sd card: asked for the card ({})",
+            "sd card: asked for the card{} ({})",
+            if how == How::Repair {
+                ", repaired first"
+            } else {
+                ""
+            },
             paths.request.display()
         ));
-        let start = Instant::now();
-        loop {
-            match read_status(paths) {
-                Some(s) if s.ask == ask => match s.state.as_str() {
-                    "open" => match open_card(&s) {
-                        Some(card) => {
-                            say(match &card.write {
-                                Some(w) => format!(
-                                    "sd card: open: {} on {}, at {}, read-only but for its MPFree folder, writable at {}",
-                                    card.describe(),
-                                    s.card,
-                                    card.mount.display(),
-                                    w.display()
-                                ),
-                                None => format!(
-                                    "sd card: open, read-only: {} on {}, at {}{}",
-                                    card.describe(),
-                                    s.card,
-                                    card.mount.display(),
-                                    if card.dirty {
-                                        " (it wasn't safely removed last time)"
-                                    } else {
-                                        ""
-                                    }
-                                ),
-                            });
-                            return Ok(SdCard::start(paths, timing, card, ask));
-                        }
-                        None => {
-                            return Err(NotOpened::Failed(
-                                "The SD card service said the card is open but not where."
-                                    .to_string(),
-                            ))
-                        }
-                    },
-                    "none" => return Err(NotOpened::NoCard(s.message)),
-                    "refused" => return Err(NotOpened::Refused(s.message)),
-                    "failed" | "closed" => return Err(NotOpened::Failed(s.message)),
-                    _ => {}
-                },
-                _ => {}
-            }
-            if start.elapsed() >= timing.answer {
-                // Not picked up: taken back, so the card doesn't open later
-                // unasked. Picked up, a window that opens anyway closes by
-                // itself once it hears nothing.
-                let _ = fs::remove_file(&paths.request);
-                return Err(NotOpened::NoAnswer(
-                    "The SD card didn't open in time.".to_string(),
-                ));
-            }
-            thread::sleep(timing.poll);
-        }
+        let late = match how {
+            How::Open => "The SD card didn't open in time.",
+            How::Repair => "The SD card's repair didn't finish in time.",
+        };
+        let card = wait_for(paths, timing, &ask, late, |s| match s.state.as_str() {
+            "open" => Some(match open_card(&s) {
+                Some(card) => {
+                    say(match &card.write {
+                        Some(w) => format!(
+                            "sd card: open: {} on {}, at {}, read-only but for its MPFree folder, writable at {}{}",
+                            card.describe(),
+                            s.card,
+                            card.mount.display(),
+                            w.display(),
+                            s.repaired
+                                .as_deref()
+                                .map(|r| format!(" (repaired first: {r})"))
+                                .unwrap_or_default()
+                        ),
+                        None => format!(
+                            "sd card: open, read-only: {} on {}, at {}{}",
+                            card.describe(),
+                            s.card,
+                            card.mount.display(),
+                            if card.dirty {
+                                " (it wasn't safely removed last time)"
+                            } else {
+                                ""
+                            }
+                        ),
+                    });
+                    Ok(card)
+                }
+                None => Err(NotOpened::Failed(
+                    "The SD card service said the card is open but not where.".to_string(),
+                )),
+            }),
+            "none" => Some(Err(NotOpened::NoCard(s.message))),
+            "refused" => Some(Err(refusal(s))),
+            "failed" | "closed" | "checked" => Some(Err(NotOpened::Failed(s.message))),
+            _ => None,
+        })?;
+        Ok(SdCard::start(paths, timing, card, ask))
     }
 
     fn start(paths: &Paths, timing: &Timing, card: Card, ask: String) -> SdCard {
@@ -538,11 +747,62 @@ pub enum Heard {
     /// [`EJECT_WAIT`] (how many, and the first). It stays open, and is
     /// said open again ([`Heard::Open`]) after this.
     NotEjected(String),
+    /// Check card ([`Slot::check`]): what the check found, or why there
+    /// was none (the card still open, if MPFree held files on it). The
+    /// card's opening again follows ([`Heard::Open`] or
+    /// [`Heard::NotOpened`]).
+    Checked(Result<Checked, String>),
+    /// Repair the card ([`Slot::repair`]): repaired, and the card opens
+    /// for saving ([`Heard::Open`] follows); or why not, and it opens read
+    /// only (or not at all) after this.
+    Repaired(Result<(), String>),
 }
 
 enum Opening {
     Say(String),
     Done(Box<Result<SdCard, NotOpened>>),
+}
+
+/// What the card is handed to the write window for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mend {
+    Check,
+    Repair,
+}
+
+/// What a check's or a repair's thread says.
+enum Mending {
+    Say(String),
+    /// MPFree still held files on the card: it stays open, and why.
+    Held(Box<SdCard>, String),
+    Checked(Result<Checked, String>),
+    Repaired(Result<(), String>),
+    /// The card's opening after it.
+    Done(Box<Result<SdCard, NotOpened>>),
+}
+
+/// Waits up to `wait` for this process to hold no file under `mount`
+/// (`held` lists them): why not, past it. Where open files can't be
+/// listed, it goes ahead, as a put away does.
+fn let_go(held: &Held, mount: &Path, wait: Duration) -> Result<(), String> {
+    let t0 = Instant::now();
+    loop {
+        match held(mount) {
+            Ok(v) if !v.is_empty() => {
+                if t0.elapsed() >= wait {
+                    return Err(format!(
+                        "MPFree still had {} file{} open on it ({}) after {} s",
+                        v.len(),
+                        if v.len() == 1 { "" } else { "s" },
+                        v[0].display(),
+                        wait.as_secs()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            _ => return Ok(()),
+        }
+    }
 }
 
 /// The card as the Browser's SD card place uses it: opened in a thread of
@@ -559,6 +819,8 @@ pub struct Slot {
     open: Option<SdCard>,
     closing: Option<thread::JoinHandle<Result<String, String>>>,
     ejecting: Option<Ejecting>,
+    /// A check or a repair under way ([`Slot::check`], [`Slot::repair`]).
+    mending: Option<(Mend, std::sync::mpsc::Receiver<Mending>)>,
     unused_since: Option<Instant>,
     looked: Instant,
     heard: Vec<Heard>,
@@ -579,6 +841,7 @@ impl Slot {
             open: None,
             closing: None,
             ejecting: None,
+            mending: None,
             unused_since: None,
             looked: Instant::now(),
             heard: Vec::new(),
@@ -630,8 +893,8 @@ impl Slot {
             self.heard.push(Heard::Open(c.card().clone()));
             return;
         }
-        // Being ejected: its answer comes first.
-        if self.opening.is_some() || self.ejecting.is_some() {
+        // Being ejected, checked or repaired: its answer comes first.
+        if self.opening.is_some() || self.ejecting.is_some() || self.mending.is_some() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -683,26 +946,8 @@ impl Slot {
         let spawned = thread::Builder::new()
             .name("sd-card-eject".into())
             .spawn(move || {
-                let t0 = Instant::now();
-                loop {
-                    match held(&mount) {
-                        // Where open files can't be listed, it closes as a
-                        // put away does.
-                        Ok(v) if !v.is_empty() => {
-                            if t0.elapsed() >= wait {
-                                let why = format!(
-                                    "MPFree still had {} file{} open on it ({}) after {} s",
-                                    v.len(),
-                                    if v.len() == 1 { "" } else { "s" },
-                                    v[0].display(),
-                                    wait.as_secs()
-                                );
-                                return Err(Box::new((c, why)));
-                            }
-                            thread::sleep(Duration::from_millis(50));
-                        }
-                        _ => break,
-                    }
+                if let Err(why) = let_go(&held, &mount, wait) {
+                    return Err(Box::new((c, why)));
                 }
                 Ok(c.close(&timing))
             });
@@ -742,12 +987,180 @@ impl Slot {
         self.ejecting.is_some()
     }
 
+    /// Check card (the SD card plan's screen 8a), in a thread: the card
+    /// closed once MPFree holds no file on it (as [`Slot::eject`] waits,
+    /// up to [`EJECT_WAIT`]; the caller first lets go of what it can),
+    /// checked by the write window, which changes nothing on it, then
+    /// opened again: for saving if the check found nothing to mend, else
+    /// read-only. [`Slot::tick`] says [`Heard::Checked`], then
+    /// [`Heard::Open`] or [`Heard::NotOpened`]. Without the write window,
+    /// or while the card is being opened, ejected, checked or repaired,
+    /// nothing happens (false).
+    pub fn check(&mut self) -> bool {
+        self.mend_with(
+            Mend::Check,
+            EJECT_WAIT,
+            Box::new(|root: &Path| mpfree_stream::storage::open_under(root)),
+        )
+    }
+
+    /// Repair the card (screen 8c, only ever when the owner asks), in a
+    /// thread: the card closed as for [`Slot::check`], then the write
+    /// window repairs it (fsck.exfat -y, which can change files anywhere
+    /// on the card), checks it again and opens it for saving. [`Slot::tick`]
+    /// says [`Heard::Repaired`], then [`Heard::Open`]; or, not repaired,
+    /// the card opened read-only (or [`Heard::NotOpened`]).
+    pub fn repair(&mut self) -> bool {
+        self.mend_with(
+            Mend::Repair,
+            EJECT_WAIT,
+            Box::new(|root: &Path| mpfree_stream::storage::open_under(root)),
+        )
+    }
+
+    /// Whether [`Slot::check`] or [`Slot::repair`] would start now: the
+    /// stick has the write window, and the card isn't being opened,
+    /// ejected, checked or repaired.
+    pub fn can_mend(&self) -> bool {
+        self.writes() && self.opening.is_none() && self.ejecting.is_none() && self.mending.is_none()
+    }
+
+    fn mend_with(&mut self, what: Mend, wait: Duration, held: Held) -> bool {
+        if !self.can_mend() {
+            return false;
+        }
+        let Some(w) = self.write.clone() else {
+            return false;
+        };
+        let card = self.open.take();
+        self.unused_since = None;
+        let before = self.closing.take();
+        let (paths, timing) = (self.paths.clone(), self.timing.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.heard.push(Heard::Say(match what {
+            Mend::Check => "sd card: checking it: closing it first".into(),
+            Mend::Repair => "sd card: repairing it, as asked: closing it first".into(),
+        }));
+        let spawned = thread::Builder::new()
+            .name("sd-card-mend".into())
+            .spawn(move || {
+                let mut say = |m: String| {
+                    let _ = tx.send(Mending::Say(m));
+                };
+                if let Some(h) = before {
+                    say(closed_line(h.join()));
+                }
+                if let Some(c) = card {
+                    let mount = c.card().mount.clone();
+                    if let Err(why) = let_go(&held, &mount, wait) {
+                        let _ = tx.send(Mending::Held(Box::new(c), why));
+                        return;
+                    }
+                    say(closed_line(Ok(c.close(&timing))));
+                }
+                let (said, next) = match what {
+                    Mend::Check => {
+                        let r = check(&w, &timing, &mut say);
+                        let next = match &r {
+                            Ok(k) if !k.clean() => {
+                                let u = if k.problems != 0 {
+                                    Unclean::Problems
+                                } else {
+                                    Unclean::Marked
+                                };
+                                read_only(&paths, &timing, k.message.clone(), Some(u), &mut say)
+                            }
+                            _ => open_either(&paths, Some(&w), &timing, &mut say),
+                        };
+                        (Mending::Checked(r.map_err(|e| e.message())), next)
+                    }
+                    Mend::Repair => match SdCard::repair(&w, &timing, &mut say) {
+                        Ok(c) => (Mending::Repaired(Ok(())), Ok(c)),
+                        Err(NotOpened::NoCard(m)) => {
+                            (Mending::Repaired(Err(m.clone())), Err(NotOpened::NoCard(m)))
+                        }
+                        Err(e) => {
+                            let why = e.message();
+                            let u = match &e {
+                                NotOpened::Unclean(_, u) => Some(*u),
+                                _ => None,
+                            };
+                            let next = read_only(&paths, &timing, why.clone(), u, &mut say);
+                            (Mending::Repaired(Err(why)), next)
+                        }
+                    },
+                };
+                let _ = tx.send(said);
+                let _ = tx.send(Mending::Done(Box::new(next)));
+            });
+        match spawned {
+            Ok(_) => {
+                self.mending = Some((what, rx));
+                true
+            }
+            Err(e) => {
+                // The card, if it was open, went with the thread that
+                // didn't start: asked to close without waiting.
+                let why = format!("its thread couldn't start ({e})");
+                self.heard.push(match what {
+                    Mend::Check => Heard::Checked(Err(why)),
+                    Mend::Repair => Heard::Repaired(Err(why)),
+                });
+                self.again = true;
+                self.heard.push(Heard::NotOpened(
+                    "The SD card closed and didn't open again.".to_string(),
+                ));
+                true
+            }
+        }
+    }
+
+    /// A check's or a repair's news, as its thread says it.
+    fn poll_mending(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some((what, rx)) = &self.mending else {
+            return;
+        };
+        let what = *what;
+        loop {
+            match rx.try_recv() {
+                Ok(Mending::Say(m)) => self.heard.push(Heard::Say(m)),
+                Ok(Mending::Held(c, why)) => {
+                    self.heard.push(match what {
+                        Mend::Check => Heard::Checked(Err(why)),
+                        Mend::Repair => Heard::Repaired(Err(why)),
+                    });
+                    self.heard.push(Heard::Open(c.card().clone()));
+                    self.open = Some(*c);
+                    self.looked = Instant::now();
+                    break;
+                }
+                Ok(Mending::Checked(r)) => self.heard.push(Heard::Checked(r)),
+                Ok(Mending::Repaired(r)) => self.heard.push(Heard::Repaired(r)),
+                Ok(Mending::Done(r)) => {
+                    self.opened(*r);
+                    break;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.again = false;
+                    self.heard.push(Heard::NotOpened(
+                        "The SD card didn't open: its thread stopped.".to_string(),
+                    ));
+                    break;
+                }
+            }
+        }
+        self.mending = None;
+    }
+
     /// Once a frame. `using` says whether anything shows or uses the card
     /// now (the browser shows, or its worker has jobs). What happened since
     /// the last tick, oldest first.
     pub fn tick(&mut self, using: bool) -> Vec<Heard> {
         self.poll_opening();
         self.poll_ejecting();
+        self.poll_mending();
         if self.closing.as_ref().is_some_and(|h| h.is_finished()) {
             if let Some(h) = self.closing.take() {
                 self.heard.push(Heard::Say(closed_line(h.join())));
@@ -775,18 +1188,7 @@ impl Slot {
             match rx.try_recv() {
                 Ok(Opening::Say(m)) => self.heard.push(Heard::Say(m)),
                 Ok(Opening::Done(r)) => {
-                    match *r {
-                        Ok(c) => {
-                            self.heard.push(Heard::Open(c.card().clone()));
-                            self.open = Some(c);
-                            self.unused_since = None;
-                            self.looked = Instant::now();
-                        }
-                        Err(e) => {
-                            self.again = matches!(e, NotOpened::Failed(_) | NotOpened::NoAnswer(_));
-                            self.heard.push(Heard::NotOpened(e.message()));
-                        }
-                    }
+                    self.opened(*r);
                     break;
                 }
                 Err(TryRecvError::Empty) => return,
@@ -800,6 +1202,22 @@ impl Slot {
             }
         }
         self.opening = None;
+    }
+
+    /// An opening's answer: the card open, or why not.
+    fn opened(&mut self, r: Result<SdCard, NotOpened>) {
+        match r {
+            Ok(c) => {
+                self.heard.push(Heard::Open(c.card().clone()));
+                self.open = Some(c);
+                self.unused_since = None;
+                self.looked = Instant::now();
+            }
+            Err(e) => {
+                self.again = matches!(e, NotOpened::Failed(_) | NotOpened::NoAnswer(_));
+                self.heard.push(Heard::NotOpened(e.message()));
+            }
+        }
     }
 
     /// Nothing used it for `put_away`: closed in a thread.
@@ -859,6 +1277,7 @@ fn open_card(s: &Status) -> Option<Card> {
         write: s.write.clone(),
         read_only: None,
         serial: s.serial,
+        unclean: None,
     })
 }
 
@@ -887,15 +1306,29 @@ fn open_either(
     }
     match SdCard::open(w, timing, say) {
         Err(NotOpened::Refused(why)) | Err(NotOpened::Failed(why)) => {
-            say(format!(
-                "sd card: not opened for saving: {why}; opening it read-only"
-            ));
-            let mut c = SdCard::open(read, timing, say)?;
-            c.card.read_only = Some(why);
-            Ok(c)
+            read_only(read, timing, why, None, say)
         }
+        Err(NotOpened::Unclean(why, u)) => read_only(read, timing, why, Some(u), say),
         r => r,
     }
+}
+
+/// The card through the read-only window, as the write window didn't
+/// open it for saving (`why`; `unclean`, when a repair can mend it).
+fn read_only(
+    read: &Paths,
+    timing: &Timing,
+    why: String,
+    unclean: Option<Unclean>,
+    say: &mut dyn FnMut(String),
+) -> Result<SdCard, NotOpened> {
+    say(format!(
+        "sd card: not opened for saving: {why}; opening it read-only"
+    ));
+    let mut c = SdCard::open(read, timing, say)?;
+    c.card.read_only = Some(why);
+    c.card.unclean = unclean;
+    Ok(c)
 }
 
 #[cfg(test)]
@@ -968,6 +1401,28 @@ pub(crate) mod tests {
                 }
             }
 
+            /// The card from now on: `Some("marked")` as Akai's system leaves
+            /// it (not put away cleanly), `Some("problems")` as one whose
+            /// check finds problems, None clean. The write window refuses a
+            /// marked card (saying the reason), checks it when asked, and
+            /// repairs it when asked (clean from then on), as
+            /// setup-sd-card-write.sh does.
+            pub fn mark(&self, reason: Option<&str>) {
+                let at = self.dir.join("marked");
+                match reason {
+                    Some(r) => fs::write(at, r).expect("the stand-in's mark"),
+                    None => {
+                        let _ = fs::remove_file(at);
+                    }
+                }
+            }
+
+            /// From now on a repair leaves the card as it was (refused,
+            /// read-only), as one the MPC's repair can't mend.
+            pub fn repairs_fail(&self) {
+                fs::write(self.dir.join("repair-fails"), "").expect("the stand-in's flag");
+            }
+
             /// The pad player's slot on these windows, quick to answer.
             pub fn slot(&self) -> Slot {
                 let timing = Timing {
@@ -999,16 +1454,58 @@ pub(crate) mod tests {
                 if let Ok(text) = fs::read_to_string(&request) {
                     let _ = fs::remove_file(&request);
                     let ask = text.lines().next().unwrap_or("").trim().to_string();
+                    let how = text.lines().nth(1).unwrap_or("").trim().to_string();
+                    let marked = fs::read_to_string(dir.join("marked")).ok();
+                    let mut repaired = String::new();
+                    if write && how == "check" {
+                        let (m, p) = match marked.as_deref() {
+                            Some("marked") => ("yes", 0),
+                            Some(_) => ("no", 4),
+                            None => ("no", 0),
+                        };
+                        let said = if p == 0 {
+                            "The card checks clean."
+                        } else {
+                            "Its check found problems (fsck.exfat -n exit code 4, see the notes)."
+                        };
+                        let _ = put(
+                            &status,
+                            &format!(
+                                "state=checked\nmessage={said}\nask={ask}\nmarked={m}\ndiskerror=no\nproblems={p}\nfiles=4490\nfsck=exfatprogs version : 1.2.2\n"
+                            ),
+                        );
+                        continue;
+                    }
+                    if let (true, Some(reason)) = (write, &marked) {
+                        if how == "repair" && !dir.join("repair-fails").exists() {
+                            let _ = fs::remove_file(dir.join("marked"));
+                            repaired = format!("repaired={reason}\n");
+                        } else {
+                            let (said, reason) = if how == "repair" {
+                                ("the repair ran (fsck.exfat -y exit code 4, see the notes), but still: the card wasn't safely removed last time (its exFAT is marked in use); it stays read-only", String::new())
+                            } else if reason == "marked" {
+                                ("the card wasn't safely removed last time (its exFAT is marked in use): check it on a computer first, or ask for a repair in the MPC", format!("reason={reason}\n"))
+                            } else {
+                                ("the card's check found problems (fsck.exfat -n, see the notes): check it on a computer first, or ask for a repair in the MPC", format!("reason={reason}\n"))
+                            };
+                            let _ = put(
+                                &status,
+                                &format!("state=refused\nmessage={said}\nask={ask}\n{reason}"),
+                            );
+                            continue;
+                        }
+                    }
                     let open = if write {
                         format!(
-                            "state=open\nmessage=The SD card is open; its MPFree folder can be written.\nask={ask}\ncard=mmcblk1\nfs=exfat\nsectors=124735488\nmount={}\nwrite={}\nserial=5EC01A2B\n",
+                            "state=open\nmessage=The SD card is open; its MPFree folder can be written.\nask={ask}\ncard=mmcblk1\nfs=exfat\nsectors=124735488\nmount={}\nwrite={}\nserial=5EC01A2B\n{repaired}",
                             card.display(),
                             card.join("MPFree").display()
                         )
                     } else {
                         format!(
-                            "state=open\nmessage=The SD card is open, read-only.\nask={ask}\ncard=mmcblk1\nfs=exfat\nsectors=124735488\nmount={}\ndirty=no\n",
-                            card.display()
+                            "state=open\nmessage=The SD card is open, read-only.\nask={ask}\ncard=mmcblk1\nfs=exfat\nsectors=124735488\nmount={}\ndirty={}\n",
+                            card.display(),
+                            if marked.as_deref() == Some("marked") { "yes" } else { "no" }
                         )
                     };
                     let _ = put(&status, &open);
@@ -1295,6 +1792,7 @@ pub(crate) mod tests {
             write: None,
             read_only: None,
             serial: None,
+            unclean: None,
         };
         assert_eq!(big.describe(), "exFAT, 63.9 GB");
         assert_eq!(new_word().len(), 32);
@@ -1635,6 +2133,196 @@ pub(crate) mod tests {
             h.iter().any(|x| matches!(x, Heard::Ejected(_)))
         });
         assert!(heard.iter().any(|h| matches!(h, Heard::Ejected(Ok(_)))));
+    }
+
+    /// Check card and Repair the card (the SD card plan's B4a), on the
+    /// stand-in windows: each closes the card, hands it to the write
+    /// window and opens it again.
+    fn mend_stand_in(tag: &str) -> (stand_in::StandIn, Slot) {
+        let dir = std::env::temp_dir().join(format!("mpfree-sd-card-{tag}-{}", std::process::id()));
+        let windows = stand_in::StandIn::start(&dir);
+        let slot = windows.slot();
+        (windows, slot)
+    }
+
+    fn open_card_heard(h: &[Heard]) -> Option<Card> {
+        h.iter().rev().find_map(|x| match x {
+            Heard::Open(c) => Some(c.clone()),
+            _ => None,
+        })
+    }
+
+    fn nothing_held() -> Held {
+        Box::new(|_: &Path| Ok(Vec::new()))
+    }
+
+    #[test]
+    fn a_marked_card_opens_read_only_and_says_a_repair_can_mend_it() {
+        let (windows, mut slot) = mend_stand_in("unclean");
+        windows.mark(Some("marked"));
+        slot.open();
+        let card = open_card_heard(&tick_until(&mut slot, true, opened)).unwrap();
+        assert!(card.write.is_none() && card.dirty);
+        assert_eq!(card.unclean, Some(Unclean::Marked));
+        assert!(card
+            .read_only
+            .as_deref()
+            .unwrap()
+            .contains("ask for a repair in the MPC"));
+        // Refused for something else (a FAT card, a locked one): no Check card.
+        let s = parse_status("state=refused\nmessage=the card is not exFAT\nask=ab\n").unwrap();
+        assert_eq!(
+            refusal(s),
+            NotOpened::Refused("the card is not exFAT".into())
+        );
+        let s = parse_status(
+            "state=refused\nmessage=its check found problems\nask=ab\nreason=problems\n",
+        )
+        .unwrap();
+        assert_eq!(
+            refusal(s),
+            NotOpened::Unclean("its check found problems".into(), Unclean::Problems)
+        );
+    }
+
+    #[test]
+    fn check_card_closes_the_card_checks_it_and_opens_it_again_read_only() {
+        let (windows, mut slot) = mend_stand_in("check");
+        windows.mark(Some("marked"));
+        slot.open();
+        tick_until(&mut slot, true, opened);
+        assert!(slot.mend_with(Mend::Check, EJECT_WAIT, nothing_held()));
+        assert!(
+            slot.mending.is_some() && slot.open.is_none(),
+            "closed while it is checked"
+        );
+        assert!(
+            !slot.mend_with(Mend::Repair, EJECT_WAIT, nothing_held()),
+            "one at a time"
+        );
+        slot.open();
+        let heard = tick_until(&mut slot, true, opened);
+        let checked = heard.iter().find_map(|h| match h {
+            Heard::Checked(r) => Some(r.clone()),
+            _ => None,
+        });
+        let k = checked.expect("the check said").expect("checked");
+        assert_eq!(
+            (k.problems, k.files, k.marked, k.diskerror),
+            (0, Some(4490), true, false)
+        );
+        assert!(!k.clean() && !k.unfinished());
+        assert!(heard
+            .iter()
+            .any(|h| matches!(h, Heard::Say(l) if l.contains("closed"))));
+        let card = open_card_heard(&heard).unwrap();
+        assert!(
+            card.write.is_none(),
+            "still read-only: the check changes nothing"
+        );
+        assert_eq!(card.unclean, Some(Unclean::Marked));
+        assert!(windows.dir.join("marked").exists(), "the card is as it was");
+        // Problems found: read-only, for its problems.
+        windows.mark(Some("problems"));
+        assert!(slot.mend_with(Mend::Check, EJECT_WAIT, nothing_held()));
+        let heard = tick_until(&mut slot, true, opened);
+        assert!(heard
+            .iter()
+            .any(|h| matches!(h, Heard::Checked(Ok(k)) if k.problems == 4 && !k.marked)));
+        assert_eq!(
+            open_card_heard(&heard).unwrap().unclean,
+            Some(Unclean::Problems)
+        );
+        // Nothing to mend any more: it opens for saving.
+        windows.mark(None);
+        assert!(slot.mend_with(Mend::Check, EJECT_WAIT, nothing_held()));
+        let heard = tick_until(&mut slot, true, opened);
+        assert!(heard
+            .iter()
+            .any(|h| matches!(h, Heard::Checked(Ok(k)) if k.clean())));
+        let card = open_card_heard(&heard).unwrap();
+        assert!(card.write.is_some() && card.unclean.is_none());
+    }
+
+    #[test]
+    fn repair_the_card_mends_it_and_opens_it_for_saving() {
+        let (windows, mut slot) = mend_stand_in("repair");
+        windows.mark(Some("marked"));
+        slot.open();
+        tick_until(&mut slot, true, opened);
+        assert!(slot.mend_with(Mend::Repair, EJECT_WAIT, nothing_held()));
+        let heard = tick_until(&mut slot, true, opened);
+        assert!(
+            heard.iter().any(|h| matches!(h, Heard::Repaired(Ok(())))),
+            "{heard:?}"
+        );
+        assert!(heard
+            .iter()
+            .any(|h| matches!(h, Heard::Say(l) if l.contains("repaired first: marked"))));
+        let card = open_card_heard(&heard).unwrap();
+        assert!(card.write.is_some() && card.unclean.is_none() && card.read_only.is_none());
+        assert!(!windows.dir.join("marked").exists());
+    }
+
+    #[test]
+    fn a_repair_that_doesnt_mend_it_leaves_it_read_only() {
+        let (windows, mut slot) = mend_stand_in("repair-fails");
+        windows.mark(Some("marked"));
+        windows.repairs_fail();
+        slot.open();
+        tick_until(&mut slot, true, opened);
+        assert!(slot.mend_with(Mend::Repair, EJECT_WAIT, nothing_held()));
+        let heard = tick_until(&mut slot, true, opened);
+        assert!(
+            heard.iter().any(
+                |h| matches!(h, Heard::Repaired(Err(why)) if why.contains("it stays read-only"))
+            ),
+            "{heard:?}"
+        );
+        let card = open_card_heard(&heard).unwrap();
+        assert!(card.write.is_none());
+        assert_eq!(
+            card.unclean, None,
+            "a repair can't mend it: no Check card again"
+        );
+    }
+
+    #[test]
+    fn a_check_leaves_the_card_open_while_mpfree_holds_a_file_on_it() {
+        let (windows, mut slot) = mend_stand_in("check-held");
+        windows.mark(Some("marked"));
+        slot.open();
+        tick_until(&mut slot, true, opened);
+        assert!(slot.mend_with(
+            Mend::Check,
+            Duration::from_millis(100),
+            Box::new(|root: &Path| Ok(vec![root.join("Breaks/kept.wav")])),
+        ));
+        let heard = tick_until(&mut slot, true, opened);
+        assert!(
+            matches!(&heard[..], [.., Heard::Checked(Err(why)), Heard::Open(_)]
+                if why.contains("1 file open on it") && why.contains("kept.wav")),
+            "{heard:?}"
+        );
+        assert!(slot.open.is_some() && !slot.mending.is_some());
+        assert!(
+            read_status(&windows.paths("-write")).is_none_or(|s| s.state != "checked"),
+            "never checked"
+        );
+    }
+
+    #[test]
+    fn a_window_from_before_checks_is_closed_again_and_the_check_says_so() {
+        let t = tmp("old-check");
+        let w = write_paths(&t);
+        let svc = write_service(&t, Answer::Open);
+        let r = check(&w, &quick(), &mut |_| {});
+        assert!(
+            matches!(&r, Err(NotOpened::Failed(m)) if m.contains("latest USB creator")),
+            "{r:?}"
+        );
+        svc.join().unwrap();
+        assert!(read_status(&w).is_some_and(|s| s.state == "closed"));
     }
 
     fn closed_said(h: &[Heard]) -> bool {
@@ -2024,6 +2712,9 @@ pub(crate) mod tests {
                         held = false;
                     }
                     Heard::Ejected(_) | Heard::NotEjected(_) => panic!("no eject asked: {h:?}"),
+                    Heard::Checked(_) | Heard::Repaired(_) => {
+                        panic!("no check or repair asked: {h:?}")
+                    }
                     Heard::Say(_) => {}
                 }
             }
