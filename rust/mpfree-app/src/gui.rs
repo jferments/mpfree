@@ -44431,6 +44431,36 @@ mod tests {
         drop(windows);
     }
 
+    /// Train 220's control sweep: on the Save as shot, the card picked in
+    /// Save to (the SD card plan's screen 4a), the stick's choice does
+    /// something and the card's, picked already, is off rather than dead;
+    /// nothing else on the screen is dead either.
+    #[test]
+    fn save_to_has_no_dead_choice_on_the_save_as_shot() {
+        use crate::smoke::{on_big_stack, sweep, Outcome};
+        let rows = on_big_stack(|| {
+            let make = || browser_sd_card(Fonts::embedded(), CardShot::SaveAs).unwrap();
+            let mut p = make();
+            let mut fresh = make;
+            sweep("browser-save-as-card", &mut p, &mut fresh)
+        });
+        let save_to: Vec<&crate::smoke::Row> =
+            rows.iter().filter(|r| r.target.id == "save-to").collect();
+        assert_eq!(save_to.len(), 2, "both drives swept");
+        assert_eq!(save_to[0].outcome, Outcome::Off, "the card, picked");
+        assert!(
+            !matches!(save_to[1].outcome, Outcome::Dead | Outcome::Off),
+            "the stick: {:?}",
+            save_to[1].outcome
+        );
+        let dead: Vec<String> = rows
+            .iter()
+            .filter(|r| r.outcome == Outcome::Dead)
+            .map(|r| format!("{} #{}", r.key(), r.target.index))
+            .collect();
+        assert!(dead.is_empty(), "dead: {dead:?}");
+    }
+
     /// S2b phase B2a: the card opened is a drive of its own for the audio
     /// tracks, given with its opening (a lease): the same lease while the
     /// slot keeps saying it is open, revoked at once when it closes (taken

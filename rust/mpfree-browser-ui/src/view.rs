@@ -1364,13 +1364,16 @@ impl Widget for BrowserView {
         match &s.modal {
             Modal::Keyboard { .. } => {
                 let k = keyboard_geo(r, save_to_of(&s.modal).is_some());
+                // The drive picked has nothing more to do (as a switch's
+                // side that is on).
+                let card = save_to_of(&s.modal).is_some_and(|t| t.card);
                 let mut out: Vec<Target> = k
                     .drives
                     .iter()
                     .flat_map(|d| {
                         [
-                            Target::tap("save-to", 0, "SD card", d.card),
-                            Target::tap("save-to", 1, "USB stick", d.stick),
+                            Target::tap("save-to", 0, "SD card", d.card).disabled_if(card),
+                            Target::tap("save-to", 1, "USB stick", d.stick).disabled_if(!card),
                         ]
                     })
                     .collect();
