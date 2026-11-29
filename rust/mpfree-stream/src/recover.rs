@@ -105,6 +105,14 @@ struct Files {
 
 /// Recover every take in `dir`, in name order.
 pub fn recover(fs: &mut dyn Fs, dir: &Path) -> io::Result<Vec<Found>> {
+    recover_leaving(fs, dir, &[])
+}
+
+/// [`recover`], leaving the takes whose stems are in `leave` exactly as
+/// they are: on the SD card, the first parts of takes that carried on on
+/// the stick and wait for them there ([`crate::rec::card_parts`]), which
+/// are no cut-off takes of their own.
+pub fn recover_leaving(fs: &mut dyn Fs, dir: &Path, leave: &[String]) -> io::Result<Vec<Found>> {
     let mut takes: BTreeMap<String, Files> = BTreeMap::new();
     for n in fs.list(dir)? {
         if let Some(s) = n.strip_suffix(".wav.recording") {
@@ -117,6 +125,7 @@ pub fn recover(fs: &mut dyn Fs, dir: &Path) -> io::Result<Vec<Found>> {
             }
         }
     }
+    takes.retain(|stem, _| !leave.iter().any(|l| l == stem));
     let mut out = Vec::with_capacity(takes.len());
     for (stem, files) in takes {
         let id = id_of_stem(&stem).expect("checked above");

@@ -16263,9 +16263,9 @@ fn player_session(
             out.note(&line);
         }
         // A take made whole: the project's copy of it has the zeros until
-        // the next save.
+        // the next save, and the SD card's spare copy of its part can go.
         if tracks.take_joined() {
-            out.show(gui::ToUi::Edited);
+            out.show(gui::ToUi::TakeJoined);
         }
         while let Some(r) = tracks.take_problem() {
             out.show(gui::ToUi::Problem(r));

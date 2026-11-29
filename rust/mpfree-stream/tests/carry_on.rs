@@ -14,10 +14,11 @@ use mpfree_stream::crc32c;
 use mpfree_stream::format;
 use mpfree_stream::fsio::Fs;
 use mpfree_stream::rec::{
-    checkpoint_path, final_path, hole_path, join, recording_path, stem, Hole, Joined, Meta,
-    RecFormat, RecId, Take, TakeState, Why, DATA_AT, HOLE_PATH_MAX,
+    card_parts, checkpoint_path, final_path, forget_part, hole_path, join, joined_path,
+    recording_path, stem, CardParts, Hole, Joined, Meta, RecFormat, RecId, Take, TakeState, Why,
+    DATA_AT, HOLE_PATH_MAX,
 };
-use mpfree_stream::recover::{check_whole, checked, recover, Found};
+use mpfree_stream::recover::{check_whole, checked, recover, recover_leaving, Found};
 use mpfree_stream::testkit::{played, Cut, Damage, FakeClock, ModelStick, Names};
 use mpfree_stream::writer::{Gate, TakeNo, Writer, WriterConfig};
 
@@ -459,7 +460,7 @@ fn a_carry_on_that_fails_leaves_nothing_and_is_tried_again() {
 }
 
 #[test]
-fn nothing_committed_on_the_card_carries_on_whole_with_no_hole() {
+fn nothing_committed_on_the_card_carries_on_whole_with_no_hole_and_its_card_files_spare() {
     let mut d = Drives::default();
     let mut t = Take::arm(
         &mut d,
@@ -480,11 +481,23 @@ fn nothing_committed_on_the_card_carries_on_whole_with_no_hole() {
         !d.stick.exists(&hole_path(&stick(), &name())),
         "nothing is missing"
     );
+    // The card's files are spare from the start: its next opening for
+    // saving removes them, rather than keeping their uncommitted bytes as
+    // audio that couldn't be checked.
+    let parts = card_parts(&mut d, &stick(), CARD_ID, SERIAL);
+    assert_eq!(parts.joined, vec![name()]);
+    assert!(parts.waiting.is_empty());
     t.stop();
     assert!(t.finish(&mut d));
     let (l, samples) = read_wav(&mut d, &t.final_path());
     assert_eq!(l.frames, 3000);
     assert!(samples == audio(STEREO_FLOAT, 0, 3000));
+    d.card.pulled = false;
+    assert!(d.card.exists(&recording_path(&card(), &name())));
+    forget_part(&mut d, &card(), &stick(), &name()).unwrap();
+    assert!(!d.card.exists(&recording_path(&card(), &name())));
+    assert!(!d.card.exists(&checkpoint_path(&card(), &name())));
+    assert_eq!(d.stick.names(), vec![final_path(&stick(), &name())]);
 }
 
 #[test]
@@ -759,6 +772,10 @@ fn a_card_pulled_after_any_step_keeps_what_its_hole_record_says_and_no_frame_is_
                         assert_eq!(n.ok(), Some(b.len()), "{what}, {how:?} {names:?}");
                         assert_eq!(crc32c::of(&b), h.crc, "{what}, {how:?} {names:?}");
                     }
+                } else {
+                    // Nothing committed there: its files are spare from
+                    // the start.
+                    left.push(joined_path(&stick(), &s));
                 }
                 left.sort();
                 assert_eq!(d.stick.names(), left, "{what}: nothing else left");
@@ -835,10 +852,95 @@ fn a_take_that_carried_on_is_made_whole_on_the_stick_once_its_card_is_back() {
         assert_eq!(d.card.ops, card_ops, "nothing written to the card");
         assert_eq!(
             d.stick.names(),
-            vec![final_path(&stick(), &name())],
-            "only the take is left"
+            vec![
+                final_path(&stick(), &name()),
+                joined_path(&stick(), &name())
+            ],
+            "only the take is left, and the record saying the card's part is spare"
         );
+        let mut b = vec![0u8; 4096];
+        d.read_at(&joined_path(&stick(), &name()), 0, &mut b)
+            .unwrap();
+        let h = Hole::decode(&b).expect("the record, renamed");
+        assert_eq!((h.card, h.serial, h.frames), (CARD_ID, SERIAL, c));
     }
+}
+
+/// The card's side once it opens for saving again: a part a take still
+/// waits for is no cut-off take, and its recovery leaves it for the join;
+/// once the take is whole the part is spare, and only it goes from the
+/// card's work folder.
+#[test]
+fn the_cards_recovery_leaves_a_waiting_part_and_removes_it_once_the_take_is_whole() {
+    let fmt = STEREO_FLOAT;
+    let frames = 6 * 8192;
+    let mut d = Drives::default();
+    let c = carried_and_finished(&mut d, fmt, 2 * 8192 + 10, frames);
+    let rec = recording_path(&card(), &name());
+    let ckpt = checkpoint_path(&card(), &name());
+    assert!(d.card.exists(&rec) && d.card.exists(&ckpt));
+    // Waiting: named by its hole record, for this card only.
+    let parts = card_parts(&mut d, &stick(), CARD_ID, SERIAL);
+    assert_eq!(parts.waiting, vec![name()]);
+    assert!(parts.joined.is_empty());
+    assert_eq!(
+        card_parts(&mut d, &stick(), *b"another-card-id!", SERIAL),
+        CardParts::default()
+    );
+    assert_eq!(
+        card_parts(&mut d, &stick(), CARD_ID, SERIAL + 1),
+        CardParts::default(),
+        "a copy of the folder on a card with another serial"
+    );
+    // The card's recovery leaves it as it is; another cut-off take beside
+    // it is recovered as ever.
+    let card_ops = d.card.ops;
+    let found = recover_leaving(&mut d, &card(), &parts.waiting).unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(d.card.ops, card_ops, "nothing written to the card");
+    assert!(d.card.exists(&rec) && d.card.exists(&ckpt));
+    let all = recover(&mut d.clone(), &card()).unwrap();
+    assert!(
+        matches!(all.as_slice(), [Found::CutOff { .. }]),
+        "without the leave the part is a cut-off take: {all:?}"
+    );
+    // Joined from where it was left.
+    let j = join(&mut d, &stick(), &name(), &part_on_the_card(), &mut || {});
+    assert_eq!(j.unwrap(), Joined::Whole(c));
+    let parts = card_parts(&mut d, &stick(), CARD_ID, SERIAL);
+    assert!(parts.waiting.is_empty());
+    assert_eq!(parts.joined, vec![name()]);
+    // Spare now: it goes, then its record; Recordings isn't touched.
+    let kept = PathBuf::from("/card/MPFree/Recordings/Kept.wav");
+    d.card.create(&kept, true).unwrap();
+    assert!(forget_part(&mut d, &card(), &stick(), &name()).unwrap());
+    assert!(!d.card.exists(&rec) && !d.card.exists(&ckpt));
+    assert!(d.card.exists(&kept));
+    assert!(!d.stick.exists(&joined_path(&stick(), &name())));
+    whole_on_the_stick(&mut d, fmt, frames, "after the card's part went");
+    assert_eq!(
+        card_parts(&mut d, &stick(), CARD_ID, SERIAL),
+        CardParts::default()
+    );
+    // Again: nothing more to do.
+    assert!(!forget_part(&mut d, &card(), &stick(), &name()).unwrap());
+}
+
+/// A hole record whose take moved away (a later start's recovery put the
+/// take in Recordings) waits for nothing: the card's part is then a
+/// cut-off take of its own, as before.
+#[test]
+fn a_hole_record_with_no_take_beside_it_waits_for_nothing() {
+    let mut d = Drives::default();
+    carried_and_finished(&mut d, STEREO_FLOAT, 2 * 8192 + 10, 6 * 8192);
+    let fin = final_path(&stick(), &name());
+    let moved = PathBuf::from("/stick/library/Recordings").join(format!("{}.wav", name()));
+    d.stick.rename(&fin, &moved).unwrap();
+    assert!(d.stick.exists(&hole_path(&stick(), &name())));
+    assert_eq!(
+        card_parts(&mut d, &stick(), CARD_ID, SERIAL),
+        CardParts::default()
+    );
 }
 
 #[test]

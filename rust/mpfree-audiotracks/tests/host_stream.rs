@@ -1157,6 +1157,26 @@ fn a_take_on_the_card_carries_on_on_the_stick_when_the_card_goes() {
     );
     assert_eq!(r.h.card_parts(), [0]);
 
+    // Were the card to open for saving now, its recovery would leave the
+    // part where it is, for the join: it is no cut-off take, and nothing
+    // lands in its Recordings or System status.
+    let keep = scratch("carry-card-keep");
+    let found = mpfree_audiotracks::files::recover_card(&card, &keep, Some(&stick), mark).unwrap();
+    assert!(
+        found.lines.is_empty() && found.reports.is_empty(),
+        "{found:?}"
+    );
+    // The take's part stays for the join. The track's next take, only
+    // armed when the card went, carried on with nothing committed: its
+    // files on the card hold no audio and go.
+    assert!(
+        matches!(found.notes.as_slice(), [spare, left]
+            if spare.contains("1 take whole on the USB stick")
+                && left.contains("1 take that carried on on the USB stick has its first part here, left for the join")),
+        "{found:?}"
+    );
+    assert!(hole.from.is_file() && ckpt.is_file());
+    assert_eq!(std::fs::read_dir(&keep).unwrap().count(), 0);
     // The same card is back (read-only, as a pulled card comes back): the
     // take gets its first part from it, into its file on the stick, and
     // is whole there; nothing on the card changes.
@@ -1206,6 +1226,12 @@ fn a_take_on_the_card_carries_on_on_the_stick_when_the_card_goes() {
         "the take is whole on the stick"
     );
     assert!(!holes[0].exists(), "its hole record goes");
+    let joined = PathBuf::from(
+        holes[0]
+            .to_string_lossy()
+            .replace(".wav.hole", ".wav.joined"),
+    );
+    assert!(joined.is_file(), "renamed: the card's part is spare");
     // Whole: nothing waits for the card, and System status says so.
     assert!(r.h.card_parts().is_empty());
     problems.extend(said(&mut r));
@@ -1224,8 +1250,24 @@ fn a_take_on_the_card_carries_on_on_the_stick_when_the_card_goes() {
     assert_eq!(whole.path.as_deref(), Some(path.as_path()));
     assert!(whole.file.ends_with("_whole.wav"), "{}", whole.file);
     assert_ne!(whole.file, saved.takes[0].file);
+    // The card open for saving next: its spare part goes from its work
+    // folder, then the record on the stick; still nothing in Recordings.
+    let found = mpfree_audiotracks::files::recover_card(&card, &keep, Some(&stick), mark).unwrap();
+    assert!(
+        found.lines.is_empty() && found.reports.is_empty(),
+        "{found:?}"
+    );
+    assert!(
+        matches!(found.notes.as_slice(), [n] if n.contains("removed from the SD card's work folder")),
+        "{found:?}"
+    );
+    assert!(!hole.from.exists() && !ckpt.exists());
+    assert!(!joined.exists());
+    assert_eq!(std::fs::read_dir(&keep).unwrap().count(), 0);
+    assert!(path.is_file(), "the whole take stays on the stick");
     let _ = std::fs::remove_dir_all(&card);
     let _ = std::fs::remove_dir_all(&stick);
+    let _ = std::fs::remove_dir_all(&keep);
 }
 
 /// The SD card goes while a take records on it and the stick can't take
