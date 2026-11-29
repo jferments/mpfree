@@ -6,7 +6,9 @@
 use crate::export::{
     ExportBits, ExportInput, ExportPanel, ExportPhase, ExportRange, StemsBy, EXPORT_RATES,
 };
-use crate::state::{Button, Filter, Input, Key, Modal, Row, Screen, Sort, Source, SOURCES};
+use crate::state::{
+    Button, Filter, Input, Key, Modal, Row, Screen, Sort, Source, ON_CARD, SOURCES,
+};
 use mpfree_library::{AudioFormat, Kind, Place};
 use mpfree_ui::draw;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
@@ -51,6 +53,8 @@ struct Geo {
     search: Rect,
     sort: Rect,
     status: Rect,
+    /// `Screen::list_note`'s two lines above the filters (empty without).
+    list_note: Rect,
     place_rows: Vec<Rect>,
     /// New project, at the foot of the places column (`Screen::new_project`).
     new_project: Option<Rect>,
@@ -133,6 +137,9 @@ fn map_geo(r: Rect) -> MapGeo {
     }
 }
 
+/// Room for `Screen::list_note`: two lines of small words.
+const LIST_NOTE_H: i32 = 46;
+
 fn card_body(r: Rect) -> Rect {
     draw::card_head(r).1
 }
@@ -183,6 +190,11 @@ impl Geo {
         let (head, body) = inner.take_top(HEAD_H);
         let (status, body) = body.take_bottom(STATUS_H);
         let (foot, rows) = body.take_bottom(FOOT_H);
+        let (list_note, rows) = if s.list_note.is_some() {
+            rows.take_bottom(LIST_NOTE_H)
+        } else {
+            (Rect::new(rows.x, rows.bottom(), rows.w, 0), rows)
+        };
         let (back, head_rest) = head.take_left(if s.can_go_back { 56 } else { 0 });
         let mut list_buttons = Vec::new();
         let mut right = head_rest;
@@ -258,6 +270,7 @@ impl Geo {
             search,
             sort,
             status,
+            list_note,
             place_rows,
             new_project,
             ejected: (s.card_ejected && SOURCES.get(s.source) == Some(&Source::Place(Place::Card)))
@@ -290,22 +303,64 @@ struct Keys {
     field: Rect,
     title: Rect,
     keys: Vec<(Key, Rect)>,
+    /// Save as's Save to, when it shows (the SD card plan's screen 4a).
+    drives: Option<Drives>,
 }
 
-fn keyboard_geo(r: Rect) -> Keys {
+/// Save to's row under the name: its label, a button for each drive, and
+/// the line under them.
+struct Drives {
+    label: Rect,
+    card: Rect,
+    stick: Rect,
+    note: Rect,
+}
+
+/// The keyboard over the browser; with `save_to`, Save as's Save to row
+/// and its line between the name and the keys, which are that much
+/// shorter.
+fn keyboard_geo(r: Rect, save_to: bool) -> Keys {
     let card = Rect::new(r.x + 40, r.y + 30, r.w - 80, r.h - 60);
     let inner = card.inset(20);
     let (title, rest) = inner.take_top(30);
     let (field, rest) = rest.take_top(64);
-    let (_, kb) = rest.take_top(16);
+    let (drives, rest) = if save_to {
+        let (_, rest) = rest.take_top(10);
+        // A drive's button is a dialog button: 64 px (layout spec 1a's
+        // Normal), the keys under it still 64 px or more.
+        let (row, rest) = rest.take_top(64);
+        let (_, rest) = rest.take_top(6);
+        let (note, rest) = rest.take_top(22);
+        let (label, buttons) = row.take_left(102);
+        let w = (buttons.w - 12) / 2;
+        let d = Drives {
+            label,
+            card: Rect::new(buttons.x, buttons.y, w, buttons.h),
+            stick: Rect::new(buttons.right() - w, buttons.y, w, buttons.h),
+            note: Rect::new(buttons.x, note.y, buttons.w, note.h),
+        };
+        (Some(d), rest.take_top(10).1)
+    } else {
+        (None, rest.take_top(16).1)
+    };
+    let kb = rest;
     let rows = 5;
     let kh = (kb.h - (rows - 1) * 8) / rows;
     let kw = (kb.w - 11 * 8) / 12;
+    // The widest row, 12 keys: the number row and its Backspace fill it,
+    // so Backspace is a whole key wide (layout spec 1a: a text key is
+    // 64 px or more), not what the centred row left over.
+    let full = 12 * kw + 11 * 8;
+    let left = kb.x + (kb.w - full) / 2;
     let mut keys = Vec::new();
     for (ri, row) in KEY_ROWS.iter().enumerate() {
         let y = kb.y + ri as i32 * (kh + 8);
         let n = row.chars().count() as i32 + if ri == 3 { 2 } else { 0 };
-        let mut x = kb.x + (kb.w - (n * kw + (n - 1) * 8)) / 2;
+        let mut x = if ri == 0 {
+            left
+        } else {
+            kb.x + (kb.w - (n * kw + (n - 1) * 8)) / 2
+        };
         if ri == 3 {
             keys.push((Key::Shift, Rect::new(x, y, kw * 2 + 8, kh)));
             x += 2 * (kw + 8);
@@ -315,7 +370,7 @@ fn keyboard_geo(r: Rect) -> Keys {
             x += kw + 8;
         }
         if ri == 0 {
-            keys.push((Key::Backspace, Rect::new(x, y, kb.right() - x, kh)));
+            keys.push((Key::Backspace, Rect::new(x, y, left + full - x, kh)));
         }
     }
     let y = kb.y + 4 * (kh + 8);
@@ -331,7 +386,96 @@ fn keyboard_geo(r: Rect) -> Keys {
         field,
         title,
         keys,
+        drives,
     }
+}
+
+/// Whether the keyboard asks Save as's Save to (screen 4a).
+fn save_to_of(m: &Modal) -> Option<&crate::state::SaveTo> {
+    match m {
+        Modal::Keyboard {
+            purpose: crate::state::Purpose::SaveAs(Some(to)),
+            ..
+        } => Some(to),
+        _ => None,
+    }
+}
+
+/// "41.2 GB free", "650 MB free"; nothing until the worker has looked.
+fn free_words(bytes: Option<u64>) -> Option<String> {
+    let b = bytes? as f64;
+    Some(if b >= 1e9 {
+        format!("{:.1} GB free", b / 1e9)
+    } else {
+        format!("{:.0} MB free", b / 1e6)
+    })
+}
+
+/// Save as's Save to (the SD card plan's screen 4a): "Save to", the SD
+/// card's button (its MPFree / Projects and room) and the USB stick's,
+/// the one picked outlined in the accent, and the line under them.
+fn paint_save_to(cx: &mut PaintCx, d: &Drives, to: &crate::state::SaveTo) {
+    let t = cx.theme.clone();
+    cx.text(
+        FontId::Sans,
+        t.size_small,
+        d.label,
+        Align::Left,
+        t.text_dim,
+        "Save to",
+    );
+    let card_words = match free_words(to.rooms.card) {
+        Some(f) => format!("MPFree / Projects \u{b7} {f}"),
+        None => "MPFree / Projects".to_string(),
+    };
+    let stick_words = free_words(to.rooms.stick).unwrap_or_default();
+    for (r, name, words, picked, card) in [
+        (d.card, "SD card", card_words, to.card, true),
+        (d.stick, "USB stick", stick_words, !to.card, false),
+    ] {
+        cx.canvas.fill_round_rect(r, t.round(10), t.raised);
+        if picked {
+            cx.canvas.stroke_round_rect(r, t.round(10), 2, t.accent);
+        } else {
+            cx.canvas.stroke_round_rect(r, t.round(10), 1, t.outline);
+        }
+        let ink = if picked { t.accent } else { t.text_dim };
+        let (icon, rest) = r.inset_xy(14, 0).take_left(30);
+        if card {
+            source_icon(cx, icon, Source::Place(Place::Card), ink);
+        } else {
+            stick_icon(cx, icon, ink);
+        }
+        let (name_r, words_r) = rest.inset_xy(8, 0).take_left(150);
+        cx.text(FontId::Bold, t.size_body, name_r, Align::Left, t.text, name);
+        cx.text(
+            FontId::Sans,
+            t.size_small * 0.86,
+            words_r.inset_xy(4, 0),
+            Align::Right,
+            t.text_dim,
+            &words,
+        );
+    }
+    cx.text(
+        FontId::Sans,
+        t.size_small * 0.86,
+        d.note,
+        Align::Left,
+        t.text_dim,
+        "The whole project goes to the drive you pick: its sounds and its takes too, so that drive alone can open it.",
+    );
+}
+
+/// A USB stick: its body and, on top, its plug with two contacts.
+fn stick_icon(cx: &mut PaintCx, r: Rect, c: Color) {
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    cx.canvas
+        .stroke_round_rect(Rect::new(x - 7, y - 3, 14, 15), 3, 2, c);
+    cx.canvas
+        .stroke_round_rect(Rect::new(x - 5, y - 11, 10, 9), 1, 2, c);
+    cx.canvas.fill_rect(Rect::new(x - 3, y - 8, 2, 2), c);
+    cx.canvas.fill_rect(Rect::new(x + 1, y - 8, 2, 2), c);
 }
 
 fn key_label(k: Key, shift: bool) -> String {
@@ -354,19 +498,197 @@ fn key_label(k: Key, shift: bool) -> String {
 struct Ask {
     card: Rect,
     text: Rect,
+    /// Where [`confirm_body`]'s lines go (empty when it has none).
+    body: Rect,
+    /// [`confirm_note`]'s box, under the body, when it has one.
+    note: Option<Rect>,
     no: Rect,
     yes: Rect,
 }
 
-fn confirm_geo(r: Rect) -> Ask {
-    let w = 620.min(r.w - 40);
-    let card = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - 230) / 2, w, 230);
+/// A box under a confirm sheet's lines: its heading (in the warning
+/// colour) and its words. Screen 4b's takes still on the card.
+fn confirm_note(what: &crate::state::Confirm) -> Option<(String, String)> {
+    match what {
+        crate::state::Confirm::SaveCardOut(a) if a.on_card > 0 => Some((
+            match a.on_card {
+                1 => "A take is on the card".to_string(),
+                n => format!("{n} takes are on the card"),
+            },
+            "On the stick they're silent until the same card is back and you save again: then they're copied in.".to_string(),
+        )),
+        _ => None,
+    }
+}
+
+/// The lines a confirm sheet says under its question, each with whether
+/// it is faint: Delete for good on the SD card says why it can't be put
+/// back (the SD card plan's screen 3c).
+fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
+    match what {
+        crate::state::Confirm::DeleteForGood(loc) => vec![
+            (
+                "The SD card has no Trash, so it can't be put back.".into(),
+                false,
+            ),
+            (
+                format!(
+                    "It goes from the card's {}. Copy it to the library first to keep a copy on the USB stick.",
+                    loc.parent().map(|p| p.names().join(" / ")).unwrap_or_default()
+                ),
+                true,
+            ),
+        ],
+        // Screen 5b: why, and that nothing went. The stick's copy of a
+        // card project's last good save (B3c) is said as such.
+        crate::state::Confirm::OpenedEarlier(a) => {
+            let last = match &a.last {
+                Some(t) => format!("Its last save, {t}, doesn't check"),
+                None => "Its last save doesn't check".to_string(),
+            };
+            let (opened, after) = if a.from_stick {
+                (
+                    format!("its copy on the USB stick, from {}", a.saved),
+                    "Nothing was deleted: Earlier saves has the last save. Your next save puts this one back on the card.",
+                )
+            } else {
+                (
+                    format!("its save from {}", a.saved),
+                    "Nothing was deleted: Earlier saves has both. Your next save carries on from this one.",
+                )
+            };
+            vec![
+                (
+                    format!(
+                        "{last}: it may have been cut off when the card came out or the power went. So {opened} opened instead."
+                    ),
+                    false,
+                ),
+                (after.to_string(), true),
+            ]
+        }
+        // Screen 8b: what Check card found, line by line.
+        crate::state::Confirm::CardChecked(k) => {
+            let mut v = vec![(
+                if k.problems {
+                    "Its folders and files: the check found problems a repair would mend."
+                        .to_string()
+                } else {
+                    match k.files {
+                        Some(n) => format!(
+                            "Its folders and files: no problems found ({} files).",
+                            thousands(n)
+                        ),
+                        None => "Its folders and files: no problems found.".to_string(),
+                    }
+                },
+                false,
+            )];
+            if k.marked {
+                v.push((
+                    "Its \u{201c}not put away cleanly\u{201d} mark is still set. Akai's system leaves it whenever it has had the card, so this is usual.".into(),
+                    false,
+                ));
+            }
+            if k.diskerror {
+                v.push((
+                    "It says a disk error was seen by the last system that wrote to it.".into(),
+                    false,
+                ));
+            }
+            v.push((
+                if k.problems {
+                    "Repair mends them and clears the mark, and then MPFree records and saves on the card again. Not now keeps it read only."
+                } else {
+                    "Repair clears the mark, and then MPFree records and saves on the card again. Not now keeps it read only."
+                }
+                .into(),
+                true,
+            ));
+            v
+        }
+        // Screen 8c: what a repair can do, before it is chosen.
+        crate::state::Confirm::RepairCard(_) => vec![
+            (
+                "Repair uses the MPC's own card repair. It rewrites the card's records to match what is really on it, and clears the mark.".into(),
+                false,
+            ),
+            (
+                "It can change files anywhere on the card, not only in MPFree's folder: a file whose record is wrong may come out shorter, or be moved to a folder of found pieces. If anything on the card matters to you, copy it to a computer first.".into(),
+                false,
+            ),
+            (
+                "It takes a minute or two. Leave the card in and the MPC on until it says it's done; then the card is checked again.".into(),
+                true,
+            ),
+        ],
+        crate::state::Confirm::SaveCardOut(a) => vec![(
+            if a.read_only {
+                "MPFree can save there again once the card is checked. Or save it whole on the USB stick: the card's copy stays as it was."
+            } else if a.on_card > 0 {
+                "Put the same card back in to save it there. Or save it on the USB stick: the card's copy stays as it was."
+            } else {
+                "Put the same card back in to save it there. Or save it whole on the USB stick: the card's copy stays as it was."
+            }
+            .to_string(),
+            false,
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// 4490 as "4,490".
+fn thousands(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (k, c) in d.chars().enumerate() {
+        if k > 0 && (d.len() - k).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
+    let tall = !confirm_body(what).is_empty();
+    let note = confirm_note(what).is_some();
+    let (w, h) = match what {
+        // Screen 4b: wider, and taller with the takes' box.
+        crate::state::Confirm::SaveCardOut(_) => (820, if note { 372 } else { 268 }),
+        // Screen 5b: its two paragraphs.
+        crate::state::Confirm::OpenedEarlier(_) => (760, 320),
+        // Screens 8b and 8c, as wide as 4b, with their paragraphs.
+        crate::state::Confirm::CardChecked(k) => {
+            (820, if k.marked && k.diskerror { 400 } else { 360 })
+        }
+        crate::state::Confirm::RepairCard(_) => (820, 420),
+        _ if tall => (760, 300),
+        _ => (620, 230),
+    };
+    let w = w.min(r.w - 40);
+    let card = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
     let inner = card.inset(24);
     let (btns, text) = inner.take_bottom(64);
+    let (text, body) = if tall {
+        let (t, rest) = text.take_top(48);
+        (t, rest.take_bottom(16).1)
+    } else {
+        (text, Rect::new(text.x, text.bottom(), text.w, 0))
+    };
+    let (body, note) = if note {
+        // The box at the body's foot, 94 high, under the lines.
+        let (n, b) = body.take_bottom(96);
+        (b, Some(n.take_bottom(94).0))
+    } else {
+        (body, None)
+    };
     let bw = (btns.w - 12) / 2;
     Ask {
         card,
         text,
+        body,
+        note,
         no: Rect::new(btns.x, btns.y, bw, btns.h),
         yes: Rect::new(btns.x + bw + 12, btns.y, bw, btns.h),
     }
@@ -845,6 +1167,16 @@ impl BrowserView {
         Geo::new(r, &Screen::empty()).visible()
     }
 
+    /// As [`BrowserView::rows_in`], with the list's foot note shown
+    /// (`Screen::list_note`) when `note` is true.
+    pub fn rows_in_noted(r: Rect, note: bool) -> usize {
+        let mut s = Screen::empty();
+        if note {
+            s.list_note = Some(String::new());
+        }
+        Geo::new(r, &s).visible()
+    }
+
     /// The middle of the star of the `k`th row shown, in a browser drawn
     /// in `r` (for tests and the touch tools).
     pub fn star_point(r: Rect, k: usize) -> (i32, i32) {
@@ -891,20 +1223,36 @@ impl BrowserView {
         }
         match &s.modal {
             Modal::Keyboard { .. } => {
-                let k = keyboard_geo(r);
+                let k = keyboard_geo(r, save_to_of(&s.modal).is_some());
+                if let Some(d) = &k.drives {
+                    if d.card.contains(x, y) {
+                        return Some(Input::SaveTo(true));
+                    }
+                    if d.stick.contains(x, y) {
+                        return Some(Input::SaveTo(false));
+                    }
+                }
                 return k
                     .keys
                     .iter()
                     .find(|(_, kr)| kr.contains(x, y))
                     .map(|(key, _)| Input::Key(*key));
             }
-            Modal::Confirm { .. } => {
-                let a = confirm_geo(r);
+            Modal::Confirm { what, .. } => {
+                let a = confirm_geo(r, what);
                 if a.yes.contains(x, y) {
                     return Some(Input::ConfirmYes);
                 }
-                if a.no.contains(x, y) || !a.card.contains(x, y) {
+                if a.no.contains(x, y) {
                     return Some(Input::ConfirmNo);
+                }
+                // Screen 5b's sheet only tells: a tap beside it closes it,
+                // as OK does (its left-hand button opens Earlier saves).
+                if !a.card.contains(x, y) {
+                    return Some(match what {
+                        crate::state::Confirm::OpenedEarlier(_) => Input::ConfirmYes,
+                        _ => Input::ConfirmNo,
+                    });
                 }
                 return None;
             }
@@ -1026,15 +1374,30 @@ impl Widget for BrowserView {
         }
         match &s.modal {
             Modal::Keyboard { .. } => {
-                return keyboard_geo(r)
-                    .keys
+                let k = keyboard_geo(r, save_to_of(&s.modal).is_some());
+                // The drive picked has nothing more to do (as a switch's
+                // side that is on).
+                let card = save_to_of(&s.modal).is_some_and(|t| t.card);
+                let mut out: Vec<Target> = k
+                    .drives
                     .iter()
-                    .enumerate()
-                    .map(|(i, (key, kr))| Target::tap("key", i, format!("{key:?}"), *kr))
+                    .flat_map(|d| {
+                        [
+                            Target::tap("save-to", 0, "SD card", d.card).disabled_if(card),
+                            Target::tap("save-to", 1, "USB stick", d.stick).disabled_if(!card),
+                        ]
+                    })
                     .collect();
+                out.extend(
+                    k.keys
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (key, kr))| Target::tap("key", i, format!("{key:?}"), *kr)),
+                );
+                return out;
             }
-            Modal::Confirm { .. } => {
-                let a = confirm_geo(r);
+            Modal::Confirm { what, .. } => {
+                let a = confirm_geo(r, what);
                 return vec![
                     Target::tap("confirm-yes", 0, "Yes", a.yes),
                     Target::tap("confirm-no", 0, "No", a.no),
@@ -1072,7 +1435,10 @@ impl Widget for BrowserView {
         }
         for (b, br) in &g.detail_buttons {
             let label = detail_label(s, *b);
-            out.push(Target::tap("button", *b as usize, &label, *br));
+            out.push(
+                Target::tap("button", *b as usize, &label, *br)
+                    .disabled_if(s.detail.off.contains(b)),
+            );
         }
         if let (Some(m), Some(map)) = (&g.map, &s.pad_map) {
             if map.banks > 1 {
@@ -1226,6 +1592,21 @@ fn button(cx: &mut PaintCx, r: Rect, label: &str, lit: bool, danger: bool) {
     cx.text(FontId::Sans, t.size_body, r, Align::Center, ink, label);
 }
 
+/// A button that does nothing here: no fill, an outline and faint
+/// words (a tap only says why).
+fn off_button(cx: &mut PaintCx, r: Rect, label: &str) {
+    let t = cx.theme.clone();
+    cx.canvas.stroke_round_rect(r, t.round(10), 1, t.outline);
+    cx.text(
+        FontId::Sans,
+        t.size_body,
+        r,
+        Align::Center,
+        t.text_faint,
+        label,
+    );
+}
+
 fn chip(cx: &mut PaintCx, r: Rect, label: &str, on: bool) {
     let t = cx.theme.clone();
     if on {
@@ -1297,12 +1678,16 @@ fn paint_row(cx: &mut PaintCx, rr: Rect, row: &Row, selected: bool) {
     } else {
         rest
     };
+    // A project on the SD card: its drive in the accent, the card's mark
+    // before the words (the SD card plan's screen 5a).
+    let on_card = row.kind == Kind::Project
+        && row.detail == ON_CARD
+        && row.loc.as_ref().is_some_and(|l| l.place == Place::Card);
+    let mark_w = if on_card { CARD_MARK_W } else { 0 };
     let dw = if row.detail.is_empty() {
         0
     } else {
-        cx.measure(FontId::Sans, t.size_small, &row.detail)
-            .min(rest.w / 2)
-            + 16
+        (cx.measure(FontId::Sans, t.size_small, &row.detail) + mark_w).min(rest.w / 2) + 16
     };
     let (detail, name) = rest.take_right(dw);
     let name = name.inset_xy(10, 0);
@@ -1319,18 +1704,51 @@ fn paint_row(cx: &mut PaintCx, rr: Rect, row: &Row, selected: bool) {
         &fitted,
     );
     if dw > 0 {
+        let ink = if on_card { t.accent } else { t.text_dim };
         let fitted = cx
             .fonts
             .face(FontId::Sans)
-            .fit(t.size_small, &row.detail, detail.w);
+            .fit(t.size_small, &row.detail, detail.w - mark_w);
         cx.text(
             FontId::Sans,
             t.size_small,
             detail,
             Align::Right,
-            t.text_dim,
+            ink,
             &fitted,
         );
+        if on_card {
+            let words = cx.measure(FontId::Sans, t.size_small, &fitted);
+            let x = detail.right() - words - mark_w;
+            card_mark(cx, Rect::new(x, detail.y, mark_w - 6, detail.h), ink);
+        }
+    }
+}
+
+/// Width of the SD card's mark before a row's drive words, with its gap.
+const CARD_MARK_W: i32 = 18;
+
+/// The SD card's mark at a row's size: its outline, the top right corner
+/// cut and its contacts, as the SD card place's icon, smaller.
+fn card_mark(cx: &mut PaintCx, r: Rect, c: Color) {
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    // Left, bottom, right and top, the top stopping where the corner is
+    // cut, and the cut in steps a pixel wide down to the right side.
+    for e in [
+        Rect::new(x - 6, y - 8, 2, 16),
+        Rect::new(x - 6, y + 6, 12, 2),
+        Rect::new(x + 4, y - 4, 2, 12),
+        Rect::new(x - 6, y - 8, 8, 2),
+    ] {
+        cx.canvas.fill_rect(e, c);
+    }
+    for k in 0..4 {
+        cx.canvas
+            .fill_rect(Rect::new(x + 2 + k, y - 8 + k, 2, 2), c);
+    }
+    for k in 0..2 {
+        cx.canvas
+            .fill_rect(Rect::new(x - 3 + 3 * k, y - 5, 2, 4), c);
     }
 }
 
@@ -1613,6 +2031,27 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         t.text,
         &s.path,
     );
+    if let Some(note) = &s.list_note {
+        paint_lines(
+            cx,
+            g.list_note.inset_xy(8, 0),
+            FontId::Sans,
+            t.size_small,
+            20,
+            t.text_dim,
+            note,
+        );
+    }
+    if let (Some(note), true) = (&s.path_note, g.list_buttons.is_empty()) {
+        cx.text(
+            FontId::Sans,
+            t.size_body,
+            g.path.inset_xy(6, 0),
+            Align::Right,
+            t.text_dim,
+            note,
+        );
+    }
     for (b, br) in &g.list_buttons {
         button(cx, *br, b.label(), false, matches!(b, Button::EmptyTrash));
     }
@@ -1747,7 +2186,28 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         cx.text(FontId::Sans, t.size_body, v, Align::Left, t.text, value);
         body = rest;
     }
+    // The SD card's words under its lines (screen 8a).
+    if !d.note.is_empty() && g.map.is_none() && body.h > 40 {
+        let (_, words) = body.take_top(12);
+        let words = match g.detail_buttons.first() {
+            Some((_, br)) => words.take_top((br.y - words.y - 8).max(0)).0,
+            None => words,
+        };
+        paint_lines(
+            cx,
+            words,
+            FontId::Sans,
+            t.size_small,
+            22,
+            t.text_dim,
+            &d.note,
+        );
+    }
     for (b, br) in &g.detail_buttons {
+        if s.detail.off.contains(b) {
+            off_button(cx, *br, &detail_label(s, *b));
+            continue;
+        }
         let lit = match b {
             Button::Audition => s.audition,
             _ => false,
@@ -1822,7 +2282,8 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
             purpose,
         } => {
             cx.canvas.fill_rect(r, t.bg.with_alpha(200));
-            let k = keyboard_geo(r);
+            let to = save_to_of(&s.modal);
+            let k = keyboard_geo(r, to.is_some());
             cx.canvas.fill_round_rect(k.card, t.radius, t.surface);
             cx.canvas.stroke_round_rect(k.card, t.radius, 1, t.outline);
             cx.text(
@@ -1884,38 +2345,111 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                     t.accent,
                 );
             }
+            if let (Some(d), Some(to)) = (&k.drives, to) {
+                paint_save_to(cx, d, to);
+            }
             for (key, kr) in &k.keys {
                 let lit = *key == Key::Shift && *shift || *key == Key::Done;
-                button(cx, *kr, &key_label(*key, *shift), lit, false);
+                let label = match (key, to) {
+                    // Save as with Save to says where it saves.
+                    (Key::Done, Some(to)) if to.card => "Save on the SD card".to_string(),
+                    (Key::Done, Some(_)) => "Save on the USB stick".to_string(),
+                    _ => key_label(*key, *shift),
+                };
+                button(cx, *kr, &label, lit, false);
             }
         }
         Modal::Confirm { text, what } => {
             cx.canvas.fill_rect(r, t.bg.with_alpha(200));
-            let a = confirm_geo(r);
+            let a = confirm_geo(r, what);
             cx.canvas.fill_round_rect(a.card, t.radius, t.surface);
             cx.canvas.stroke_round_rect(a.card, t.radius, 1, t.outline);
+            let body = confirm_body(what);
             cx.text(
                 FontId::Bold,
                 t.size_title,
                 a.text,
-                Align::Center,
+                if body.is_empty() {
+                    Align::Center
+                } else {
+                    Align::Left
+                },
                 t.text,
                 text,
             );
+            let mut y = a.body.y;
+            let line = 28;
+            for (words, faint) in &body {
+                let ink = if *faint { t.text_dim } else { t.text };
+                for l in wrap(cx, FontId::Sans, t.size_body, words, a.body.w) {
+                    let lr = Rect::new(a.body.x, y, a.body.w, line);
+                    if lr.bottom() <= a.body.bottom() + 1 {
+                        cx.text(FontId::Sans, t.size_body, lr, Align::Left, ink, &l);
+                    }
+                    y += line;
+                }
+                y += 6;
+            }
+            // Screen 4b's box: the takes still on the card.
+            if let (Some(nr), Some((head, words))) = (a.note, confirm_note(what)) {
+                cx.canvas.fill_round_rect(nr, t.round(10), t.bg);
+                let inner = nr.inset_xy(16, 10);
+                let (hr, wr) = inner.take_top(26);
+                cx.text(FontId::Bold, t.size_small, hr, Align::Left, t.warn, &head);
+                let mut y = wr.y;
+                for l in wrap(cx, FontId::Sans, t.size_small, &words, wr.w) {
+                    cx.text(
+                        FontId::Sans,
+                        t.size_small,
+                        Rect::new(wr.x, y, wr.w, 22),
+                        Align::Left,
+                        t.text_dim,
+                        &l,
+                    );
+                    y += 22;
+                }
+            }
+            if let Some(right) = what.pick() {
+                // Screens 4b and 5b: the right-hand button lit, and the
+                // wheel's pick outlined.
+                let (no, yes) = match what {
+                    crate::state::Confirm::OpenedEarlier(_) => ("Earlier saves", "OK"),
+                    crate::state::Confirm::CardChecked(_) => ("Not now", "Repair\u{2026}"),
+                    crate::state::Confirm::RepairCard(_) => ("Cancel", "Repair the card"),
+                    _ => ("Cancel", "Save on the USB stick"),
+                };
+                button(cx, a.no, no, false, false);
+                // Screen 8c's repair can change files anywhere on the
+                // card: drawn as Delete is, never lit.
+                let danger = matches!(what, crate::state::Confirm::RepairCard(_));
+                button(cx, a.yes, yes, !danger, danger);
+                let on = if right { a.yes } else { a.no };
+                cx.canvas.stroke_round_rect(on, t.round(10), 2, t.text);
+                return paint_export_over(cx, r, s);
+            }
             button(cx, a.no, "Cancel", false, false);
             let yes = match what {
                 crate::state::Confirm::Delete(_) => "Move to Trash",
+                crate::state::Confirm::DeleteForGood(_) => "Delete for good",
                 crate::state::Confirm::EmptyTrash => "Delete for good",
                 crate::state::Confirm::Open(_) | crate::state::Confirm::OpenVersion(..) => "Open",
                 crate::state::Confirm::NewProject => "New project",
                 crate::state::Confirm::PlaySet(..) => "Play set",
                 crate::state::Confirm::ReplacePreset { .. } => "Replace",
                 crate::state::Confirm::OpenWhatReads(_) => "Open what reads",
+                crate::state::Confirm::SaveCardOut(_) => "Save on the USB stick",
+                crate::state::Confirm::OpenedEarlier(_) => "OK",
+                crate::state::Confirm::CardChecked(_) => "Repair\u{2026}",
+                crate::state::Confirm::RepairCard(_) => "Repair the card",
             };
             button(cx, a.yes, yes, false, true);
         }
     }
-    // The Export panel, over everything.
+    paint_export_over(cx, r, s);
+}
+
+/// The Export panel, over everything.
+fn paint_export_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
     if let Some(p) = &s.export {
         paint_export(cx, r, p);
     }

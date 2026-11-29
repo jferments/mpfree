@@ -508,17 +508,19 @@ class WriteWindowTests(unittest.TestCase):
     # Cards it won't write to: each closes the window, and the card was never made writable.
 
     def test_refuses_cards_it_does_not_write(self):
+        # The last of each: the reason a refusal gives when Check card and Repair the card can mend it.
         cases = (
-            ("fat32", 0, 1, dict(), "the card is not exFAT: MPFree saves only to exFAT for now"),
-            ("ntfs", 0, 1, dict(), "the card is not exFAT"),
+            ("fat32", 0, 1, dict(), "the card is not exFAT: MPFree saves only to exFAT for now", None),
+            ("ntfs", 0, 1, dict(), "the card is not exFAT", None),
             ("exfat", 0x02, 1, dict(), "the card wasn't safely removed last time (its exFAT is marked in use): "
-                                       "check it on a computer first"),
-            ("exfat", 0x04, 1, dict(), "the card's exFAT says a disk error was seen"),
-            ("exfat", 0x06, 1, dict(), "wasn't safely removed"),
-            ("exfat", 0, 2, dict(), "the card has 2 partitions"),
-            ("exfat", 0, 1, dict(FAKE_FSCK="4"), "the card's check found problems (fsck.exfat -n, see the notes)"),
+                                       "check it on a computer first", "marked"),
+            ("exfat", 0x04, 1, dict(), "the card's exFAT says a disk error was seen", "marked"),
+            ("exfat", 0x06, 1, dict(), "wasn't safely removed", "marked"),
+            ("exfat", 0, 2, dict(), "the card has 2 partitions", None),
+            ("exfat", 0, 1, dict(FAKE_FSCK="4"), "the card's check found problems (fsck.exfat -n, see the notes)",
+             "problems"),
         )
-        for card, flags, parts, env, words in cases:
+        for card, flags, parts, env, words, reason in cases:
             with self.subTest(card=card, flags=flags, parts=parts, env=env):
                 self.tearDown()
                 self.setUp()
@@ -527,6 +529,7 @@ class WriteWindowTests(unittest.TestCase):
                 st = self.status()
                 self.assertEqual(st["state"], "refused")
                 self.assertIn(words, st["message"])
+                self.assertEqual(st.get("reason"), reason)
                 self.assert_never_writable()
                 self.assert_closed()
                 if card != "exfat" or flags or parts != 1:
@@ -627,6 +630,44 @@ class WriteWindowTests(unittest.TestCase):
                 self.assertIn("check it on a computer first, or ask for a repair in the MPC",
                               self.status()["message"])
                 self.assertEqual(self.calls("fsck.exfat: "), [])
+
+    # A check only (the pad player's Check card, the SD card plan's screen 8a): read-only, then closed.
+
+    def test_a_check_asked_for_says_what_it_found_and_closes_without_writing(self):
+        clean = "The card checks clean"
+        marked = "the card wasn't safely removed last time (its exFAT is marked in use)"
+        for flags, env, want in (
+                (0x00, {}, {"marked": "no", "diskerror": "no", "problems": "0", "message": clean + "."}),
+                (0x02, {}, {"marked": "yes", "diskerror": "no", "problems": "0",
+                            "message": f"{clean}, but {marked}."}),
+                (0x06, {}, {"marked": "yes", "diskerror": "yes", "problems": "0",
+                            "message": f"{clean}, but {marked}; the card's exFAT says a disk error was seen."}),
+                (0x02, {"FAKE_FSCK": "4"}, {"marked": "yes", "diskerror": "no", "problems": "4",
+                                            "message": "Its check found problems (fsck.exfat -n exit code 4, see "
+                                                       f"the notes); and {marked}."}),
+                (0x00, {"FAKE_FSCK": "4"}, {"marked": "no", "diskerror": "no", "problems": "4",
+                                            "message": "Its check found problems (fsck.exfat -n exit code 4, see "
+                                                       "the notes)."})):
+            with self.subTest(flags=flags, env=env):
+                self.tearDown()
+                self.setUp()
+                code, out = self.run_window(WriteKernel(self.root, flags=flags), request=ASK + "\ncheck\n", **env)
+                self.assertEqual(code, 0, out + self.notes())
+                st = self.status()
+                self.assertEqual(st, {"state": "checked", "files": "40", "fsck": "exfatprogs version : 1.2.2", **want})
+                self.assertEqual(self.calls("fsck.exfat: "), ["-n /dev/mmcblk1p1 ro=1"], "read-only, once")
+                self.assertNotIn("making mmcblk1 writable", self.notes(), "no repair, no mark cleared")
+                self.assert_never_writable()
+                self.assert_closed()
+
+    def test_only_the_word_check_on_the_second_line_asks_for_one(self):
+        for request in (ASK + "check\n", ASK + "\nCHECK\n", ASK + "\ncheck now\n"):
+            with self.subTest(request=request):
+                self.tearDown()
+                self.setUp()
+                code, out = self.run_window(WriteKernel(self.root, flags=0x02), request=request)
+                self.assertEqual(code, 3, out + self.notes())
+                self.assertEqual(self.status()["state"], "refused")
 
     def test_a_system_without_fsck_exfat_is_refused_before_anything(self):
         self.fsck = False
@@ -1000,7 +1041,20 @@ class StaticTests(unittest.TestCase):
         self.assertEqual(re.findall(r'(?m)^repair=\S+|\[ "\$how" = repair \] && repair=\S+', code),
                          ["repair=''", '[ "$how" = repair ] && repair=yes'])
         # What needs a repair is refused unless one was asked for.
-        self.assertIn('need=$(marks)\nif [ -n "$need" ]; then\n  [ -n "$repair" ] || refuse "$need: ', code)
+        self.assertIn('if [ -n "$need" ]; then\n  if [ -z "$repair$check" ]; then\n    reason=marked\n'
+                      '    refuse "$need: ', code)
+        # A check asked for (Check card) only reads: steps 1 to 4, then it says what it found and closes, and
+        # exits before the card's disk can be made writable (writable() and step 5 come after it).
+        self.assertEqual(re.findall(r'(?m)^check=\S+|\[ "\$how" = check \] && check=\S+', code),
+                         ["check=''", '[ "$how" = check ] && check=yes'])
+        start = code.index('if [ -n "$check" ]; then\n  problems=$fsck_rc')
+        block = code[start:code.index("\nfi\n", start)]
+        self.assertIn("  close_window\n", block)
+        self.assertTrue(block.rstrip().endswith("exit 0"), block)
+        for word in ("force_ro", "writable", "mount", "fsck.exfat -y", "mkdir"):
+            self.assertNotIn(word, block)
+        self.assertLess(start, code.index("\nwritable() {"))
+        self.assertLess(code.index('fsck_card "before writing"'), start)
         self.assertIn('elif [ -n "$repair" ]; then\n  need="${need:+$need; }its check found problems', code)
         for word in ("mkfs", "mke2fs", "mkfs.vfat", "mkfs.exfat", "fsck.vfat", "blkdiscard", "hdparm", "sfdisk",
                      "sgdisk", "parted", "wipefs", "tune2fs", "e2fsck", "debugfs", "truncate", "fallocate",

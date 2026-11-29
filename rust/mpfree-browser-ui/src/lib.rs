@@ -58,8 +58,9 @@ pub use sets::{
     SetsScreen, SetsView, SoundcheckNow, Stepper,
 };
 pub use state::{
-    in_xy_folder, BrowseAction, Browser, Button, CardState, Filter, Input, MapCell, MapShown,
-    PadMap, Pick, PresetFrom, PresetNow, Screen, Sort, Source, NO_XY_LAYOUTS, XY_FOLDER,
+    in_xy_folder, BrowseAction, Browser, Button, CardCheck, CardState, Filter, Input, MapCell,
+    MapShown, PadMap, Pick, PresetFrom, PresetNow, Screen, Sort, Source, Unclean, NO_XY_LAYOUTS,
+    XY_FOLDER,
 };
 pub use view::BrowserView;
 
@@ -85,6 +86,39 @@ pub const SET_EDIT_HINT: &str = "Dial: move  ·  - / +: move the picked song  ·
 pub const SET_ADD_HINT: &str = "Dial: move  ·  push or +: add the song picked  ·  -: done  ·  a tap on +: add that song  ·  BROWSE closes";
 /// The hint line while the browser is open.
 pub const BROWSER_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  ERASE: to Trash  ·  BROWSE closes  ·  SHIFT + BROWSE: save project";
+
+/// The hint line on the SD card's MPFree folder while the card is open for
+/// saving (the SD card plan's screen 3a): ERASE deletes there, for good,
+/// and asks first.
+pub const CARD_SAVES_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  ERASE: delete (asks)  ·  BROWSE closes";
+
+/// The hint line anywhere else on the SD card (screen 3b): nothing there
+/// is deleted.
+pub const CARD_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  BROWSE closes  ·  SHIFT + BROWSE: save project";
+
+/// The hint line in Projects while it lists the SD card's projects beside
+/// the stick's (screen 5a): a save goes where the project came from.
+pub const CARD_PROJECTS_HINT: &str = "Dial: move  ·  push: open  ·  BROWSE closes  ·  SHIFT + BROWSE: save project (where it came from)";
+
+/// The hint line while Save as asks for a name with Save to (the SD card
+/// open for saving: the SD card plan's screen 4a).
+pub const SAVE_TO_HINT: &str = "Type the name  ·  Save to: tap a drive  ·  BROWSE: Cancel";
+
+/// The hint line while screen 4b asks about saving a project on the SD
+/// card while the card is out or read only.
+pub const CARD_OUT_HINT: &str =
+    "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose  ·  BROWSE: Cancel";
+
+/// The hint line while screen 5b's sheet shows (a project's last save
+/// didn't check, so the save before opened): it only tells, so BROWSE
+/// closes it as OK does.
+pub const OPENED_EARLIER_HINT: &str =
+    "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose";
+
+/// The hint line while screen 8b's sheet says what Check card found (the
+/// SD card plan's B4a). Screen 8c's question has [`CARD_OUT_HINT`].
+pub const CARD_CHECKED_HINT: &str =
+    "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose  ·  BROWSE: Not now";
 
 /// The hint line while the Export panel shows.
 pub const EXPORT_HINT: &str = "Dial: bars  ·  push: Start (when done, Close)  ·  -: close  ·  BROWSE hides it (an export keeps running)";
@@ -124,7 +158,7 @@ pub fn step(ui: &mut Ui, browser: &mut Browser) -> Vec<BrowseAction> {
         None => (Vec::new(), 0),
     };
     if let Some(r) = ui.rect_of(BROWSER) {
-        browser.set_visible(BrowserView::rows_in(r));
+        browser.set_visible(BrowserView::rows_in_noted(r, browser.has_list_note()));
         browser.set_plugin_rows(BrowserView::plugin_rows_in(r));
         let (list, songs) = BrowserView::set_rows_in(r);
         browser.set_set_rows(list, songs);
