@@ -21,10 +21,12 @@
 //! not yet redone).
 //!
 //! Prefs › Touch and text's **Standard** Text size (touch A10) has its own
-//! check on the Play samples drawn at it (`play-standard`,
-//! `play-loop-standard`): names and labels at 20 px, what is happening at
-//! 28, the position and tempo at 36, and nothing under 16 but the marks a
-//! fixed space holds.
+//! checks on the samples drawn at it: Play (`play-standard`,
+//! `play-loop-standard`) with names and labels at 20 px, what is happening
+//! at 28, the position and tempo at 36, and nothing under 16 but the marks
+//! a fixed space holds; the Perform mixer (`mixer-perform-standard`) with
+//! its names, levels and buttons at 20 and nothing under 16 but the
+//! master's safety title.
 
 mod common;
 
@@ -281,6 +283,42 @@ fn play_at_standard_draws_names_at_twenty_and_the_tempo_at_thirty_six() {
             show(&small)
         );
     }
+}
+
+#[test]
+fn the_perform_mixer_at_standard_draws_names_levels_and_buttons_at_twenty() {
+    let page = "mixer-perform-standard";
+    let text = std::fs::read_to_string(dump().join(format!("{page}.text.tsv")))
+        .unwrap_or_else(|e| panic!("{page}: {e}"));
+    let lines = read_lines(&text);
+    let at = |words: &str| -> Vec<f32> {
+        lines
+            .iter()
+            .filter(|l| l.text == words)
+            .map(|l| l.px)
+            .collect()
+    };
+    assert_eq!(at("Kick"), [20.0], "a strip's name");
+    assert_eq!(at("-2.0 dB"), [20.0], "a strip's level");
+    for button in ["MUTE", "SOLO"] {
+        let sizes = at(button);
+        assert!(
+            sizes.len() >= 8 && sizes.iter().all(|&p| p == 20.0),
+            "{button}: {sizes:?}"
+        );
+    }
+    // The master's safety title is as big as fits across its strip.
+    let small: Vec<Small> = lines
+        .iter()
+        .filter(|l| l.px < 16.0 && l.text != "MASTER SAFETY")
+        .cloned()
+        .collect();
+    assert!(
+        small.is_empty(),
+        "{page}: {} lines under 16 px at Standard:\n{}",
+        small.len(),
+        show(&small)
+    );
 }
 
 #[test]

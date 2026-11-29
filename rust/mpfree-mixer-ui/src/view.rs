@@ -21,7 +21,8 @@
 //! at once; what the touches mean goes into a queue of [`MixAction`]s
 //! (see [`crate::take_actions`]) for the app to send to the mixer.
 
-use mpfree_ui::sizes::SIZE_FLOOR;
+use mpfree_ui::qlink::fitting_as;
+use mpfree_ui::sizes::{TextRole, SIZE_FLOOR};
 use std::cell::{Cell, RefCell};
 
 use mpfree_fx::ids::mixer::{self as mx, output};
@@ -2013,12 +2014,23 @@ impl MixerView {
                     t.accent,
                 );
             }
-            let count = self.state.counts.get(i).filter(|_| !l.compact);
+            // At a bigger Text size the name is a label and its count an
+            // annotation; a chip too narrow for both shows the name.
+            let px = t.sized(TextRole::Label, t.size_body);
+            let count_px = t.sized(TextRole::Annotation, t.size_small);
+            let count = self.state.counts.get(i).filter(|n| {
+                !l.compact
+                    && (!t.text_size.bigger()
+                        || cx.measure(FontId::Bold, px, v.label())
+                            + cx.measure(FontId::Sans, count_px, &n.to_string())
+                            + 8
+                            <= c.w - 28)
+            });
             let Some(&count) = count else {
                 // The I/O view, or a narrow chip: no count.
                 cx.text(
                     if on { FontId::Bold } else { FontId::Sans },
-                    t.size_body,
+                    px,
                     c,
                     Align::Center,
                     if on { t.text } else { t.text_dim },
@@ -2028,7 +2040,7 @@ impl MixerView {
             };
             cx.text(
                 if on { FontId::Bold } else { FontId::Sans },
-                t.size_body,
+                px,
                 c.inset_xy(14, 0),
                 Align::Left,
                 if on { t.text } else { t.text_dim },
@@ -2036,7 +2048,7 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small,
+                count_px,
                 c.inset_xy(14, 0).take_right(34).0,
                 Align::Right,
                 t.text_faint,
@@ -2049,7 +2061,7 @@ impl MixerView {
                 .fill_round_rect(b, t.round(10), if live { t.raised } else { t.surface });
             cx.text(
                 FontId::Bold,
-                t.size_title,
+                t.sized(TextRole::Title, t.size_title),
                 b,
                 Align::Center,
                 if live { t.text } else { t.text_faint },
@@ -2066,7 +2078,7 @@ impl MixerView {
         };
         cx.text(
             FontId::Sans,
-            t.size_small,
+            t.sized(TextRole::Value, t.size_small),
             l.page,
             Align::Center,
             t.text_dim,
@@ -2079,9 +2091,10 @@ impl MixerView {
             if on {
                 cx.canvas.fill_round_rect(half, t.round(8), t.picked());
             }
+            // An annotation at a bigger Text size: the four share a chip.
             cx.text(
                 if on { FontId::Bold } else { FontId::Sans },
-                t.size_small,
+                t.sized(TextRole::Annotation, t.size_small),
                 half,
                 Align::Center,
                 if on { t.on_picked() } else { t.text_dim },
@@ -2111,12 +2124,13 @@ impl MixerView {
         } else {
             format!("{c:.1} %")
         };
+        // On the strip's own fill, at 4.5:1 (AbleTown's red alone is 3:1).
         cx.text(
             FontId::Sans,
-            t.size_small,
+            t.sized(TextRole::Annotation, t.size_small),
             r,
             Align::Right,
-            t.tone(tone),
+            t.readable(t.tone(tone), t.surface),
             &text,
         );
     }
@@ -2185,7 +2199,14 @@ impl MixerView {
             wave_mark(cx, mark, color);
             label.w = (mark.x - 4 - label.x).max(0);
         }
-        cx.text(FontId::Bold, t.size_small, label, Align::Left, ink, &s.name);
+        // In Perform at a bigger Text size the name is a name, a size
+        // smaller where it is wider than the strip ("Vocal chop").
+        let name_px = if self.perform && t.text_size.bigger() {
+            fitting_as(cx, TextRole::Name, &s.name, label.w)
+        } else {
+            t.size_small
+        };
+        cx.text(FontId::Bold, name_px, label, Align::Left, ink, &s.name);
         if master {
             self.paint_cost(cx, label, false);
         }
@@ -2276,26 +2297,32 @@ impl MixerView {
         }
         cx.canvas
             .fill_round_rect(Rect::new(px - 2, r.y + 8, 4, r.h - 16), 2, ink);
+        let (mark_px, mark_h) = if t.text_size.bigger() {
+            (t.sized(TextRole::Annotation, SIZE_FLOOR), 16)
+        } else {
+            (SIZE_FLOOR, 12)
+        };
+        let marks = r.inset_xy(5, 2);
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
-            r.inset_xy(5, 2).take_top(12).0,
+            mark_px,
+            marks.take_top(mark_h).0,
             Align::Left,
             t.text_faint,
             "L",
         );
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
-            r.inset_xy(5, 2).take_top(12).0,
+            mark_px,
+            marks.take_top(mark_h).0,
             Align::Right,
             t.text_faint,
             "R",
         );
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
-            r.inset_xy(5, 2).take_bottom(12).0,
+            mark_px,
+            marks.take_bottom(mark_h).0,
             Align::Right,
             t.text_dim,
             &pan_text(s.pan),
@@ -2306,9 +2333,10 @@ impl MixerView {
             let (safety, rest) = p.button_area.take_top(80);
             self.paint_safety(cx, safety);
             let red = self.state.safety.reduction_db;
+            let px = t.sized(TextRole::Annotation, SIZE_FLOOR);
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                px,
                 rest.take_top(12).1.take_top(22).0.inset_xy(8, 0),
                 Align::Left,
                 if red < -6.0 { t.warn } else { t.text_dim },
@@ -2316,7 +2344,7 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                px,
                 rest.take_bottom(22).0.inset_xy(8, 0),
                 Align::Left,
                 t.text_faint,
@@ -2325,8 +2353,9 @@ impl MixerView {
             return;
         }
         let spec = [("MUTE", s.mute, t.warn), ("SOLO", s.solo, t.picked())];
+        let size = t.sized(TextRole::Label, t.size_body + 2.0);
         for (k, (b, (txt, on, c))) in p.buttons().iter().zip(spec).enumerate() {
-            self.paint_button(cx, *b, txt, on, c, t.size_body + 2.0);
+            self.paint_button(cx, *b, txt, on, c, size);
             self.paint_wait(cx, s, *b, k, txt);
         }
     }
@@ -2354,26 +2383,37 @@ impl MixerView {
             .fill_round_rect(b, t.round(10), if now { c } else { t.raised });
         hatch(cx, b.inset(3), c.with_alpha(110));
         cx.canvas.stroke_round_rect(b, t.round(10), 2, c);
-        // What it waits for at the size floor: on two lines ("mutes in"
-        // over "3 beats") when one is too wide for the button.
+        // What it waits for at the size floor (an annotation at a bigger
+        // Text size): on two lines ("mutes in" over "3 beats") when one is
+        // too wide for the button.
         let inner = b.inset_xy(4, 4);
-        let wide = cx.measure(FontId::Sans, SIZE_FLOOR, &w.text) > inner.w;
+        let (foot_px, lh) = if t.text_size.bigger() && self.perform {
+            (t.sized(TextRole::Annotation, SIZE_FLOOR), 19)
+        } else {
+            (SIZE_FLOOR, 16)
+        };
+        let wide = cx.measure(FontId::Sans, foot_px, &w.text) > inner.w;
         let lines: Vec<&str> = match w.text.rsplitn(3, ' ').nth(2) {
             Some(first) if wide => vec![first, &w.text[first.len() + 1..]],
             _ => vec![w.text.as_str()],
         };
-        let (foot, top) = inner.take_bottom(16 * lines.len() as i32);
+        let (foot, top) = inner.take_bottom(lh * lines.len() as i32);
         // The name again over the hatching, in the colour it waits for.
-        let size = t.size_body + 2.0;
+        let size = if self.perform {
+            t.sized(TextRole::Label, t.size_body + 2.0)
+        } else {
+            t.size_body + 2.0
+        };
         let pw = cx.measure(FontId::Bold, size, txt) + 12;
         let plate = Rect::new(top.x + (top.w - pw) / 2, top.y + top.h / 2 - 13, pw, 26);
         cx.canvas.fill_round_rect(plate, t.round(6), t.raised);
-        cx.text(FontId::Bold, size, plate, Align::Center, c, txt);
+        let ink = t.readable(c, t.raised);
+        cx.text(FontId::Bold, size, plate, Align::Center, ink, txt);
         cx.canvas
             .fill_round_rect(foot, t.round(4), t.raised.with_alpha(230));
         for (i, line) in lines.iter().enumerate() {
-            let r = Rect::new(foot.x, foot.y + 16 * i as i32, foot.w, 16);
-            cx.text(FontId::Sans, SIZE_FLOOR, r, Align::Center, t.text, line);
+            let r = Rect::new(foot.x, foot.y + lh * i as i32, foot.w, lh);
+            cx.text(FontId::Sans, foot_px, r, Align::Center, t.text, line);
         }
     }
 
@@ -2398,7 +2438,13 @@ impl MixerView {
         let t = cx.theme.clone();
         let ink = if s.audible { t.text } else { t.text_faint };
         let level = db_text(s.volume_db);
-        cx.text(FontId::Bold, t.size_small, r, Align::Center, ink, &level);
+        // A value in Perform at a bigger Text size.
+        let px = if self.perform {
+            t.sized(TextRole::Value, t.size_small)
+        } else {
+            t.size_small
+        };
+        cx.text(FontId::Bold, px, r, Align::Center, ink, &level);
         if !typed {
             return;
         }
@@ -3201,6 +3247,12 @@ impl MixerView {
         // title).
         let rows = area.inset_xy(8, 4);
         let short = area.h < 76;
+        // Annotations at a bigger Text size, in Perform's 80 px.
+        let px = if self.perform {
+            t.sized(TextRole::Annotation, SIZE_FLOOR)
+        } else {
+            SIZE_FLOOR
+        };
         let n = if short { 3 } else { 4 };
         let h = rows.h / n;
         let row = |i: i32| Rect::new(rows.x, rows.y + i * h, rows.w, h);
@@ -3214,9 +3266,16 @@ impl MixerView {
                 &sf.mode.to_uppercase(),
             );
         } else {
+            // As big as fits across the master strip, at the floor at least.
+            let mut title_px = px;
+            while title_px > SIZE_FLOOR
+                && cx.measure(FontId::Bold, title_px, "MASTER SAFETY") > rows.w
+            {
+                title_px -= 1.0;
+            }
             cx.text(
                 FontId::Bold,
-                SIZE_FLOOR,
+                title_px,
                 row(0),
                 Align::Left,
                 t.text_dim,
@@ -3224,14 +3283,14 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small,
+                px.max(t.size_small),
                 row(1),
                 Align::Left,
                 t.text,
                 &sf.mode,
             );
         }
-        let size = SIZE_FLOOR;
+        let size = px;
         cx.text(
             FontId::Sans,
             size,
@@ -3254,13 +3313,20 @@ impl MixerView {
     fn paint_fader(&self, cx: &mut PaintCx, s: &StripView, f: Rect, master: bool) {
         let t = cx.theme.clone();
         let (scale, track_area, meter) = fader_columns(f, master);
+        // Annotations at a bigger Text size, in Perform.
+        let px = if self.perform {
+            t.sized(TextRole::Annotation, SIZE_FLOOR)
+        } else {
+            SIZE_FLOOR
+        };
+        let half = px as i32 / 2;
         for (db, label) in MARKS {
             let y = pos_y(f, db_to_pos(db));
             let c = if db == 0.0 { t.text_dim } else { t.text_faint };
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
-                Rect::new(scale.x, y - 7, scale.w - 4, 14),
+                px,
+                Rect::new(scale.x, y - half, scale.w - 4, 2 * half),
                 Align::Right,
                 c,
                 label,

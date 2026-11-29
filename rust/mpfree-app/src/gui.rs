@@ -26274,26 +26274,31 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     // The mixer in Perform (touch plan A7): a strip is its pan, its fader
     // and big MUTE and SOLO, which act on the press; a track's M and S are
     // its track's (A7b), and the bass's mute waits for the next bar.
-    let mut perform = sample_player(fonts());
-    let mut pst = perform.time.clone();
-    pst.perform = true;
-    perform.apply(ToUi::Time(Box::new(pst)));
-    perform.apply(ToUi::Show(View::Mixer));
-    let mut pmix = st_sends;
-    for (k, v) in pmix.strips.iter_mut().enumerate() {
-        v.track = matches!(v.id, mpfree_fx::StripId::Track(_)).then_some(k);
-    }
-    perform.apply(ToUi::Mixer(Box::new(pmix)));
-    mpfree_mixer_ui::set_waits(
-        &mut perform.ui,
-        vec![mpfree_mixer_ui::TrackWait {
-            track: 3,
-            mute: true,
-            solo: false,
-            text: "mutes in 3 beats".into(),
-        }],
-    );
-    out.push(("mixer-perform", perform));
+    let perform = || {
+        let mut perform = sample_player(fonts());
+        let mut pst = perform.time.clone();
+        pst.perform = true;
+        perform.apply(ToUi::Time(Box::new(pst)));
+        perform.apply(ToUi::Show(View::Mixer));
+        let mut pmix = st_sends.clone();
+        for (k, v) in pmix.strips.iter_mut().enumerate() {
+            v.track = matches!(v.id, mpfree_fx::StripId::Track(_)).then_some(k);
+        }
+        perform.apply(ToUi::Mixer(Box::new(pmix)));
+        mpfree_mixer_ui::set_waits(
+            &mut perform.ui,
+            vec![mpfree_mixer_ui::TrackWait {
+                track: 3,
+                mute: true,
+                solo: false,
+                text: "mutes in 3 beats".into(),
+            }],
+        );
+        perform
+    };
+    out.push(("mixer-perform", perform()));
+    // The same at Prefs' Standard Text size (touch A10).
+    out.push(("mixer-perform-standard", standard(perform())));
     // The mixer's I/O view (the I/O icon lit), while the tempo follows a
     // clock on MIDI In: the tempo chip with its green dot.
     let mut io = sample_player(fonts());

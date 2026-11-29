@@ -266,7 +266,9 @@ impl Widget for QLinkColumn {
             let rad = d as f32 / 2.0 - 5.0;
             draw::ring(cx, ox, oy, rad, card.pos, card.bipolar, col);
             let vr = Rect::new(ox - rad as i32, oy - 12, 2 * rad as i32, 24);
-            let px = fitting_as(cx, TextRole::Value, &card.value, vr.w - 6);
+            // At a bigger Text size kept inside the ring's dots.
+            let room = vr.w - if t.text_size.bigger() { 18 } else { 6 };
+            let px = fitting_as(cx, TextRole::Value, &card.value, room);
             cx.text(FontId::Bold, px, vr, Align::Center, t.text, &card.value);
         }
     }
