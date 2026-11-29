@@ -13,9 +13,10 @@
 //!   and can be cancelled, keeping the notes already done.
 //! - [`build`]: trims each take 2 ms before its own attack (so MIDI jitter
 //!   never shifts a note) and where it has gone silent, looks for a loop in
-//!   the held part, normalizes the instrument as a whole (so the layers
-//!   keep their dynamics) and makes one keygroup pad per note, each
-//!   reaching halfway to its neighbours.
+//!   the held part, normalizes the instrument ([`Normalize`]: as a whole,
+//!   so the notes and layers keep their dynamics, or each note to the same
+//!   loudness first) and makes one keygroup pad per note, each reaching
+//!   halfway to its neighbours.
 //! - [`Instrument::put`]: lands it on the kit as one undo step, with the
 //!   pads playing notes.
 //! - [`render`] and [`Job`]: auto-sample one of MPFree's own instruments
@@ -57,6 +58,9 @@ pub const ONSET_DB: f32 = -40.0;
 /// The level the instrument's loudest take is normalized to: what MPFree's
 /// instruments aim for with one full-velocity note (see `mpfree-node`).
 pub const NORMALIZE_TO_DB: f32 = -12.0;
+/// [`Normalize::EachNote`] moves a note at most this far, either way, so a
+/// note that barely sounded isn't blown up.
+pub const NOTE_GAIN_MAX_DB: f32 = 12.0;
 /// The level test heard nothing if its peak was under this.
 pub const NO_SOUND_DB: f32 = -80.0;
 /// A loop is only kept when its two ends match at least this well (0 to 1).
@@ -115,8 +119,8 @@ pub struct Plan {
     pub loops: Option<LoopMode>,
     /// 1 (mono) or 2 (stereo).
     pub channels: u8,
-    /// Normalize the instrument as a whole to [`NORMALIZE_TO_DB`].
-    pub normalize: bool,
+    /// How the instrument's level is set.
+    pub normalize: Normalize,
     pub rate: u32,
 }
 
@@ -137,8 +141,41 @@ impl Default for Plan {
             silence_db: -60.0,
             loops: None,
             channels: 2,
-            normalize: true,
+            normalize: Normalize::Whole,
             rate: 44_100,
+        }
+    }
+}
+
+/// How an auto-sampled instrument's level is set (sampler step 21,
+/// approved on the canvas "Sampler extras: step 21"). Never anything but
+/// [`Normalize::Whole`] unless the musician picks it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Normalize {
+    /// As the instrument played it.
+    Off,
+    /// One gain for every take, so its loudest take peaks at
+    /// [`NORMALIZE_TO_DB`]: the notes and layers keep their differences.
+    #[default]
+    Whole,
+    /// Each note its own gain first, so every note is as loud as the
+    /// others: the loudness ([`mpfree_analysis::loudness`], LUFS) of the
+    /// note's loudest layer, its round robins averaged, is brought to the
+    /// middle note's, at most [`NOTE_GAIN_MAX_DB`] either way. A note's
+    /// layers and round robins all move together, so soft layers stay
+    /// soft. Then as [`Normalize::Whole`], so nothing clips.
+    EachNote,
+}
+
+impl Normalize {
+    pub const ALL: [Normalize; 3] = [Normalize::Off, Normalize::Whole, Normalize::EachNote];
+
+    /// Its name on the screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Normalize::Off => "Off",
+            Normalize::Whole => "Whole instrument",
+            Normalize::EachNote => "Each note even",
         }
     }
 }
@@ -756,6 +793,9 @@ pub struct Instrument {
     pub looped: usize,
     /// The gain normalizing added to every take.
     pub gain_db: f32,
+    /// What [`Normalize::EachNote`] added to each note on top of `gain_db`,
+    /// low note to high (all 0 otherwise).
+    pub note_gains_db: Vec<f32>,
 }
 
 impl Instrument {
@@ -809,11 +849,6 @@ pub fn build(rec: &Recording) -> Result<Instrument, BuildError> {
         peak = peak.max(p);
     }
     let silence = peak * db_to_gain(plan.silence_db);
-    let gain_db = if plan.normalize {
-        NORMALIZE_TO_DB - 20.0 * peak.log10()
-    } else {
-        0.0
-    };
 
     // Trim every take: 2 ms before its own attack, to where it went silent.
     let rate = plan.rate;
@@ -846,6 +881,30 @@ pub fn build(rec: &Recording) -> Result<Instrument, BuildError> {
         });
     }
 
+    // The level, from the takes as they will play (trimmed).
+    let note_gains_db = match plan.normalize {
+        Normalize::EachNote => even_notes(&trimmed, &notes, ch, rate),
+        _ => vec![0.0; notes.len()],
+    };
+    let note_gain = |note: u8| {
+        notes
+            .iter()
+            .position(|&n| n == note)
+            .map_or(0.0, |i| note_gains_db[i])
+    };
+    let gain_db = match plan.normalize {
+        Normalize::Off => 0.0,
+        Normalize::Whole => NORMALIZE_TO_DB - 20.0 * peak.log10(),
+        Normalize::EachNote => {
+            // The loudest peak once each note has its own gain.
+            let evened = trimmed
+                .iter()
+                .map(|t| peak_of(&t.audio) * db_to_gain(note_gain(t.take.note)))
+                .fold(0.0f32, f32::max);
+            NORMALIZE_TO_DB - 20.0 * evened.log10()
+        }
+    };
+
     // Without a loop, a pad lets go like the instrument did: its release
     // is the takes' typical ring after the note-off.
     let hold = frames(plan.hold, rate);
@@ -872,7 +931,7 @@ pub fn build(rec: &Recording) -> Result<Instrument, BuildError> {
                 .and_then(|mode| find_loop(&t.audio, ch, rate, t.onset, hold, mode));
             let s = Source::new(&name, rate, plan.channels, t.audio.clone())?;
             let mut region = Region::whole(&s);
-            region.gain_db = gain_db;
+            region.gain_db = gain_db + note_gain(note);
             region.fade_out = Fade {
                 frames: t.fade_out,
                 curve: FadeCurve::Linear,
@@ -922,7 +981,53 @@ pub fn build(rec: &Recording) -> Result<Instrument, BuildError> {
         from: (lowest - lowest % 12).min(127 - 15),
         looped,
         gain_db,
+        note_gains_db,
     })
+}
+
+/// Each of `notes`' gain for [`Normalize::EachNote`]: what brings the
+/// loudness of its loudest layer (its round robins' loudness averaged, in
+/// dB) to the middle note's, within [`NOTE_GAIN_MAX_DB`], measured on the
+/// takes as they will play. A note with nothing over the loudness gate
+/// keeps 0.
+fn even_notes(trimmed: &[Trimmed], notes: &[u8], ch: usize, rate: u32) -> Vec<f32> {
+    let loudest: Vec<Option<f64>> = notes
+        .iter()
+        .map(|&note| {
+            let mut layers: Vec<(u8, f64, u32)> = Vec::new();
+            for r in trimmed.iter().filter(|r| r.take.note == note) {
+                let l = mpfree_analysis::loudness::integrated(&r.audio, ch, rate);
+                if !l.is_finite() {
+                    continue;
+                }
+                match layers.iter_mut().find(|(k, ..)| *k == r.take.layer) {
+                    Some((_, sum, n)) => {
+                        *sum += l;
+                        *n += 1;
+                    }
+                    None => layers.push((r.take.layer, l, 1)),
+                }
+            }
+            layers
+                .iter()
+                .map(|(_, sum, n)| sum / f64::from(*n))
+                .reduce(f64::max)
+        })
+        .collect();
+    let mut known: Vec<f64> = loudest.iter().flatten().copied().collect();
+    if known.is_empty() {
+        return vec![0.0; notes.len()];
+    }
+    known.sort_by(f64::total_cmp);
+    let middle = known[known.len() / 2];
+    loudest
+        .iter()
+        .map(|l| {
+            l.map_or(0.0, |l| {
+                ((middle - l) as f32).clamp(-NOTE_GAIN_MAX_DB, NOTE_GAIN_MAX_DB)
+            })
+        })
+        .collect()
 }
 
 /// Frames where the signal (all channels summed) crosses zero going up.

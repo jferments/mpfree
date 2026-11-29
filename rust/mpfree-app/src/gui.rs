@@ -45,6 +45,7 @@ use crate::play_widgets::{
 use crate::sample_page::{self, SamplePage};
 use crate::sampler::{Cloud, Playheads, ViewSwap};
 use crate::skin_page;
+use crate::taptest_page::TapTestView;
 use crate::time::{HitInfo, NoteValue, StepAction, StepsData};
 use crate::touch_bell::Doorbell;
 use crate::touch_dev::{self, TouchTest, TuneList};
@@ -72,6 +73,7 @@ use mpfree_time_ui::TimeAction;
 use mpfree_touch::mt::Phase;
 use mpfree_touch::pointer::PointerEvent;
 use mpfree_touch::profile::MPC_ONE;
+use mpfree_touch::taptest::Layout as TapLayout;
 use mpfree_touch::touchlab::reader_line;
 use mpfree_touch::tuning::{Filter, Param, Tuning};
 use mpfree_touch_evdev::{EvdevFile, TouchReader, TouchSource};
@@ -1221,7 +1223,13 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
 /// What the Sample and Pads pages' hint depends on ([`Player::sample_after`]):
 /// the keyboard shown, a row that pad hits edit or the kit's Tuning picked,
 /// the Wave page's REC, a take shown, and its Warp, Grain or Slice tool.
-type SampleKeys = (bool, (bool, bool), bool, bool, (bool, bool, bool));
+type SampleKeys = (
+    bool,
+    (bool, bool),
+    bool,
+    bool,
+    (bool, bool, bool, bool, bool),
+);
 
 pub enum ToUi {
     /// Controller mode (controller_out.rs) is on, as shown, or off.
@@ -1696,6 +1704,8 @@ pub enum ToUi {
     },
     /// Open the Touch lab page; any `Show` closes it again.
     TouchLab,
+    /// Open the Tap test page; any `Show` closes it again.
+    TapTest,
     /// Open Play's patch list (Play's MENU, live shows C1).
     PatchList,
     /// Open the Calibrate touch page; any `Show` closes it again.
@@ -3521,6 +3531,9 @@ impl Player {
         ui.add("touchlab", TouchLabView::new());
         ui.add_full_page("Touch lab", "touchlab")
             .expect("touch lab layout");
+        ui.add("taptest", TapTestView::new());
+        ui.add_full_page("Tap test", "taptest")
+            .expect("tap test layout");
         ui.add("calibrate", CalibrateView::new());
         ui.add_full_page("Calibrate touch", "calibrate")
             .expect("calibrate layout");
@@ -3636,7 +3649,13 @@ impl Player {
             screen_row: ("-".to_string(), Tone::Dim),
             timed,
             menu_editing: false,
-            sample_keys: (false, (false, false), false, false, (false, false, false)),
+            sample_keys: (
+                false,
+                (false, false),
+                false,
+                false,
+                (false, false, false, false, false),
+            ),
             here_chip: None,
             sample_qlinks: String::new(),
             sample_live: false,
@@ -10197,6 +10216,11 @@ impl Player {
                     format!("Tap a hit: pin it to the grid   ·   Q-Links 1-4: pin, its beat, warp tempo, scroll   ·   \
                      {ROWS_HINT}   ·   SHIFT + - / +: zoom")
                 }
+                // Its Original (sampler step 21): the pad plays without grains.
+                View::Sample if self.sample.grain_original() => {
+                    format!("Original: the pad plays its sound without grains, as Gate does   ·   \
+                     tap Original, or turn a grain setting, for the grains   ·   hit the pad to hear it   ·   {ROWS_HINT}")
+                }
                 // Its Mod part (sampler step 17c): the routes.
                 View::Sample if self.sample.grain_mod_part() => {
                     format!("Touch a route's knob, then pick its From and To   ·   hit the pad to hear it   ·   \
@@ -13630,7 +13654,9 @@ impl Player {
                     self.browser_qlink(k, ticks);
                 } else if self.view.sampler() {
                     let fine = self.fine();
+                    let was = self.sample.grain_original();
                     self.sample.qlink(&mut self.ui, k, ticks, fine);
+                    self.original_hint(was);
                 }
             }
             ToUi::SampleLift => self.sample.lift(),
@@ -13647,7 +13673,11 @@ impl Player {
                 self.refresh_perform();
             }
             ToUi::SampleUndo(redo) if self.perform_showing() => self.perform_undo(redo),
-            ToUi::SampleWheel(d) => self.sample.wheel(&mut self.ui, d),
+            ToUi::SampleWheel(d) => {
+                let was = self.sample.grain_original();
+                self.sample.wheel(&mut self.ui, d);
+                self.original_hint(was);
+            }
             ToUi::Rows(k) => self.rows(k),
             ToUi::SamplePad(d) => {
                 self.sample.step_pad(d);
@@ -13706,6 +13736,7 @@ impl Player {
                 self.refill_sounds();
             }
             ToUi::TouchLab => self.open_touch_page("touchlab", "Touch lab"),
+            ToUi::TapTest => self.open_touch_page("taptest", "Tap test"),
             ToUi::PatchList => self.open_patch_list(),
             ToUi::CalibrateTouch => self.open_touch_page("calibrate", "Calibrate touch"),
             ToUi::TouchTuning(t) => {
@@ -14443,6 +14474,14 @@ impl Player {
     /// After an edit on the Sample page: show the page again if it changed
     /// (Wave to Play, or a pad without a sound), and give the Play page the
     /// names of pads a chop filled.
+    /// A turn of a Q-Link or the wheel ended the Grain tool's Original
+    /// (sampler step 21): the hint line goes back to the grains'.
+    fn original_hint(&mut self, was: bool) {
+        if self.sample.grain_original() != was && self.view.sampler() {
+            self.refresh_hint();
+        }
+    }
+
     fn sample_after(&mut self, before: &str) {
         self.sample_names();
         if let Some(t) = self.sample.take_new_kit_track() {
@@ -14455,8 +14494,9 @@ impl Player {
         // edit (or the kit's Tuning) was picked, another section (with its own Q-Links) opened,
         // the Slice tool went live, the Wave page's REC went on or off, a
         // take kept on the page came or went on the Wave page, or its
-        // Slice, Warp or Grain tool was picked or put down: its hint with
-        // it.
+        // Slice, Warp or Grain tool was picked or put down, or the Grain
+        // tool's Mod part or Original (step 21) opened or closed: its hint
+        // with it.
         let tuning =
             self.sample.play_row(&self.ui) == Some(mpfree_sampler_ui::play_tab::Row::KitTuning);
         let keys = (
@@ -14468,6 +14508,8 @@ impl Player {
                 self.sample.warp_tool(),
                 self.sample.grain_tool(),
                 self.sample.slice_tool(),
+                self.sample.grain_mod_part(),
+                self.sample.grain_original(),
             ),
         );
         // The Wave page's REC take is named on the REC chip by where it
@@ -17549,6 +17591,10 @@ impl Player {
                 .ui
                 .get::<CalibrateView>("calibrate")
                 .map(|p| p as &dyn TouchPage),
+            "taptest" => self
+                .ui
+                .get::<TapTestView>("taptest")
+                .map(|p| p as &dyn TouchPage),
             _ => None,
         }
     }
@@ -17558,6 +17604,27 @@ impl Player {
         match self.touch_page? {
             "touchlab" => self.ui.get_mut::<TouchLabView>("touchlab").map(|p| f(p)),
             "calibrate" => self.ui.get_mut::<CalibrateView>("calibrate").map(|p| f(p)),
+            "taptest" => self.ui.get_mut::<TapTestView>("taptest").map(|p| f(p)),
+            _ => None,
+        }
+    }
+
+    /// As [`Self::with_touch_page`], without drawing the page again: only
+    /// for what it does not draw (a timer's tick).
+    fn with_touch_page_quiet<R>(&mut self, f: impl FnOnce(&mut dyn TouchPage) -> R) -> Option<R> {
+        match self.touch_page? {
+            "touchlab" => self
+                .ui
+                .get_mut_quiet::<TouchLabView>("touchlab")
+                .map(|p| f(p)),
+            "calibrate" => self
+                .ui
+                .get_mut_quiet::<CalibrateView>("calibrate")
+                .map(|p| f(p)),
+            "taptest" => self
+                .ui
+                .get_mut_quiet::<TapTestView>("taptest")
+                .map(|p| f(p)),
             _ => None,
         }
     }
@@ -21028,8 +21095,19 @@ impl Player {
                 g.fade(dt);
             }
         }
-        if self.touch_page_ref().is_some_and(|p| p.animating()) {
+        let (animating, waiting) = self
+            .touch_page_ref()
+            .map_or((false, false), |p| (p.animating(), p.waiting()));
+        if animating {
             self.with_touch_page(|p| p.tick());
+            self.print_touch_page_lines();
+        } else if waiting {
+            // A timer with nothing moving: ticked without a redraw, and
+            // drawn again once, when the timer ends.
+            self.with_touch_page_quiet(|p| p.tick());
+            if !self.touch_page_ref().is_some_and(|p| p.waiting()) {
+                self.with_touch_page(|_| ());
+            }
             self.print_touch_page_lines();
         }
         if self.view == View::Touch
@@ -22846,6 +22924,7 @@ pub fn apply_effects(p: &mut Player, fx: Vec<crate::app::Effect>) {
             Effect::ClearLogs => p.apply(ToUi::ClearLogs),
             Effect::ClearConsole => p.apply(ToUi::ClearConsole),
             Effect::TouchLab => p.apply(ToUi::TouchLab),
+            Effect::TapTest => p.apply(ToUi::TapTest),
             Effect::PatchList => p.apply(ToUi::PatchList),
             Effect::SetMenu(m) => p.apply(ToUi::SetMenu(m)),
             Effect::ShowKey(k) => p.apply(ToUi::ShowKey(k)),
@@ -25271,6 +25350,121 @@ fn sample_report(
             })
             .collect(),
     })
+}
+
+/// The tap test's sample screens (the touch plan's A5), in the order
+/// `sample_screens` lists them: a part's result, the list with a part
+/// stopped and one done, a part's first screen, a cross, a Sizes target,
+/// MUTE beside SOLO, the glance part's status and its answers.
+pub const TAPTEST_SAMPLES: [&str; 8] = [
+    "taptest-result",
+    "taptest",
+    "taptest-intro",
+    "taptest-land",
+    "taptest-sizes",
+    "taptest-mute-solo",
+    "taptest-glance",
+    "taptest-glance-ask",
+];
+
+/// One of [`TAPTEST_SAMPLES`]. Every part is laid out from one seed and
+/// the page's clock is stopped, so each draws the same every time.
+pub fn sample_taptest(name: &str, fonts: Fonts) -> Player {
+    let page = mpfree_ui::Rect::new(0, 0, SCREEN.0, SCREEN.1);
+    let mut p = sample_player(fonts);
+    p.apply(ToUi::Show(View::Prefs));
+    p.apply(ToUi::TapTest);
+    if let Some(t) = p.ui.get_mut::<TapTestView>("taptest") {
+        t.set_seed(29);
+        t.freeze_clock(1_000_000);
+    }
+    fn view(p: &Player) -> &TapTestView {
+        p.ui.get::<TapTestView>("taptest").expect("the tap test")
+    }
+    let tap = |p: &mut Player, finger: u64, (x, y): (i32, i32)| {
+        p.touch(finger, Touch::Down, x, y);
+        p.touch(finger, Touch::Up, x, y);
+    };
+    // A part's Start on the list, then its own Start.
+    let begin = |p: &mut Player, part: usize| {
+        let at = view(p)
+            .part_button_at(page, part)
+            .expect("the part's Start");
+        tap(p, 1, at);
+        let at = view(p).button_at(page, "Start").expect("Start");
+        tap(p, 2, at);
+    };
+    // The shown target's middle, `off` px away, with a small wander.
+    let hit = |p: &mut Player, finger: u64, off: (i32, i32)| {
+        let (x, y) = view(p).shown().expect("a target").aim();
+        let (x, y) = (x + off.0, y + off.1);
+        p.touch(finger, Touch::Down, x, y);
+        p.touch(finger, Touch::Move, x + 2, y + 3);
+        p.touch(finger, Touch::Up, x + 2, y + 3);
+    };
+    // Tap through the part's targets until `want` shows.
+    let find = |p: &mut Player, want: &dyn Fn(&mpfree_touch::taptest::Trial) -> bool| {
+        let mut k = 0;
+        while view(p).shown().is_some_and(|t| !want(t)) && k < 100 {
+            hit(p, 10 + k, (0, 0));
+            k += 1;
+        }
+    };
+    match name {
+        "taptest-result" | "taptest" => {
+            // Sizes, all 72 taps 3 px right of and 10 px below each
+            // middle (the 18 x 17s missed).
+            begin(&mut p, 1);
+            for k in 0..72 {
+                hit(&mut p, 10 + k, (3, 10));
+            }
+            if name == "taptest" {
+                // Then Where taps land, stopped after 23, and the page
+                // opened again.
+                let at = view(&p).button_at(page, "All parts").expect("All parts");
+                tap(&mut p, 3, at);
+                begin(&mut p, 0);
+                for k in 0..23 {
+                    hit(&mut p, 100 + k, (1, 4));
+                }
+                p.apply(ToUi::Show(View::Prefs));
+                p.apply(ToUi::TapTest);
+            }
+        }
+        "taptest-intro" => {
+            let at = view(&p).part_button_at(page, 0).expect("Start");
+            tap(&mut p, 1, at);
+        }
+        "taptest-land" => {
+            begin(&mut p, 0);
+            hit(&mut p, 10, (0, 0));
+        }
+        // A Sizes target of today's 91 x 47.
+        "taptest-sizes" => {
+            begin(&mut p, 1);
+            find(&mut p, &|t| t.target.w == 91);
+        }
+        // MUTE beside SOLO at the spec's 64 px.
+        "taptest-mute-solo" => {
+            begin(&mut p, 2);
+            find(&mut p, &|t| {
+                t.layout == TapLayout::Competing && t.target.w == 64
+            });
+        }
+        "taptest-glance" => {
+            begin(&mut p, 3);
+            let at = view(&p).button_at(page, "Show").expect("Show");
+            tap(&mut p, 3, at);
+        }
+        "taptest-glance-ask" => {
+            begin(&mut p, 3);
+            if let Some(t) = p.ui.get_mut::<TapTestView>("taptest") {
+                t.show_answers();
+            }
+        }
+        _ => {}
+    }
+    p
 }
 
 pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> {
@@ -28854,37 +29048,50 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             ),
             String,
         >;
-        type Screen = (&'static str, fn() -> Made, GrainPart);
-        let screens: [Screen; 6] = [
+        // The part open, and whether Original plays (sampler step 21).
+        type Screen = (&'static str, fn() -> Made, GrainPart, bool);
+        let screens: [Screen; 7] = [
             (
                 "sample-grain",
                 || grain_section_project(GrainView::Grains),
                 GrainPart::Grains,
+                false,
             ),
             (
                 "sample-grain-movement",
                 || grain_section_project(GrainView::Movement),
                 GrainPart::Lfo,
+                false,
             ),
             (
                 "sample-grain-filter",
                 || grain_section_project(GrainView::FilterKeys),
                 GrainPart::Filter,
+                false,
             ),
             (
                 "sample-grain-shape",
                 || grain_section_project(GrainView::FilterKeys),
                 GrainPart::Shape,
+                false,
             ),
             (
                 "sample-grain-presets",
                 || grain_section_project(GrainView::Presets),
                 GrainPart::Presets,
+                false,
             ),
             // Mod (sampler step 17c): three routes, route 1 outlined.
-            ("sample-grain-mod", grain_mod_project, GrainPart::Mod),
+            ("sample-grain-mod", grain_mod_project, GrainPart::Mod, false),
+            // Original on: the pad plays its sound without grains.
+            (
+                "sample-grain-original",
+                || grain_section_project(GrainView::Grains),
+                GrainPart::Grains,
+                true,
+            ),
         ];
-        for (name, make, part) in screens {
+        for (name, make, part, original) in screens {
             let mut grain = sample_sampler(fonts());
             let Ok((project, _)) = make() else {
                 continue;
@@ -28925,6 +29132,14 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
                     .map(|(h, r)| r.start + (f64::from(h) * r.frames() as f64) as u64);
                 c.live = live;
                 grain.apply(ToUi::SampleGrains(c));
+            }
+            if original {
+                if let Some(k) = grain.sample.original_row() {
+                    grain.on_event(UiEvent {
+                        widget: mpfree_sampler_ui::wave_tab::REGION.into(),
+                        kind: EventKind::Tab(k),
+                    });
+                }
             }
             out.push((name, grain));
         }
@@ -29751,6 +29966,9 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     lab.apply(ToUi::TouchLab);
     lab.set_touch_status("touch-reader: seeded=1 slot=0 fingers=0 resyncs=0 fallbacks=0 drained=0 contacts=4 events=212");
     out.push(("touchlab", lab));
+    for name in TAPTEST_SAMPLES {
+        out.push((name, sample_taptest(name, fonts())));
+    }
     let mut cal = sample_player(fonts());
     cal.apply(ToUi::Show(View::Prefs));
     cal.apply(ToUi::CalibrateTouch);
@@ -39562,10 +39780,10 @@ mod tests {
         let mut fx = app.button(1, true, 0.0);
         app.button(1, false, 0.0);
         app.button(mpfree_controller::mpc_one::button::SHIFT, false, 0.0);
-        // Touch lab is System's last row (the Buttons and touch card's
-        // last): + on it opens the lab.
+        // Touch lab is System's row before the Tap test (the Buttons and
+        // touch card's last): + on it opens the lab.
         let lab = app.prefs_go_to(crate::app::Item::TouchLab).expect("a row");
-        assert_eq!(lab, app_rows(&app) - 1);
+        assert_eq!(lab, app_rows(&app) - 2);
         fx.extend(app.step_item(lab, 1));
         assert!(fx.contains(&crate::app::Effect::TouchLab), "{fx:?}");
         for e in fx {
@@ -39599,6 +39817,106 @@ mod tests {
         );
     }
 
+    /// The glance part's status stays still for its half second: the app
+    /// ticks the page without drawing it again, and draws it once when the
+    /// answers come.
+    #[test]
+    fn the_tap_tests_glance_is_drawn_again_only_when_its_answers_come() {
+        let mut p = sample_taptest("taptest-glance", Fonts::embedded());
+        let waiting = |p: &Player| {
+            p.ui.get::<TapTestView>("taptest")
+                .is_some_and(TouchPage::waiting)
+        };
+        assert!(waiting(&p), "the status shows");
+        let (w, h) = p.ui.size();
+        let mut canvas = SoftCanvas::new(w, h);
+        p.ui.paint(&mut canvas);
+        for _ in 0..10 {
+            p.tick(0.033);
+            assert!(!p.ui.needs_paint(), "drawn again while the status shows");
+        }
+        // Half a second on (the sample's clock stopped at 1 s): the answers,
+        // drawn once.
+        if let Some(t) = p.ui.get_mut_quiet::<TapTestView>("taptest") {
+            t.freeze_clock(1_000_000 + 500_000);
+        }
+        p.tick(0.033);
+        assert!(!waiting(&p), "the answers ask");
+        assert!(p.ui.needs_paint(), "the answers are drawn");
+        p.ui.paint(&mut canvas);
+        p.tick(0.033);
+        assert!(!p.ui.needs_paint(), "and then the page is still");
+    }
+
+    #[test]
+    fn the_tap_test_opens_from_prefs_and_its_lines_reach_the_log() {
+        let mut p = sample_player(Fonts::embedded());
+        let mut app = crate::app::App::new(44_100, false);
+        app.map.menu = Some(1);
+        app.button(mpfree_controller::mpc_one::button::SHIFT, true, 0.0);
+        let mut fx = app.button(1, true, 0.0);
+        app.button(1, false, 0.0);
+        app.button(mpfree_controller::mpc_one::button::SHIFT, false, 0.0);
+        // The Tap test is System's last row, after the Touch lab.
+        let row = app.prefs_go_to(crate::app::Item::TapTest).expect("a row");
+        assert_eq!(row, app_rows(&app) - 1);
+        fx.extend(app.step_item(row, 1));
+        assert_eq!(fx.last(), Some(&crate::app::Effect::TapTest), "{fx:?}");
+        for e in fx {
+            match e {
+                crate::app::Effect::Menu(m) => p.apply(ToUi::Menu(m)),
+                crate::app::Effect::Show(v) => p.apply(ToUi::Show(v)),
+                crate::app::Effect::TapTest => p.apply(ToUi::TapTest),
+                _ => {}
+            }
+        }
+        assert_eq!((p.page(), p.touch_page()), ("Tap test", Some("taptest")));
+        let page = mpfree_ui::Rect::new(0, 0, SCREEN.0, SCREEN.1);
+        let view = |p: &Player| {
+            p.ui.get::<TapTestView>("taptest")
+                .map(|t| t.shown().cloned())
+        };
+        // Sizes' Start, then its own Start: the first target, over the
+        // whole screen; a tap anywhere is its answer.
+        let at =
+            p.ui.get::<TapTestView>("taptest")
+                .and_then(|t| t.part_button_at(page, 1))
+                .expect("Sizes' Start");
+        assert_eq!(p.touch(1, Touch::Down, at.0, at.1), None);
+        assert_eq!(p.touch(1, Touch::Up, at.0, at.1), None);
+        let at =
+            p.ui.get::<TapTestView>("taptest")
+                .and_then(|t| t.button_at(page, "Start"))
+                .expect("Start");
+        p.touch(2, Touch::Down, at.0, at.1);
+        p.touch(2, Touch::Up, at.0, at.1);
+        let first = view(&p).flatten().expect("a target");
+        let (x, y) = first.aim();
+        assert_eq!(p.touch(3, Touch::Down, x, y), None);
+        assert_eq!(p.touch(3, Touch::Up, x, y), None);
+        assert_ne!(view(&p).flatten(), Some(first));
+        // Each tap's line is printed as it comes. A page change from the
+        // app stops the part: its summary and the exit line are printed,
+        // and the page closes.
+        p.apply(ToUi::Show(View::Play));
+        assert_eq!((p.page(), p.touch_page()), ("Play", None));
+        let shown =
+            p.ui.get::<LogPanel>("events")
+                .map(|l| {
+                    l.lines()
+                        .map(|(line, _)| line.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+        assert!(shown.contains("touch-tap: part=sizes trial=1 "), "{shown}");
+        assert!(
+            shown.contains("touch-tap-part: part=sizes done=1/72 "),
+            "{shown}"
+        );
+        assert!(shown.contains("touch-tap-exit"), "{shown}");
+    }
+
     #[test]
     fn calibrate_touch_opens_from_prefs_and_takes_every_finger() {
         let mut p = sample_player(Fonts::embedded());
@@ -39609,11 +39927,11 @@ mod tests {
         app.button(1, false, 0.0);
         app.button(mpfree_controller::mpc_one::button::SHIFT, false, 0.0);
         // On System's Buttons and touch card, Calibrate touch is the row
-        // before the Touch lab, the tab's last.
+        // before the Touch lab and the Tap test, the tab's last.
         let calibrate = app
             .prefs_go_to(crate::app::Item::CalibrateTouch)
             .expect("a row");
-        assert_eq!(calibrate, app_rows(&app) - 2);
+        assert_eq!(calibrate, app_rows(&app) - 3);
         fx.extend(app.step_item(calibrate, 1));
         assert_eq!(
             fx.last(),
@@ -49136,6 +49454,74 @@ mod tests {
         assert_eq!(p.page(), sample_page::PAGE);
         assert!(!p.sample.grain_tool());
         assert!(take(&mut p).is_empty());
+    }
+
+    /// The Grain tool's Original (sampler step 21): a tap sends the kit a
+    /// view with the layer played as Gate, the project left as it is; a
+    /// second tap, or a grain setting turned, sends the grains back.
+    #[test]
+    fn original_sends_a_view_that_plays_the_layer_without_grains() {
+        use mpfree_sampler::model::PlayMode;
+        use mpfree_sampler_ui::grain_tool;
+        use mpfree_sampler_ui::wave_tab::{self, Tool};
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        // The kit views sent (each back at once).
+        let sent = |p: &mut Player| {
+            let (sent, _) = views(p.take_actions());
+            let kits: Vec<usize> = sent.iter().map(|v| v.kit).collect();
+            for v in sent {
+                p.apply(ToUi::SampleViewBack(v));
+            }
+            kits
+        };
+        pick_tool(&mut p, Tool::Grain);
+        p.apply(ToUi::SampleLift);
+        sent(&mut p);
+        let tap = |p: &mut Player| {
+            let st = p.sample.state().unwrap();
+            let k = grain_tool::original_row(&st.region, p.sample.grain_part());
+            p.on_event(UiEvent {
+                widget: wave_tab::REGION.into(),
+                kind: EventKind::Tab(k),
+            });
+        };
+        tap(&mut p);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), Some((0, pad, 0)));
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        assert!(
+            hint(&p).starts_with("Original: the pad plays its sound without grains"),
+            "{}",
+            hint(&p)
+        );
+        let region = |p: &Player| {
+            p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+                .region
+                .clone()
+        };
+        assert_eq!(region(&p).mode, PlayMode::Granular, "the project as it was");
+        assert!(sent(&mut p).is_empty(), "one view");
+        // A second tap: the grains again.
+        tap(&mut p);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), None);
+        assert!(hint(&p).starts_with("Drag GRAIN"));
+        // A grain setting turned ends it in the edit's own view.
+        tap(&mut p);
+        sent(&mut p);
+        assert_eq!(p.sample.plain_sent(), Some((0, pad, 0)));
+        p.apply(ToUi::SampleQLink(0, 4));
+        p.apply(ToUi::SampleLift);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), None);
+        assert!(hint(&p).starts_with("Drag GRAIN"), "{}", hint(&p));
+        // Leaving the tool ends it too.
+        tap(&mut p);
+        sent(&mut p);
+        pick_tool(&mut p, Tool::Trim);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), None);
     }
 
     /// The Grain tool's device checks (R7, round 2: `grain-stretch-hits`,

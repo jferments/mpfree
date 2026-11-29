@@ -94,6 +94,17 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(self.read(self.current(), "01-build--mpc-one-kexec-preflight-1.txt"), "after\n")
         self.assertIn("not copied (not a text report)", res.stdout)
 
+    def test_a_reports_table_is_copied_with_it(self):
+        """The app step's tap test table (research/<report>-tap-test.tsv) goes in the zip beside its report."""
+        report = os.path.join(self.research, "mpc-one-app-1.txt")
+        table = os.path.join(self.research, "mpc-one-app-1-tap-test.tsv")
+        code = f"open({report!r}, 'w').write('report\\n')\nopen({table!r}, 'w').write('t\\tpart\\n')\n"
+        res = self.tool("run", "app", *self.py(code))
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(sorted(os.listdir(self.current())),
+                         ["01-app--mpc-one-app-1-tap-test.tsv", "01-app--mpc-one-app-1.txt", "01-app.log"])
+        self.assertEqual(self.read(self.current(), "01-app--mpc-one-app-1-tap-test.tsv"), "t\tpart\n")
+
     def test_zip_holds_everything_and_starts_a_new_folder(self):
         self.tool("run", "one", *self.py("print('one')"))
         self.tool("run", "two", *self.py("print('two')"))

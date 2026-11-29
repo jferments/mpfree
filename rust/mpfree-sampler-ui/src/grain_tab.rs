@@ -4,8 +4,8 @@
 //! Grain page they were on went with it.
 //!
 //! - **Cloud** (how grains scatter: scan speed, spray, size, pitch and level
-//!   spray, timing, reverse chance, stereo spread, the cloud's level, the
-//!   spray's shape) and **Shape** (the play mode, only Granular playing
+//!   spray, timing, reverse chance, pan spray, a stereo sound's width, the
+//!   cloud's level, the spray's shape) and **Shape** (the play mode, only Granular playing
 //!   grains; the grain mode; the grains' Shape; pitch quantise; tempo sync).
 //!   A grain mode other than Cloud uses only its own rows ([`Row::shown`]).
 //! - **Movement**: an **LFO** and an **Envelope**, each moving one setting
@@ -23,7 +23,7 @@
 //!   flutter, a soft saturation) or Lo-fi (11 kHz, 8 bits).
 //! - **Presets**: the eight of [`mpfree_sampler::grain_presets`]. One puts
 //!   its mode, settings, keys, glide and movement on the layer (the sound,
-//!   position, level and quality stay).
+//!   position, level, quality and width stay).
 //! - **Tempo sync** locks the density, the size or both to the project
 //!   tempo: Density then steps in grains a beat and Size in beats, and the
 //!   engine starts each grain on the beat grid at the tempo playing now
@@ -40,7 +40,8 @@ use mpfree_sampler::grain_presets;
 use mpfree_sampler::model::{
     GrainFilter, GrainFilterKind, GrainMode, GrainParams, GrainQuality, GrainSprayShape,
     GrainWindow, LfoShape, MotionTarget, PlayMode, Region, RouteFrom, TempoSync,
-    GRAIN_CUTOFF_MAX_HZ, GRAIN_CUTOFF_MIN_HZ, GRAIN_FILTER_SPRAY_OCTAVES, GRAIN_ROUTES,
+    GRAIN_CUTOFF_MAX_HZ, GRAIN_CUTOFF_MIN_HZ, GRAIN_FILTER_SPRAY_OCTAVES, GRAIN_MAX_WIDTH,
+    GRAIN_ROUTES,
 };
 
 use crate::panel::{Control, Look};
@@ -184,7 +185,12 @@ pub enum Row {
     Timing,
     Shape,
     Reverse,
+    /// Pan spray: each grain thrown left or right at random (the grain
+    /// engine's `spread`).
     Spread,
+    /// How wide each grain of a stereo sound is: 0 mono, 1 as recorded, 2
+    /// wider (step 21).
+    Width,
     Quantise,
     Sync,
     Position,
@@ -268,6 +274,7 @@ impl Row {
             | Row::Preset
             | Row::PresetMore
             | Row::SprayShape
+            | Row::Width
             | Row::Shape
             | Row::Quantise
             | Row::Sync
@@ -292,7 +299,7 @@ impl Row {
     /// The Grains view's rows for a cloud, in the panel's order (which the
     /// wheel walks): Cloud's, then Shape's, then the Q-Links'. A grain
     /// mode shows some of them ([`Row::shown`]), in this order.
-    pub const GRAINS: [Row; 19] = [
+    pub const GRAINS: [Row; 20] = [
         Row::Scan,
         Row::Spray,
         Row::SizeSpray,
@@ -301,6 +308,7 @@ impl Row {
         Row::Timing,
         Row::Reverse,
         Row::Spread,
+        Row::Width,
         Row::Level,
         Row::SprayShape,
         Row::Mode,
@@ -327,7 +335,8 @@ impl Row {
             Row::Timing => "Timing",
             Row::Shape => "Shape",
             Row::Reverse => "Reverse chance",
-            Row::Spread => "Stereo spread",
+            Row::Spread => "Pan spray",
+            Row::Width => "Width",
             Row::Quantise => "Pitch quantise",
             Row::Sync => "Tempo sync",
             Row::Position => "Position",
@@ -382,7 +391,6 @@ impl Row {
         match self {
             Row::Scan => "Scan",
             Row::Reverse => "Reverse",
-            Row::Spread => "Stereo",
             Row::Pitch => "Grain pitch",
             Row::Filter => "Pass",
             Row::Cutoff => "Grain cutoff",
@@ -540,7 +548,7 @@ pub const PRESETS_A_LINE: usize = 4;
 /// The order [`describe`] says the changes in: the modes and the preset
 /// first, the level last (the log's, which the panels' order doesn't
 /// change), then the filter, keys and movement.
-const LOG_ORDER: [Row; 38] = [
+const LOG_ORDER: [Row; 39] = [
     Row::Mode,
     Row::GrainMode,
     Row::Preset,
@@ -554,6 +562,7 @@ const LOG_ORDER: [Row; 38] = [
     Row::Shape,
     Row::Reverse,
     Row::Spread,
+    Row::Width,
     Row::Quantise,
     Row::Sync,
     Row::Position,
@@ -583,9 +592,10 @@ const LOG_ORDER: [Row; 38] = [
 
 /// A stretch's rows: how fast it moves through the sound (Scan speed),
 /// where, its grains' size, overlap and shape, its pitch and its width.
-const STRETCH_ROWS: [Row; 10] = [
+const STRETCH_ROWS: [Row; 11] = [
     Row::Scan,
     Row::Spread,
+    Row::Width,
     Row::Level,
     Row::Mode,
     Row::GrainMode,
@@ -597,9 +607,10 @@ const STRETCH_ROWS: [Row; 10] = [
 ];
 /// A repeat's rows: where, how often (a beat division) and how long, the
 /// edges, pitch, a chance of playing backwards and a little spray.
-const REPEAT_ROWS: [Row; 10] = [
+const REPEAT_ROWS: [Row; 11] = [
     Row::Spray,
     Row::Reverse,
+    Row::Width,
     Row::Level,
     Row::Mode,
     Row::GrainMode,
@@ -612,11 +623,12 @@ const REPEAT_ROWS: [Row; 10] = [
 /// A tone's rows: its note (the density), how many cycles a grain holds
 /// (the size), where in the sound and at what pitch it reads (its
 /// colour), and what moves or widens it.
-const TONE_ROWS: [Row; 12] = [
+const TONE_ROWS: [Row; 13] = [
     Row::Scan,
     Row::Spray,
     Row::PitchSpray,
     Row::Spread,
+    Row::Width,
     Row::Level,
     Row::Mode,
     Row::GrainMode,
@@ -738,6 +750,7 @@ pub fn control_of(r: &Region, row: Row) -> Control {
         Row::Timing => knob(g.timing, 20, false),
         Row::Reverse => knob(g.reverse, 20, false),
         Row::Spread => knob(g.spread, 20, false),
+        Row::Width => knob(g.width / GRAIN_MAX_WIDTH, 20, false),
         Row::Level => knob(
             (level_db(g.gain) - lo) / (hi - lo),
             ((hi - lo) * 2.0) as u32,
@@ -937,6 +950,8 @@ pub fn stepped(r: &Region, row: Row, delta: i32, bpm: f64) -> Region {
         Row::Timing => g.timing = round_to(g.timing + d * 0.05, 0.01).clamp(0.0, 1.0),
         Row::Reverse => g.reverse = round_to(g.reverse + d * 0.05, 0.01).clamp(0.0, 1.0),
         Row::Spread => g.spread = round_to(g.spread + d * 0.05, 0.01).clamp(0.0, 1.0),
+        // 10 % a step, 0 to 200 %.
+        Row::Width => g.width = round_to(g.width + d * 0.1, 0.01).clamp(0.0, GRAIN_MAX_WIDTH),
         Row::Quantise => {
             let i = SCALES
                 .iter()
@@ -1187,8 +1202,8 @@ fn per_beat_text(g: f32) -> String {
 /// density) with grains four cycles long, regular and frozen, so it holds
 /// one spot's colour at that note.
 pub fn mode_settings(g: &GrainParams, mode: GrainMode, bpm: f64) -> GrainParams {
-    // The movement, the filter and the quality stay: they are how the
-    // sound moves and its colour, whatever plays it.
+    // The movement, the filter, the quality and the width stay: they are
+    // how the sound moves and its colour, whatever plays it.
     let kept = GrainParams {
         position: g.position,
         gain: g.gain,
@@ -1196,6 +1211,7 @@ pub fn mode_settings(g: &GrainParams, mode: GrainMode, bpm: f64) -> GrainParams 
         env: g.env,
         filter: g.filter,
         quality: g.quality,
+        width: g.width,
         ..GrainParams::default()
     };
     match mode {
@@ -1273,7 +1289,7 @@ pub fn route_to_name(f: GrainField) -> &'static str {
         GrainField::PitchSpray => "Pitch spray",
         GrainField::Scan => "Scan",
         GrainField::Reverse => "Reverse",
-        GrainField::Spread => "Stereo",
+        GrainField::Spread => "Pan spray",
         GrainField::Level => "Level",
         GrainField::Timing => "Timing",
         GrainField::SizeSpray => "Size spray",
@@ -1486,6 +1502,7 @@ pub fn value_text(r: &Region, row: Row) -> String {
         Row::Shape => window_label(g.window),
         Row::Reverse => format!("{} %", percent(g.reverse)),
         Row::Spread => format!("{} %", percent(g.spread)),
+        Row::Width => format!("{} %", percent(g.width)),
         Row::Quantise => quantise_label(g.scale).into(),
         Row::Sync => {
             let on = synced(g);

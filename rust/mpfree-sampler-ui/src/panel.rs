@@ -31,7 +31,7 @@
 //! instrument" (`sampler/sample-tab-panel/` in the project files).
 
 use mpfree_ui::{
-    Align, Color, EventKind, FontId, Fonts, PaintCx, Rect, Role, Shape, Target, Touch,
+    Align, Color, EventKind, FontId, Fonts, PaintCx, Rect, Role, Shape, Target, Tone, Touch,
 };
 use std::f32::consts::PI;
 
@@ -107,6 +107,9 @@ pub struct Control {
     /// Outlined while another row is picked: the Grain tool's route its
     /// pickers edit (sampler step 17c).
     pub outlined: bool,
+    /// A button that is on, filled in this tone with words that read on
+    /// it: the Grain tool's Original (sampler step 21, amber).
+    pub lit: Option<Tone>,
 }
 
 impl Control {
@@ -117,7 +120,14 @@ impl Control {
             why: String::new(),
             tint: None,
             outlined: false,
+            lit: None,
         }
+    }
+
+    /// Filled in `tone` while on ([`Control::lit`]).
+    pub fn lit_if(mut self, on: bool, tone: Tone) -> Control {
+        self.lit = on.then_some(tone);
+        self
     }
 
     /// Outlined when `on` ([`Control::outlined`]).
@@ -160,7 +170,10 @@ pub struct Item {
     /// always has it; a switch has it beside it).
     pub label: bool,
     /// A knob's name on two lines where one is too narrow for it ("Size /
-    /// spray"), so every name reads whole; the knob sits a line lower.
+    /// spray"), so every name reads whole; the knob sits a line lower. A
+    /// button with it stands among such knobs (Grains' Spray shape): as
+    /// high as they are, its name on two lines where theirs are and the
+    /// button where their dials are.
     pub tall: bool,
     /// Under the item before it in the line, in the same slot: a column of
     /// controls side by side with the line's others (the Slice section's
@@ -193,7 +206,8 @@ impl Item {
         self
     }
 
-    /// A knob with room for its name on two lines ([`Item::tall`]).
+    /// A knob, or a button among such knobs, with room for its name on
+    /// two lines ([`Item::tall`]).
     pub fn two_lines(mut self) -> Item {
         self.tall = true;
         self
@@ -230,6 +244,9 @@ pub struct Section {
     /// Outlined in the accent: the section picked (the FX page's effect
     /// on the Q-Links).
     pub lit: bool,
+    /// The note's tone: dim, or the Grain tool's amber while Original
+    /// plays (sampler step 21).
+    pub note_tone: Tone,
 }
 
 impl Section {
@@ -242,11 +259,18 @@ impl Section {
             lines,
             from_top: false,
             lit: false,
+            note_tone: Tone::Dim,
         }
     }
 
     pub fn note(mut self, note: &str) -> Section {
         self.note = note.to_string();
+        self
+    }
+
+    /// The note in `tone` ([`Section::note_tone`]).
+    pub fn note_in(mut self, tone: Tone) -> Section {
+        self.note_tone = tone;
         self
     }
 
@@ -331,7 +355,7 @@ pub struct Placed {
     pub row: usize,
     /// The whole item, with its name.
     pub rect: Rect,
-    /// A knob's name has two lines ([`Item::tall`]).
+    /// A knob's or a button's name has two lines ([`Item::tall`]).
     pub tall: bool,
     /// The control itself (under the name).
     pub control: Rect,
@@ -387,6 +411,7 @@ fn item_h(look: &Look, it: &Item) -> i32 {
     let name = if it.label { LABEL_H + LABEL_GAP } else { 0 };
     match look {
         Look::Knob { .. } => KNOB_H + if it.tall { LABEL_H } else { 0 },
+        Look::Button(_) if it.tall => KNOB_H + LABEL_H,
         Look::Toggle(_) => SWITCH_H,
         _ if it.height > 0 => it.height + name,
         Look::Primary(_) => PRIMARY_H + name,
@@ -592,6 +617,13 @@ impl Panel {
                         iy += ih + STACK_GAP;
                         let control = match l {
                             Look::Knob { .. } | Look::Toggle(_) => rect,
+                            // Level with a tall knob's dial beside it.
+                            Look::Button(_) if it.tall => Rect::new(
+                                rect.x,
+                                rect.y + 2 * LABEL_H + 5 + (KNOB_D - CTRL_H) / 2,
+                                rect.w,
+                                CTRL_H,
+                            ),
                             _ if it.label => rect.take_top(LABEL_H + LABEL_GAP).1,
                             _ => rect,
                         };
@@ -606,7 +638,7 @@ impl Panel {
                         out.push(Placed {
                             row: it.row,
                             rect,
-                            tall: it.tall && matches!(l, Look::Knob { .. }),
+                            tall: it.tall && matches!(l, Look::Knob { .. } | Look::Button(_)),
                             control,
                             options,
                         });
@@ -962,7 +994,11 @@ pub fn paint(
         if !s.note.is_empty() {
             let tw = cx.measure(FontId::Bold, 12.0, &s.title.to_uppercase());
             let note = Rect::new(head.x + tw + 8, head.y, (head.w - tw - 8).max(0), head.h);
-            cx.text(FontId::Sans, 12.0, note, Align::Right, t.text_dim, &s.note);
+            let ink = match s.note_tone {
+                Tone::Dim => t.text_dim,
+                tone => t.readable(t.tone(tone), t.surface),
+            };
+            cx.text(FontId::Sans, 12.0, note, Align::Right, ink, &s.note);
         }
         if !s.foot.is_empty() {
             let foot = sr.inset(PAD).take_bottom(FOOT_H).0;
@@ -1116,21 +1152,41 @@ pub fn paint(
                 );
             }
             Look::Button(text) | Look::Primary(text) => {
-                if p.control != p.rect {
+                if p.tall {
+                    // Its name centred on two lines, as the knobs' beside it.
+                    let lines = knob_name_lines(cx.fonts, name, p.rect.w, true);
+                    let first = 2 - lines.len() as i32;
+                    for (i, line) in lines.iter().enumerate() {
+                        let at = Rect::new(
+                            label.x,
+                            label.y + (first + i as i32) * LABEL_H,
+                            label.w,
+                            LABEL_H,
+                        );
+                        cx.text(FontId::Sans, 13.0, at, Align::Center, dim, line);
+                    }
+                } else if p.control != p.rect {
                     cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
                 }
                 let primary = matches!(c.look, Look::Primary(_));
-                let (fill, fg, px) = match (primary, c.faint) {
-                    (true, false) => (t.accent, t.on_accent, 17.0),
-                    (true, true) => (ctrl, ink, 17.0),
+                let (fill, fg, px) = match (primary, c.faint, c.lit) {
+                    (true, false, _) => (t.accent, t.on_accent, 17.0),
+                    (true, true, _) => (ctrl, ink, 17.0),
+                    // On: filled in its tone.
+                    (false, false, Some(tone)) => {
+                        let fill = t.tone(tone);
+                        (fill, t.ink_on(fill), 14.0)
+                    }
                     _ => (ctrl, ink, 14.0),
                 };
                 cx.canvas.fill_round_rect(p.control, t.round(10), fill);
-                let px = fit(cx, FontId::Bold, px, 11.0, text, p.control.w - 16);
+                // A button among knobs is narrow: its word closer to the edge.
+                let inset = if p.tall { 3 } else { 8 };
+                let px = fit(cx, FontId::Bold, px, 11.0, text, p.control.w - 2 * inset);
                 cx.text(
                     FontId::Bold,
                     px,
-                    p.control.inset_xy(8, 0),
+                    p.control.inset_xy(inset, 0),
                     Align::Center,
                     fg,
                     text,

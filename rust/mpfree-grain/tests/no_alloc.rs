@@ -78,6 +78,7 @@ fn grains_never_allocate() {
         size_ms: 70.0,
         density: 60.0,
         spread: 0.8,
+        width: 1.5,
         ..Params::default()
     });
     // The node prepares (allocates) before the watch.
@@ -113,6 +114,7 @@ fn grains_never_allocate() {
                     window: windows[k % 4],
                     reverse: 0.3,
                     spread: 1.0,
+                    width: 1.5,
                     gain: 0.5,
                     scan_tempo: k.is_multiple_of(4).then_some(100.0),
                     sync: k.is_multiple_of(3).then_some(TempoSync {

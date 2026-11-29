@@ -289,7 +289,12 @@ const SYSTEM: &[CardPlan] = &[
         "checks",
         Hue::Lime,
         1,
-        &[Item::FindButtons, Item::CalibrateTouch, Item::TouchLab],
+        &[
+            Item::FindButtons,
+            Item::CalibrateTouch,
+            Item::TouchLab,
+            Item::TapTest,
+        ],
     ),
     card(
         "Developers",
@@ -355,6 +360,7 @@ const SYSTEM_ROWS: &[Item] = &[
     Item::FindButtons,
     Item::CalibrateTouch,
     Item::TouchLab,
+    Item::TapTest,
 ];
 
 /// The most frames the latency knob turns to (46 ms at 44.1 kHz); - and +
@@ -1019,6 +1025,7 @@ impl App {
             },
             Item::CalibrateTouch => button("Tap a target in each corner", "Start"),
             Item::TouchLab => button("Timed tests: taps, drags, swipes", "Open"),
+            Item::TapTest => button("Untimed: where your taps land", "Open"),
             Item::Buffer => choice("Sound queued ahead of the speakers"),
             Item::SoundCores => choice("Which of the MPC's cores make the sound"),
             Item::LineInput => switch("Off every time MPFree starts", s.line_input),
@@ -1443,6 +1450,7 @@ mod tests {
             Item::ScreenVelocity,
             Item::CalibrateTouch,
             Item::TouchLab,
+            Item::TapTest,
         ] {
             assert!(PrefsTab::of(item).is_some(), "{item:?}");
         }

@@ -10,6 +10,7 @@ pub use mpfree_grain::{
     Params as GrainParams, Quality as GrainQuality, SprayShape as GrainSprayShape, TempoSync,
     Window as GrainWindow, CUTOFF_MAX_HZ as GRAIN_CUTOFF_MAX_HZ,
     CUTOFF_MIN_HZ as GRAIN_CUTOFF_MIN_HZ, FILTER_SPRAY_OCTAVES as GRAIN_FILTER_SPRAY_OCTAVES,
+    MAX_WIDTH as GRAIN_MAX_WIDTH,
 };
 
 use crate::dsp::{as_i16, Sample};
@@ -1851,6 +1852,7 @@ fn grain_ok(g: &GrainParams) -> bool {
         g.scan,
         g.reverse,
         g.spread,
+        g.width,
         g.gain,
         g.lfo.rate_hz,
         g.lfo.depth,

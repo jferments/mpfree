@@ -165,6 +165,63 @@ fn one_grain_is_the_source_times_the_window() {
 }
 
 #[test]
+fn width_narrows_or_widens_a_stereo_grain_and_leaves_mono_alone() {
+    // Left a rising ramp, right a falling one half as steep: one grain,
+    // centred, so each side is its channel times the window.
+    let frames = 48_000;
+    let stereo: Vec<f32> = (0..frames)
+        .flat_map(|i| [i as f32 * 1e-4, -(i as f32) * 0.5e-4])
+        .collect();
+    let mono = ramp(frames);
+    let size = 480;
+    let w = WindowTable::new(Window::Hann);
+    let grain = |data: &[f32], ch: usize, width: f32| {
+        let src = Clip::new(data, ch, RATE).unwrap();
+        let mut v = GrainVoice::new(RATE, 1);
+        v.set_params(Params {
+            position: 0.25,
+            size_ms: 10.0,
+            density: 1.0,
+            width,
+            ..Params::default()
+        });
+        v.start();
+        let mut b = Budget::new(256);
+        let out = run(&mut v, &src, &mut b, 0, 2000, 128);
+        assert_eq!(v.stats().spawned, 1);
+        out
+    };
+    for width in [1.0, 0.0, 0.5, 2.0] {
+        let (l, r) = grain(&stereo, 2, width);
+        for k in 0..size {
+            let (a, b) = ((12_000 + k) as f32 * 1e-4, -((12_000 + k) as f32) * 0.5e-4);
+            let (mid, side) = ((a + b) / 2.0, width * (a - b) / 2.0);
+            let win = w.at(k as f32 / (size - 1) as f32);
+            let (want_l, want_r) = ((mid + side) * win, (mid - side) * win);
+            assert!(
+                (l[k] - want_l).abs() < 1e-4,
+                "width {width}, frame {k}: {} vs {want_l}",
+                l[k]
+            );
+            assert!(
+                (r[k] - want_r).abs() < 1e-4,
+                "width {width}, frame {k}: {} vs {want_r}",
+                r[k]
+            );
+        }
+        if width == 0.0 {
+            assert!(l.iter().zip(&r).all(|(a, b)| (a - b).abs() < 1e-6), "mono");
+        }
+    }
+    // A mono sound has no width: every value plays it the same.
+    let (l1, r1) = grain(&mono, 1, 1.0);
+    for width in [0.0, 2.0] {
+        let (l, r) = grain(&mono, 1, width);
+        assert_eq!((&l, &r), (&l1, &r1), "width {width}");
+    }
+}
+
+#[test]
 fn pitch_and_reverse_change_the_read_speed() {
     let data = ramp(48_000);
     let src = Clip::new(&data, 1, RATE).unwrap();

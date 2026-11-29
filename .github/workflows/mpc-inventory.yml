@@ -155,6 +155,7 @@ jobs:
           python3 tools/mpc-import/tests/test_inspect_xpj.py
           MPFREE_REQUIRE_OFFLINE_TOOLS=1 python3 tools/mpc-one/tests/test_read_stick_logs.py
           python3 tools/ci/test_store.py
+          python3 tools/touch/tests/test_fit.py
       - name: The one-command USB creator build, against stand-in tools
         run: python3 tools/tests/test_build_usb_creator.py
       - name: The USB creator release's file hand-over, tested against a fake GitHub (node)

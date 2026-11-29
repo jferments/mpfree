@@ -539,6 +539,45 @@ mod tests {
         }
     }
 
+    /// The tap test's page (the touch plan's A5), swept on its own on
+    /// each of its sample screens: every control does something (a tap on
+    /// a target's screen is that trial's answer) and each is in the
+    /// catalogue.
+    #[test]
+    fn the_tap_tests_controls_do_something_and_are_in_the_catalogue() {
+        let rows = on_big_stack(|| {
+            let mut rows = Vec::new();
+            for name in gui::TAPTEST_SAMPLES {
+                let make = || gui::sample_taptest(name, Fonts::embedded());
+                let mut p = make();
+                let mut fresh = make;
+                rows.extend(sweep(name, &mut p, &mut fresh));
+            }
+            rows
+        });
+        let ours: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.key().starts_with("taptest/"))
+            .collect();
+        assert!(ours.len() >= 15, "{}", ours.len());
+        assert!(ours.iter().any(|r| r.key() == "taptest/area"));
+        let dead: Vec<String> = ours
+            .iter()
+            .filter(|r| r.outcome == Outcome::Dead)
+            .map(|r| format!("{} #{} on {}", r.key(), r.target.index, r.screen))
+            .collect();
+        assert!(dead.is_empty(), "dead: {dead:?}");
+        let text = std::fs::read_to_string(catalogue::PATH).expect("docs/dev/guides/controls.md");
+        let listed = catalogue::keys(&text);
+        for r in ours {
+            assert!(
+                listed.contains(&r.key()),
+                "{} not in the catalogue",
+                r.key()
+            );
+        }
+    }
+
     /// The Arp panel's Phrase tab, swept on its own: every control on its
     /// screens does something, its own are all pressed, and each is
     /// in the catalogue.
