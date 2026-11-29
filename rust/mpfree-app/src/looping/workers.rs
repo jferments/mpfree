@@ -10,6 +10,11 @@ use mpfree_stretch::sched::{self, Priority, Sched};
 /// room for a save's audio, or to drop what the audio loop is done with.
 pub(crate) enum ToPrinter {
     Buffer(usize),
+    /// A buffer for a Print's bounce (phase 5e).
+    TakeBuffer(usize),
+    /// A Print's bounce at another speed, resampled by its octaves to
+    /// `frames` (phase 5e).
+    Octaves(Bounce, usize),
     Print(Bounce, usize, Priority),
     Drop(Option<Print>, Vec<f32>),
     Size(Saved),
@@ -19,6 +24,10 @@ pub(crate) enum ToPrinter {
 
 enum FromPrinter {
     Buffer(Vec<f32>),
+    TakeBuffer(Vec<f32>),
+    /// A Print's bounce resampled by its octaves, or none if it couldn't
+    /// be.
+    Octaved(Option<Vec<f32>>),
     /// The print for (loop, frames), or why there is none.
     Done(usize, usize, Result<Print, Gone>),
     /// A save with room for every layer's audio.
@@ -265,6 +274,25 @@ pub struct Printer {
     pub(crate) sized: Option<Saved>,
     /// How far the print under way has got on the scheduler (`f32` bits).
     progress: Arc<std::sync::atomic::AtomicU32>,
+    /// A Print to a take clip (phase 5e, [`Printer::print_take`]): what it
+    /// wants, its buffer, and what came of it.
+    take: Option<TakeWant>,
+    take_buf: Option<Vec<f32>>,
+    take_asked: bool,
+    take_done: Option<Result<Vec<f32>, &'static str>>,
+}
+
+/// A Print's bounce (phase 5e): loop `n` at `version`, a buffer of `need`
+/// samples, and at another speed the frames its octaves make (resampled
+/// on the worker); whether it is bouncing or being resampled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TakeWant {
+    n: usize,
+    version: u64,
+    need: usize,
+    octaves: Option<usize>,
+    bouncing: bool,
+    resampling: bool,
 }
 
 impl Printer {
@@ -291,6 +319,22 @@ impl Printer {
                 for m in jobs {
                     let reply = match m {
                         ToPrinter::Buffer(n) => FromPrinter::Buffer(Vec::with_capacity(n)),
+                        ToPrinter::TakeBuffer(n) => FromPrinter::TakeBuffer(Vec::with_capacity(n)),
+                        // A Print at another speed (phase 5e): the octaves
+                        // alone, as its tempo copies make them (no stretch:
+                        // `frames` is its length at its own speed).
+                        ToPrinter::Octaves(b, frames) => {
+                            let audio = PrintJob::new(&b, rate, frames).ok().and_then(|mut j| {
+                                while !j.run(1 << 16) {}
+                                j.finish()
+                            });
+                            drop(b);
+                            FromPrinter::Octaved(audio.map(|p| {
+                                let mut a = p.audio;
+                                a.truncate(2 * p.frames);
+                                a
+                            }))
+                        }
                         ToPrinter::Print(b, frames, priority) => {
                             let n = b.from_loop;
                             // It holds the stretch's copy of the bounce
@@ -367,6 +411,131 @@ impl Printer {
             no_room: 0,
             sized: None,
             progress,
+            take: None,
+            take_buf: None,
+            take_asked: false,
+            take_done: None,
+        }
+    }
+
+    /// A Print to a take clip (phase 5e): a dry bounce of loop `n` at
+    /// `version` into a buffer of `need` samples, once no other bounce
+    /// is under way; at another speed resampled to `octaves` frames on the
+    /// worker. [`Printer::take_done`] gives it.
+    pub(crate) fn print_take(
+        &mut self,
+        n: usize,
+        version: u64,
+        need: usize,
+        octaves: Option<usize>,
+    ) {
+        self.take = Some(TakeWant {
+            n,
+            version,
+            need,
+            octaves,
+            bouncing: false,
+            resampling: false,
+        });
+        self.take_done = None;
+    }
+
+    /// The Print's pass once made, or why not.
+    pub(crate) fn take_done(&mut self) -> Option<Result<Vec<f32>, &'static str>> {
+        self.take_done.take()
+    }
+
+    /// The Print is called off; a pass made for it is dropped.
+    pub(crate) fn take_off(&mut self) {
+        self.take = None;
+        if let Some(Ok(a)) = self.take_done.take() {
+            self.send(ToPrinter::Drop(None, a));
+        }
+    }
+
+    /// How far the Print's pass has got, 0 to 1: its bounce to 0.9.
+    pub(crate) fn take_progress(&self, looper: &Looper) -> f32 {
+        match self.take {
+            Some(w) if w.bouncing => 0.9 * looper.bounce_progress().unwrap_or(0.0),
+            Some(w) if w.resampling => 0.9,
+            Some(_) => 0.0,
+            None => 1.0,
+        }
+    }
+
+    /// One period of a Print's bounce: started once the looper has no
+    /// other bounce and the buffer is here; taken once done, and handed
+    /// over (or resampled first). Called off if the loop changed or was
+    /// cleared. Allocates nothing.
+    fn tend_take(&mut self, looper: &mut Looper) {
+        let Some(mut w) = self.take else {
+            return;
+        };
+        if w.resampling {
+            return;
+        }
+        if w.bouncing {
+            match looper.take_bounce() {
+                Some(b) => {
+                    w.bouncing = false;
+                    if !b.complete || b.version != w.version || b.from_loop != w.n {
+                        self.take = None;
+                        self.take_done = Some(Err("it changed while it was bounced"));
+                        self.send(ToPrinter::Drop(None, b.audio));
+                        return;
+                    }
+                    match w.octaves {
+                        Some(frames) => {
+                            w.resampling = true;
+                            self.take = Some(w);
+                            self.send(ToPrinter::Octaves(b, frames));
+                        }
+                        None => {
+                            self.take = None;
+                            self.take_done = Some(Ok(b.audio));
+                        }
+                    }
+                }
+                None if looper.bounce_progress().is_none() => {
+                    self.take = None;
+                    self.take_done = Some(Err("it was cleared while it was bounced"));
+                }
+                None => {}
+            }
+            return;
+        }
+        // Its version moved on before the bounce began: called off.
+        if looper
+            .loop_status(w.n)
+            .is_none_or(|s| s.version != w.version)
+        {
+            self.take = None;
+            self.take_done = Some(Err("it changed before it was bounced"));
+            return;
+        }
+        if self.bouncing || looper.bounce_progress().is_some() {
+            return;
+        }
+        match self.take_buf.take() {
+            Some(b) if b.capacity() >= w.need => match looper.bounce_print(w.n, b) {
+                Ok(()) => {
+                    w.bouncing = true;
+                    self.take = Some(w);
+                }
+                Err(b) => self.take_buf = Some(b),
+            },
+            Some(b) => {
+                self.send(ToPrinter::Drop(None, b));
+                self.ask_take(w.need);
+            }
+            None => self.ask_take(w.need),
+        }
+    }
+
+    fn ask_take(&mut self, samples: usize) {
+        if !self.take_asked {
+            self.take_asked = true;
+            self.send(ToPrinter::TakeBuffer(samples));
         }
     }
 
@@ -424,6 +593,25 @@ impl Printer {
                     self.asked = false;
                     self.buf = Some(b);
                 }
+                FromPrinter::TakeBuffer(b) => {
+                    self.take_asked = false;
+                    self.take_buf = Some(b);
+                }
+                FromPrinter::Octaved(a) => {
+                    let wanted = self.take.is_some_and(|w| w.resampling);
+                    match (a, wanted) {
+                        (Some(a), true) => {
+                            self.take = None;
+                            self.take_done = Some(Ok(a));
+                        }
+                        (None, true) => {
+                            self.take = None;
+                            self.take_done = Some(Err("its speed couldn't be made"));
+                        }
+                        (Some(a), false) => self.send(ToPrinter::Drop(None, a)),
+                        (None, false) => {}
+                    }
+                }
                 FromPrinter::Done(n, frames, p) => {
                     let d = self.doing.take();
                     let p = match p {
@@ -479,6 +667,8 @@ impl Printer {
             }
         }
         self.report(looper);
+        // A Print to a take clip (phase 5e) bounces when no copy does.
+        self.tend_take(looper);
         // Room came back (a cache let copies go, a print of ours went, or
         // the budget grew): what couldn't be made may be now.
         if self.skip.iter().any(Option::is_some) && self.room_left() > self.room_at_skip {

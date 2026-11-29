@@ -3,13 +3,15 @@
 //! refill time, and why admission says a workload isn't covered.
 
 use mpfree_stream::coord::Plan;
+use mpfree_stream::coord::{Coordinator, IoThread};
 use mpfree_stream::cursor::MAX_SPEED;
-use mpfree_stream::msg::{Place as At, MAX_CURSORS, MAX_SOURCES};
+use mpfree_stream::msg::{Place as At, MAX_CURSORS, MAX_SOURCES, SAMPLER_CURSORS, SAMPLER_SOURCES};
 use mpfree_stream::player::{Config, Player, MIN_SLOTS, UNIT};
 use mpfree_stream::policy::{
     answer, place, registry, start_frames, Access, Class, Cover, Device, Kind, Need, Place, Refill,
-    Registry, Rule, REGISTERED_MOST, REGISTERED_WARN,
+    Registry, Rule, TopSpeed, REGISTERED_MOST, REGISTERED_WARN,
 };
+use mpfree_stream::testkit::memory;
 
 fn kind(class: Class, access: Access, rule: Rule) -> Kind {
     Kind {
@@ -17,6 +19,7 @@ fn kind(class: Class, access: Access, rule: Rule) -> Kind {
         access,
         rule,
         device: Device::Stick,
+        top: TopSpeed::ONE,
     }
 }
 
@@ -66,11 +69,23 @@ fn a_start_that_comes_without_warning_covers_the_whole_refill() {
         start_frames(&pad, &refill, 44_100) > 4_410,
         "more than 100 ms"
     );
-    // A keygroup played up reads faster: it keeps the start at the fastest
-    // a cursor reads.
-    let keys = kind(Class::KeygroupSample, Access::VaryingSpeed, Rule::Automatic);
+    // A keygroup played up reads faster: it keeps the start at its top
+    // speed, a sample every 5 semitones 1.2 times at most...
+    let keys = Kind {
+        top: TopSpeed::new(1.2),
+        ..kind(Class::KeygroupSample, Access::VaryingSpeed, Rule::Automatic)
+    };
     assert_eq!(
         start_frames(&keys, &refill, 48_000),
+        (refill.total_s() * 48_000.0 * 1.2).ceil() as u64
+    );
+    // ...and one that may read at any speed at the fastest a cursor reads.
+    let any = Kind {
+        top: TopSpeed::MAX,
+        ..keys
+    };
+    assert_eq!(
+        start_frames(&any, &refill, 48_000),
         (refill.total_s() * 48_000.0 * MAX_SPEED).ceil() as u64
     );
     // Stems, loops and recordings start at a known time: fetched before
@@ -89,6 +104,24 @@ fn a_start_that_comes_without_warning_covers_the_whole_refill() {
     };
     assert_eq!(start_frames(&pad, &never, 44_100), u64::MAX);
     assert_eq!(start_frames(&pad, &Refill::default(), 44_100), 0);
+}
+
+#[test]
+fn a_top_speed_rounds_up_and_stays_within_what_a_cursor_reads() {
+    assert_eq!(TopSpeed::default(), TopSpeed::ONE);
+    assert_eq!(TopSpeed::new(1.0).get(), 1.0);
+    // Rounded up: the promise never falls short of what was asked.
+    assert_eq!(TopSpeed::new(1.2001).get(), 1.201);
+    assert!(TopSpeed::new(1.2001).get() >= 1.2001);
+    // Within a thousandth and the most a cursor reads; not a number is the
+    // safe side.
+    assert_eq!(TopSpeed::new(9.0), TopSpeed::MAX);
+    assert_eq!(TopSpeed::MAX.get(), MAX_SPEED);
+    assert_eq!(TopSpeed::new(f64::INFINITY), TopSpeed::MAX);
+    assert_eq!(TopSpeed::new(f64::NAN), TopSpeed::MAX);
+    assert_eq!(TopSpeed::new(0.0).get(), 0.001);
+    assert_eq!(TopSpeed::new(-3.0).get(), 0.001);
+    assert!(TopSpeed::new(1.5) < TopSpeed::new(2.0));
 }
 
 #[test]
@@ -150,6 +183,42 @@ fn the_cache_is_made_for_the_musicians_budget() {
     assert_eq!(Config::for_budget(128_000_000).slots, 1953);
     assert_eq!(Config::default().slots, Config::for_budget(128 << 20).slots);
     assert_eq!(Config::for_budget(0).slots, MIN_SLOTS);
+}
+
+#[test]
+fn the_sampler_has_ids_of_its_own_above_the_audio_tracks() {
+    // Sampler plan step 22: one player for both engines. The audio tracks'
+    // takes keep their ids (0..256, a take's id is its source), their
+    // lanes the first 16 cursors; the sampler has the rest it needs.
+    assert_eq!(SAMPLER_SOURCES, 256..512);
+    assert_eq!(SAMPLER_SOURCES.end, MAX_SOURCES);
+    assert_eq!(SAMPLER_CURSORS.len(), 2 * (64 + 1));
+    const _: () = assert!(SAMPLER_CURSORS.start >= 2 * 8 && SAMPLER_CURSORS.end <= MAX_CURSORS);
+    // The sampler's last source opens and plays; one past it is refused.
+    let cfg = Config::default();
+    let (mut p, rx, tx) = Player::new(cfg);
+    let dev = IoThread::start("policy-test-io").expect("io thread");
+    let mut c = Coordinator::new(cfg, Plan::default(), rx, tx, Box::new(dev));
+    c.new_project();
+    let last = (MAX_SOURCES - 1) as u16;
+    c.open_memory(last, 2, memory(2, 1000, 7))
+        .expect("the sampler's last source opens");
+    assert!(c.open_memory(last + 1, 2, memory(2, 1000, 7)).is_err());
+    assert!(c.open(last + 1, std::path::Path::new("none.wav")).is_err());
+    for _ in 0..100 {
+        c.step();
+        p.begin();
+        p.end(0);
+        if p.shape(last).is_some() {
+            break;
+        }
+    }
+    assert_eq!(p.shape(last), Some((2, 1000)));
+    let mut out = [0.0f32; 20];
+    assert_eq!(p.read(last, 0, &mut out), 0, "a memory source plays whole");
+    assert_eq!(out, memory(2, 10, 7)[..]);
+    // The player knows nothing past the last.
+    assert_eq!(p.source(last + 1), None);
 }
 
 #[test]

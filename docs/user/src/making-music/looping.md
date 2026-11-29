@@ -439,6 +439,8 @@ A project opens with nothing launched, as its clips do: tap a loop's cell, or it
 4. Press **REC**. Press **PLAY** if the music is stopped; the loop starts on the next bar line.
 5. Press **REC** again: the loop closes on the next bar line and plays in that cell, straight on, through the track.
 
+A take clip already in a cell can become a loop too, to record layers over it: **Overdub** in the clip's tools on the Clip tab turns it into a loop at its next pass, sounding the same (see [The Clip tab for an audio clip](audio-tracks.md#the-clip-tab-for-an-audio-clip)).
+
 With a loop's cell picked, **REC** and **OVERDUB** add a layer to it ("REC → Vox loop · overdub"). One loop records at a time: REC on another armed cell while a loop's first pass records closes that loop on the bar line and starts the new one, and the chip says so first, in amber ("REC → Bass · row 2 · closes Vocal's loop"). With all eight loops in cells, REC into an empty cell is refused ("REC: 8 loops · clear one"): clear a loop on the Looper tab first. With song mode on, REC records takes on the song instead of a loop (see [Recording audio tracks](audio-tracks.md)).
 
 ### A loop's cell on the Clip tab
@@ -460,6 +462,16 @@ Under the rows, the card says the tempo you recorded the loop at and what its Te
 {{shot: arrange-clips-loop-card | Vocal's Loop 1 on the Clip tab: recorded at 120 BPM, playing at 92 on Stretch, at its own pitch from its copy.}}
 
 On **keep pitch**, a loop's cell you launch at a tempo other than the one you recorded it at waits for its copy, so it never starts off pitch. MPFree makes that copy first, before anything else. If it isn't ready by the launch line, the launch moves to the next line and the cell says **waits copy** (amber); if it still isn't ready after two lines, the launch is cancelled and the cell says **not ready** (red): tap it to try again. Tapping the cell while it waits or after says why on the bottom line. On **on time**, or on **Repitch**, a loop's cell starts on its line as it always has.
+
+### Print a loop to a take clip
+
+When a loop is finished, **Print to a take clip**, at the foot of its cell's card on the Clip tab, makes it an audio clip in the same cell: its layers as you hear them (their levels, mutes and edits, before the track's effects, sends and fader) become a recording of their own at the loop's tempo, and the cell plays that from then on. You hear no difference: the cell keeps its name and its length in bars, plays on Stretch or Repitch as the loop did, at the loop's level as its Gain, and the song's blocks that named it stay. The loop's slot on the Looper tab is free for a new loop, unless another row's cell still plays the loop: the line under the button says which ("Verse and Outro still play the loop"), or "The loop's slot is freed".
+
+While it prints, the button says how far it has got ("Printing: 40 %") and the loop plays on. A loop can't be printed while it records, an overdub waits, it is being copied, or its layers aren't all on the drive yet; the bottom line says why, and you can try again a moment later. A free loop needs a song tempo first: make it a song loop.
+
+**UNDO** takes a print back in one press. The loop comes back into a free slot from its layers' files on the drive, while the take clip plays on and the cell says **loading**, a line filling under it; then the cell is the loop again. **SHIFT + UNDO** prints it again.
+
+{{shot: arrange-clips-loop-print | Vocal's Loop 1 printing to a take clip: its three layers as heard, row 1 still playing the loop.}}
 
 ### A loop recorded with no cell
 

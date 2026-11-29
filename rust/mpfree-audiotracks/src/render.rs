@@ -271,6 +271,31 @@ impl RenderDesc {
         }
     }
 
+    /// A Print of a loop (phase 5e): one pass of loop `id`'s layers as
+    /// heard at its own tempo, before its level and its track (the
+    /// looper's dry bounce), `frames` long, read from the loop at
+    /// `version`; a lasting recording.
+    pub fn loop_print(id: u128, version: u64, frames: u64) -> Self {
+        RenderDesc {
+            source: Source::Loop(id),
+            range: Range::Frames {
+                from: 0,
+                len: frames,
+            },
+            capture: Capture::Alone,
+            tail: 0,
+            preroll: 0,
+            quality: Quality::default(),
+            seed: 0,
+            reads: vec![Read {
+                dep: Dep::Loop(id),
+                rev: version,
+            }],
+            purpose: Purpose::Recording,
+            runs: Runs::Worker,
+        }
+    }
+
     /// Whether it can be made as it says, or why not (for the log and
     /// the tests: a tool never offers one that fails this).
     pub fn check(&self) -> Result<(), &'static str> {
@@ -299,6 +324,12 @@ impl RenderDesc {
             }
         }
         match self.range {
+            // A loop's pass, from its loop point (a Print, phase 5e).
+            Range::Frames { from, len } if matches!(self.source, S::Loop(_)) => {
+                if from != 0 || len == 0 {
+                    return Err("a loop's frames are one pass from its start");
+                }
+            }
             Range::Frames { from, len } => {
                 let S::Recording { frames, .. } = self.source else {
                     return Err("a range of frames is a recording's");

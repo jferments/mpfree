@@ -127,6 +127,8 @@ mod kernel_log;
 mod kit;
 mod locks;
 mod loop_group;
+mod loop_overdub;
+mod loop_print;
 mod loop_row;
 mod looper_deck;
 mod looper_page;
@@ -10908,6 +10910,10 @@ fn player_session(
     // The audio tracks on the Song view: their memory is set aside here too.
     let audio_memory = app.settings.audio_memory;
     let mut tracks = audiotracks::TrackHost::new(RATE, audio_memory.seconds());
+    // The stream player is the sound loop's, shared by the engines that
+    // play from the stick (sampler plan step 22): it begins and ends its
+    // period around theirs.
+    tracks.share_player(true);
     app.set_audio_memory_now(audio_memory);
     // System status's stick meter reads the drive's looks the audio
     // tracks take of the stick.
@@ -10955,6 +10961,9 @@ fn player_session(
     // And the one UNDO across the takes, the loops and the audio tracks
     // (phase 4d.1), followed once a period.
     let mut one_undo = one_undo::OneUndo::default();
+    // A loop cell's Print to a take clip (phase 5e) as it goes.
+    let mut loop_prints = loop_print::LoopPrints::default();
+    let mut loop_overdubs = loop_overdub::LoopOverdubs::default();
     // The Play page's Loop group over the loops on audio tracks (4e.1).
     let mut loop_group = loop_group::LoopGroup::new(RATE);
     // With takes streaming, a cue that launches audio waits until the
@@ -11996,6 +12005,7 @@ fn player_session(
                     out.show(gui::ToUi::StorageUse(Box::new(tracks.storage_use())));
                 }
                 gui::FromUi::AudioSavedInto(dir) => tracks.saved_into(dir),
+                gui::FromUi::LayerDir(dir) => tracks.layer_dir(dir),
                 gui::FromUi::OpenProject(mut o) => {
                     // Everything stops first: the clips change under the
                     // transport, and held notes would hang.
@@ -15838,6 +15848,18 @@ fn player_session(
             out.note(&format!("audio tracks: {line}"));
             out.show(gui::ToUi::Tell(line));
         }
+        // A loop cell's Print (phase 5e): its pass to its track, then into
+        // its cell, held the same way; printed loops no cell names leave
+        // their slots.
+        if let Some(line) = loop_prints.tend(out, &mut time, &mut tracks, &mut looper, recording) {
+            out.show(gui::ToUi::Tell(line));
+        }
+        // A take clip's Overdub (phase 6.2): its pass into a loop, then the
+        // cell plays the loop from the clip's next pass start.
+        if let Some(line) = loop_overdubs.tend(out, &mut time, &mut tracks, &mut looper, recording)
+        {
+            out.show(gui::ToUi::Tell(line));
+        }
         // A region just moved is picked again where it went.
         if let Some(r) = tracks.take_repick() {
             let _ = time.act(TimeAction::Audio(AudioAction::Pick(Some(r))));
@@ -16353,6 +16375,9 @@ fn player_session(
             |n| looper.slot_out(n),
             |n| loop_group::reaches(&set, armed, looper.slot_track(n)),
         );
+        // The stream player's period (sampler plan step 22): what the
+        // stick brought comes in before any engine reads through it.
+        tracks.player_begin();
         // Each loop on a track into its track (phase 4b).
         tracks.period_with_loops(
             time.block(),
@@ -16367,6 +16392,9 @@ fn player_session(
                     .or_else(|| looper.track_loop(id))
             },
         );
+        // Every engine has read through the player and noted its cursors:
+        // its period ends.
+        tracks.player_end();
         // And its Delay on Send A of each track playing a loop.
         let plays: [Option<(usize, bool)>; mpfree_audiotracks::MAX_TRACKS] =
             std::array::from_fn(|s| {

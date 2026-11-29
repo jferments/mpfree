@@ -185,6 +185,9 @@ pub struct Session {
     one_undo: crate::one_undo::OneUndo,
     /// The Play page's Loop group (4e.1), as main.rs keeps it.
     loop_group: crate::loop_group::LoopGroup,
+    /// A loop cell's Print under way (audio tracks 5e), as main.rs.
+    loop_prints: crate::loop_print::LoopPrints,
+    loop_overdubs: crate::loop_overdub::LoopOverdubs,
     /// The tempo a free first loop set, for the app at the next period
     /// (main.rs's `loop_tempo`).
     loop_tempo: Option<f64>,
@@ -439,6 +442,8 @@ impl Session {
             looper: looping::LoopHost::new(RATE, 22),
             one_undo: crate::one_undo::OneUndo::default(),
             loop_group: crate::loop_group::LoopGroup::new(RATE),
+            loop_prints: crate::loop_print::LoopPrints::default(),
+            loop_overdubs: crate::loop_overdub::LoopOverdubs::default(),
             tracks: audiotracks::TrackHost::new(RATE, 2),
             needs_rev: 0,
             loop_keeps: [(0, 0.0); mpfree_looper::MAX_LOOPS],
@@ -2176,6 +2181,32 @@ impl Session {
             self.time
                 .set_loop_keeps(keeps.iter().copied().filter(|k| k.0 != 0).collect());
         }
+        // A loop cell's Print (audio tracks 5e): its pass to its track,
+        // then into its cell, held while the time engine records, as
+        // main.rs.
+        let recording = matches!(
+            self.time.info().state,
+            mpfree_transport::State::Recording | mpfree_transport::State::CountIn
+        );
+        if let Some(line) = self.loop_prints.tend(
+            &mut self.out,
+            &mut self.time,
+            &mut self.tracks,
+            &mut self.looper,
+            recording,
+        ) {
+            self.out.show(ToUi::Tell(line));
+        }
+        // A take clip's Overdub (6.2), as main.rs.
+        if let Some(line) = self.loop_overdubs.tend(
+            &mut self.out,
+            &mut self.time,
+            &mut self.tracks,
+            &mut self.looper,
+            recording,
+        ) {
+            self.out.show(ToUi::Tell(line));
+        }
         // `|`, not `||`: both flags are taken.
         if self.time.take_changed() | self.tracks.take_changed() {
             self.tracks.keep_named(self.time.recordings());
@@ -3024,6 +3055,7 @@ impl Session {
             FromUi::OpenLoops(l) => self.looper.open(*l),
             FromUi::OpenAudio(a) => self.tracks.open(*a),
             FromUi::AudioFiles(dir) => self.tracks.record_to(dir),
+            FromUi::LayerDir(dir) => self.tracks.layer_dir(dir),
             FromUi::AudioDrive(lease) => self.tracks.own_drive(lease),
             FromUi::AudioJoin(mark, places) => self.tracks.join_card(mark, places),
             FromUi::CardUse => self.out.show(ToUi::CardUse(self.tracks.card_use())),

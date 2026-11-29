@@ -110,6 +110,12 @@ enum Mode {
 struct Lane {
     voices: [Voice; LOOP_VOICES],
     mode: Mode,
+    /// The clip the track plays, a take clip or a loop clip (0: the song
+    /// or nothing): a loop clip that is the same clip as the take clip
+    /// before or after it (a cell's content changed between them, audio
+    /// tracks 5e and 6.2) crosses over at equal gain, as the region
+    /// player does on its side.
+    clip: u32,
     /// 1 heard, 0 muted by the answer.
     mute: Glide,
     runs: [LoopRun; MAX_LOOP_RUNS],
@@ -119,6 +125,7 @@ struct Lane {
 const LANE: Lane = Lane {
     voices: [OFF; LOOP_VOICES],
     mode: Mode::Unknown,
+    clip: 0,
     mute: Glide::steady(1.0),
     runs: [LoopRun {
         id: 0,
@@ -351,6 +358,7 @@ impl LoopPlayer {
                 lane.mute = Glide::steady(heard);
                 lane.voices = [OFF; LOOP_VOICES];
                 lane.mode = Mode::Other;
+                lane.clip = 0;
                 self.change(t, plays, muted, f);
             }
             (Mode::Loop(v), Plays::Loop(l))
@@ -360,7 +368,10 @@ impl LoopPlayer {
             {
                 lane.mute.set(heard, f);
             }
-            (Mode::Other, p) if !matches!(p, Plays::Loop(_)) => lane.mute.set(heard, f),
+            (Mode::Other, p) if !matches!(p, Plays::Loop(_)) => {
+                lane.clip = p.clip();
+                lane.mute.set(heard, f);
+            }
             _ => self.change(t, plays, muted, f),
         }
     }
@@ -376,6 +387,10 @@ impl LoopPlayer {
             Mode::Loop(v) if lane.voices[v].on => Some(v),
             _ => None,
         };
+        // The same clip, its content changed between its take and its
+        // loop: equal gain both ways, the region player's side alike.
+        let was = std::mem::replace(&mut lane.clip, plays.clip());
+        let handed = was != 0 && was == plays.clip();
         match plays {
             Plays::Loop(l) => match playing {
                 // The same loop: one voice, from its new origin if it has
@@ -412,8 +427,11 @@ impl LoopPlayer {
                         }
                     };
                     // Heard already, off the track: it moves on, unfaded.
+                    // From its own take clip: at equal gain.
                     let join = if l.id != 0 && moving.contains(&l.id) {
                         Join::Straight
+                    } else if handed && playing.is_none() {
+                        Join::Ramp
                     } else {
                         Join::Fade
                     };
@@ -428,7 +446,13 @@ impl LoopPlayer {
             },
             _ => {
                 if let Some(v) = playing {
-                    lane.voices[v].win.close_at(f, Join::Fade);
+                    // Into its own take clip: at equal gain.
+                    let join = if handed && matches!(plays, Plays::Clip(_)) {
+                        Join::Ramp
+                    } else {
+                        Join::Fade
+                    };
+                    lane.voices[v].win.close_at(f, join);
                 }
                 lane.mode = Mode::Other;
             }
@@ -498,5 +522,6 @@ impl Lane {
     fn stop(&mut self) {
         self.voices = [OFF; LOOP_VOICES];
         self.mode = Mode::Unknown;
+        self.clip = 0;
     }
 }

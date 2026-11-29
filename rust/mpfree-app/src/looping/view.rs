@@ -299,6 +299,19 @@ pub struct LooperView {
     /// Each loop's copy had no room in the budget for derived audio and
     /// waits for room.
     pub copy_no_room: [bool; MAX_LOOPS],
+    /// The loop a cell's Print is rendering (audio tracks 5e): its lasting
+    /// id and how far it has got, 0 to 1 (its card's "Printing: 40 %").
+    pub printing: Option<(u128, f32)>,
+    /// A printed loop coming back for UNDO: the cell it turns back into
+    /// and how far it has got, 0 to 1 (the cell's "loading" and its line).
+    pub coming_back: Option<((usize, usize), f32)>,
+    /// A take clip's Overdub under way (6.2): its cell, and how far it has
+    /// got, or the tick its switch waits for ([`LoopHost::overdub_shown`]).
+    pub overdub: Option<((usize, usize), Result<f32, Tick>)>,
+    /// The loop memory free, in bytes, and whether a slot is free for an
+    /// Overdub.
+    pub free_bytes: u64,
+    pub slot_free: bool,
 }
 
 /// A free clock as a transport span: playing, straight (no swing), on its
@@ -386,6 +399,11 @@ impl Default for LooperView {
             unsaved: [false; MAX_LOOPS],
             copy_making: None,
             copy_no_room: [false; MAX_LOOPS],
+            printing: None,
+            coming_back: None,
+            overdub: None,
+            free_bytes: 0,
+            slot_free: false,
             clock: Clock::Song,
             free: None,
             free_now: 0.0,

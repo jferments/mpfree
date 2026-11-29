@@ -22,6 +22,7 @@ use std::sync::Arc;
 use mpfree_audiotracks::save::{wav, TakeFile};
 use mpfree_audiotracks::{AudioTracks, Command as A, Input, Io, Monitor, CHUNK};
 use mpfree_stream::coord::{serve, Coordinator, Device, HoldTier, Plan, ReadReply, ReadReq};
+use mpfree_stream::msg::SAMPLER_SOURCES;
 use mpfree_stream::player::{Config, Player};
 use mpfree_transport::{Block, Command as T, Transport};
 
@@ -75,6 +76,10 @@ struct Rig {
     frame: u64,
     out: Vec<f32>,
     live: bool,
+    /// The player shared with the sound loop ([`AudioTracks::share_player`]):
+    /// the rig begins and ends its period around the tracks', and lends it
+    /// to another engine between, as the app does for the sampler.
+    shared: bool,
 }
 
 impl Rig {
@@ -115,6 +120,7 @@ impl Rig {
             frame: 0,
             out: Vec::new(),
             live: true,
+            shared: false,
         }
     }
 
@@ -129,7 +135,19 @@ impl Rig {
         }
         self.t.process(P as u32, &mut self.b);
         let map = *self.t.tempo_map();
+        if self.shared {
+            self.a.player_begin();
+        }
         self.a.process(&self.b, &map, &inp, &mut mix);
+        if self.shared {
+            // Another engine reads between (a source of the sampler's that
+            // isn't open: silence, not counted).
+            let mut other = [1.0f32; 8];
+            let p = self.a.player_mut().expect("a player");
+            assert_eq!(p.read(SAMPLER_SOURCES.start as u16, 0, &mut other), 0);
+            assert_eq!(other, [0.0; 8]);
+            self.a.player_end(P as u32);
+        }
         self.out.extend_from_slice(&mix);
         self.frame += P as u64;
         if let Some(c) = &mut self.c {
@@ -313,6 +331,49 @@ fn a_move_waits_until_the_frames_at_the_playhead_are_in_the_cache() {
     assert!(got == song);
     assert_eq!(r.missed(), 0);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_player_shared_with_the_sound_loop_plays_the_same() {
+    // Sampler plan step 22: the sound loop begins and ends the player's
+    // period around every engine's, and lends it out between. With reads
+    // 30 periods late, when each take may move to its file hangs on where
+    // the cursors were noted and when the rounds went: the same, period
+    // for period, shared or not.
+    let mut want = Rig::new(None);
+    session(&mut want);
+    let song = play_song(&mut want, |_| {});
+    let mut runs = Vec::new();
+    for shared in [false, true] {
+        let dir = scratch(&format!("shared{shared}"));
+        let mut r = Rig::new(Some(30));
+        r.shared = shared;
+        r.a.share_player(shared);
+        assert_eq!(r.a.shares_player(), shared);
+        session(&mut r);
+        let files = r.open_files(&dir);
+        for &(take, rec, gen) in &files {
+            r.a.command(A::OnFile {
+                take,
+                rec,
+                gen,
+                growing: false,
+            });
+        }
+        let p = r.frame;
+        r.run_until(|r| files.iter().all(|&(take, ..)| r.a.on_file(take)));
+        let moved = r.frame - p;
+        let got = play_song(&mut r, |_| {});
+        assert!(
+            got == song,
+            "shared {shared}: the song played from the files"
+        );
+        let st = r.a.player().unwrap().stats();
+        runs.push((moved, r.missed(), st.missed, st.filled));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert_eq!(runs[0], runs[1], "the same, shared or not");
+    assert_eq!(runs[0].1, 0);
 }
 
 impl Rig {

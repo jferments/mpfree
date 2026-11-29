@@ -57,8 +57,10 @@ mod commands;
 mod controls;
 mod copy;
 mod line_in;
+mod overdub;
 mod period;
 mod point;
+mod print_cell;
 mod save;
 mod smart_end;
 mod song;
@@ -76,7 +78,9 @@ mod workers;
 // (the parts holding only `LoopHost`'s methods have nothing to bring).
 pub use copy::*;
 pub use line_in::*;
+pub use overdub::*;
 pub use point::*;
+pub use print_cell::*;
 pub use save::*;
 use song::*;
 pub use view::*;
@@ -652,6 +656,22 @@ pub struct LoopHost {
     /// Closed layers written to their recordings' files soon after they
     /// close (phase 4c.3, [`LoopHost::write_layers`]).
     layer_writer: crate::loops_on_tracks::LayerWriter,
+    /// A loop cell's Print to a take clip under way (phase 5e,
+    /// [`LoopHost::print_cell`]), the Prints the one history can still
+    /// reach, by their steps ([`LoopHost::printed`]), a printed loop
+    /// coming back for UNDO ([`LoopHost::begin_print_back`]), and periods
+    /// since printed loops were last looked at.
+    print: Option<Printing>,
+    prints: Vec<PrintRecord>,
+    print_back: Option<PrintBack>,
+    prints_look: u32,
+    /// A Print's pass made and going into its cell (the app's side,
+    /// `loop_print::LoopPrints`): its loop's lasting id, so its card still
+    /// says it prints.
+    print_bringing: Option<u128>,
+    /// A take clip's Overdub under way (phase 6.2,
+    /// [`LoopHost::overdub_begin`]), until its commit.
+    overdub: Option<Overdubbing>,
 }
 
 impl LoopHost {
@@ -743,6 +763,12 @@ impl LoopHost {
             recordings: false,
             layer_recs: Default::default(),
             layer_writer: Default::default(),
+            print: None,
+            prints: Vec::new(),
+            print_back: None,
+            overdub: None,
+            prints_look: 0,
+            print_bringing: None,
             heard_peaks: vec![
                 0.0;
                 if seconds > 0 {

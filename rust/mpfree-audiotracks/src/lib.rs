@@ -2549,6 +2549,10 @@ pub struct AudioTracks {
     /// files ([`AudioTracks::stream`]), and room for what a run reads
     /// through it.
     player: Option<Box<Player>>,
+    /// The player is shared with the other engines on the sound thread
+    /// ([`AudioTracks::share_player`]): its period is begun and ended
+    /// outside the tracks' own.
+    shared: bool,
     reads: Box<[f32]>,
     /// A read following the tempo: the frames it gathers and what it
     /// reads from them ([`Reader::add_pitched`]).
@@ -2614,6 +2618,7 @@ impl AudioTracks {
             io: VecDeque::with_capacity(IO_QUEUE),
             inside: vec![0.0; MAX_TRACKS * INSIDE].into_boxed_slice(),
             player: None,
+            shared: false,
             keep: false,
             reads: vec![0.0; 2 * RUN].into_boxed_slice(),
             gathered: vec![0.0; 2 * GATHER].into_boxed_slice(),
@@ -4644,8 +4649,8 @@ impl AudioTracks {
             .min(out.len() / 2)
             .min(MAX_PERIOD as usize);
         let now = block.start_frame;
-        if let Some(p) = self.player.as_mut() {
-            p.begin();
+        if !self.shared {
+            self.player_begin();
         }
         self.copies.set_now(now);
         // Stopped: what each region plays is decided again as it is next
@@ -4744,8 +4749,8 @@ impl AudioTracks {
             }
             self.free_to_files();
         }
-        if let Some(p) = self.player.as_mut() {
-            p.end(n as u32);
+        if !self.shared {
+            self.player_end(n as u32);
         }
         self.last_map = *map;
     }
@@ -4820,8 +4825,9 @@ impl AudioTracks {
     /// pool to its file with [`Command::OnFile`], a chunk at a time while
     /// it records (its file growing) or at once when finished; a saved take
     /// opens as its file ([`AudioTracks::add_file_take`]). Each period the
-    /// tracks begin and end the player's period, read what file takes play
-    /// through it, and tell it where each track plays, or is about to:
+    /// tracks begin and end the player's period (unless it is shared,
+    /// [`AudioTracks::share_player`]), read what file takes play through
+    /// it, and tell it where each track plays, or is about to:
     /// the region there and the next one if it starts within [`CUE_S`],
     /// through cursors `2 * track` (even regions) and `2 * track + 1` (odd
     /// ones), so a region keeps its cursor as it goes from next to
@@ -4835,6 +4841,53 @@ impl AudioTracks {
     /// The player, for its counters.
     pub fn player(&self) -> Option<&Player> {
         self.player.as_deref()
+    }
+
+    /// Share the player with the other engines on the sound thread (sampler
+    /// plan step 22: one player, one coordinator and one cache budget for
+    /// the tracks and the sampler's long sounds), or not (the default, the
+    /// tracks alone). Shared, the tracks no longer begin and end the
+    /// player's period in theirs: the sound loop calls
+    /// [`AudioTracks::player_begin`] before every engine's period and
+    /// [`AudioTracks::player_end`] once every engine has read and noted its
+    /// cursors, and lends the player out between with
+    /// [`AudioTracks::player_mut`]. The tracks keep source ids `0..256`
+    /// (a take's id) and cursors `0..16`; the other engines use theirs
+    /// (`mpfree_stream::msg::SAMPLER_SOURCES`, `SAMPLER_CURSORS`).
+    /// Real-time safe.
+    pub fn share_player(&mut self, on: bool) {
+        self.shared = on;
+    }
+
+    /// Whether the player is shared ([`AudioTracks::share_player`]).
+    pub fn shares_player(&self) -> bool {
+        self.shared
+    }
+
+    /// Start the player's period, if there is a player: what its
+    /// coordinator sent comes in (the tracks' own period does this unless
+    /// the player is shared). Real-time safe.
+    pub fn player_begin(&mut self) {
+        if let Some(p) = self.player.as_mut() {
+            p.begin();
+        }
+    }
+
+    /// End the player's period of `frames`, if there is a player: once a
+    /// planning round, where each cursor played goes to the coordinator
+    /// (the tracks' own period does this unless the player is shared).
+    /// Real-time safe.
+    pub fn player_end(&mut self, frames: u32) {
+        if let Some(p) = self.player.as_mut() {
+            p.end(frames);
+        }
+    }
+
+    /// The player, lent to another engine between
+    /// [`AudioTracks::player_begin`] and [`AudioTracks::player_end`] while
+    /// it is shared.
+    pub fn player_mut(&mut self) -> Option<&mut Player> {
+        self.player.as_deref_mut()
     }
 
     /// The generation of take `id`'s file source, if any of the take
@@ -5456,8 +5509,18 @@ impl AudioTracks {
     /// out over as the run did; a clip's ring for a clip). No
     /// copies: a region on Stretch reads its recording (the caller renders
     /// none at another tempo than its own), and a take not in memory is
-    /// silent (the caller refuses one). Does not allocate.
-    pub fn render_run(&mut self, regions: &[Region], map: &TempoMap, f: u64, dst: &mut [f32]) {
+    /// silent (the caller refuses one). With `seam` (a looping clip's
+    /// steady pass, Overdub, 6.2) the first region opens and the last
+    /// closes with it, as the player joins one pass to the next. Does not
+    /// allocate.
+    pub(crate) fn render_run(
+        &mut self,
+        regions: &[Region],
+        map: &TempoMap,
+        f: u64,
+        dst: &mut [f32],
+        seam: Option<Join>,
+    ) {
         let Some(first) = regions.first() else {
             return;
         };
@@ -5504,12 +5567,14 @@ impl AudioTracks {
                 if tail(r) < tick0 && i + 1 < regions.len() {
                     continue;
                 }
+                // A looping clip's steady pass (Overdub, 6.2): its first
+                // opens and its last closes with the clip's seam.
                 let before = match i.checked_sub(1) {
-                    None => Join::Straight,
+                    None => seam.unwrap_or(Join::Straight),
                     Some(h) => join(&regions[h], r, map, rate),
                 };
                 let after = match regions.get(i + 1) {
-                    None => Join::Tail,
+                    None => seam.unwrap_or(Join::Tail),
                     Some(nx) => join(r, nx, map, rate),
                 };
                 let (start, end) = (r.start as f64, r.end as f64);
@@ -5661,6 +5726,7 @@ impl AudioTracks {
     /// period's start: as it is if nothing played before; else carried
     /// on, a new stamp taken in, or switched to as a change.
     fn begin(&mut self, t: usize, plays: &Plays, muted: bool, f: u64, tick: f64, map: &TempoMap) {
+        let asked = *plays;
         // A loop is the looper's (`loop_play`): nothing of the regions'.
         let plays = &plays.for_regions();
         let heard = if muted { 0.0 } else { 1.0 };
@@ -5668,6 +5734,7 @@ impl AudioTracks {
         match (mode, plays) {
             (Mode::Unknown, _) => {
                 let lane = &mut self.tracks[t].lane;
+                lane.loop_clip = asked.loop_clip();
                 lane.mute = Glide::steady(heard);
                 lane.song = if *plays == Plays::Song {
                     Window::OPEN
@@ -5689,6 +5756,7 @@ impl AudioTracks {
                 self.tracks[t].lane.mode = mode;
             }
             (Mode::Song, Plays::Song) | (Mode::Nothing, Plays::Nothing) => {
+                self.tracks[t].lane.loop_clip = asked.loop_clip();
                 self.tracks[t].lane.mute.set(heard, f);
             }
             (_, Plays::Clip(c)) if self.carries_on(t, c).is_some() => {
@@ -5699,7 +5767,7 @@ impl AudioTracks {
                 let c = Change {
                     frame: 0,
                     tick,
-                    plays: *plays,
+                    plays: asked,
                     muted,
                     ring: false,
                 };
@@ -5715,6 +5783,12 @@ impl AudioTracks {
     /// side, where lines fall between frames, and which pass or region a
     /// voice is in at a line can't hang on that.
     fn change(&mut self, t: usize, c: &Change, f: u64, map: &TempoMap) {
+        // A clip's content changed between its take and its loop (a Print,
+        // an Overdub, their UNDO): the same audio from the same origin,
+        // so the two cross over at equal gain, which on the same audio is
+        // that audio (`loop_play` opens or closes the loop alike).
+        let to_loop = c.plays.loop_clip();
+        let from_loop = std::mem::replace(&mut self.tracks[t].lane.loop_clip, to_loop);
         // A loop is the looper's (`loop_play`): nothing of the regions'.
         let c = &Change {
             plays: c.plays.for_regions(),
@@ -5749,10 +5823,16 @@ impl AudioTracks {
         let mode = match &c.plays {
             Plays::Nothing => Mode::Nothing,
             Plays::Song => Mode::Song,
-            Plays::Clip(nc) => Mode::Clip {
-                clip: nc.clip,
-                voice: self.start_voice(t, nc, f, tick),
-            },
+            Plays::Clip(nc) => {
+                let voice = self.start_voice(t, nc, f, tick);
+                if from_loop != 0 && from_loop == nc.clip {
+                    self.tracks[t].lane.voices[voice].shape.win.open = Join::Ramp;
+                }
+                Mode::Clip {
+                    clip: nc.clip,
+                    voice,
+                }
+            }
             // Made nothing above (`for_regions`).
             Plays::Loop(_) => Mode::Nothing,
         };
@@ -5769,7 +5849,7 @@ impl AudioTracks {
                     lane.song.close_at(f + 2 * FADE as u64, Join::Straight);
                 }
             }
-            Mode::Clip { voice, .. } if lane.voices[voice].on => {
+            Mode::Clip { voice, clip } if lane.voices[voice].on => {
                 let new = match mode {
                     Mode::Clip { voice: nv, .. } => Some(nv),
                     _ => None,
@@ -5788,7 +5868,11 @@ impl AudioTracks {
                     // block's end into a block whose clip plays on from
                     // the frame its region ended on (Song → scenes cuts a
                     // region at a section's edge in two: step 2d).
-                    let mut join = Join::Fade;
+                    let mut join = if to_loop != 0 && to_loop == clip {
+                        Join::Ramp
+                    } else {
+                        Join::Fade
+                    };
                     if let Some(nv) = new {
                         let a = lane.voices[voice].heard_into(map, rate, tick);
                         let b = lane.voices[nv].heard(map, rate, tick);
