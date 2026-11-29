@@ -1275,6 +1275,32 @@ pub(super) fn render_voice_stream<const FOLLOW: bool>(
         let speed = (seen as f64 / ONE as f64).min(top);
         k.read_ahead(speed, &mut buf[..2 * m]);
         let mut used = m;
+        // A chunk read straight through, all of it inside the region and
+        // clear of its fades, needs no look at each frame's place: the
+        // same sound, for less work.
+        let clear = k.straight(m, speed).is_some_and(|(a, b)| {
+            let (a, b) = (a as i64, b as i64);
+            a >= v.start
+                && b < v.end
+                && v.fade_in.is_none_or(|f| a - v.start >= i64::from(f.frames))
+                && v.fade_out
+                    .is_none_or(|f| v.end - 1 - b >= i64::from(f.frames))
+        });
+        if clear {
+            for j in 0..m {
+                let (sl, sr) = (buf[2 * j], buf[2 * j + 1]);
+                let (l, r) = (pick_of(sl, sr, v.pick_l), pick_of(sl, sr, v.pick_r));
+                let g = v.pre.gain;
+                finish::<FOLLOW>(v, rate, l, r, g, (&mut *left, &mut *right), done + j);
+                if !v.active || v.step != seen {
+                    used = j + 1;
+                    break;
+                }
+            }
+            k.move_on(used, speed);
+            done += used;
+            continue;
+        }
         for j in 0..m {
             let i = k.frame_at(j, speed) as i64;
             if i < v.start || i >= v.end {

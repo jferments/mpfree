@@ -128,11 +128,26 @@ fn kit(data: &[f32]) -> Project {
     p.set_pad(3, Some(pad), None).unwrap();
     p.set_pad(4, Some(Pad::new("up", Layer::new(up))), None)
         .unwrap();
+    // Part of the sound, faded in and out: where a voice is matters at
+    // both ends, and in the middle it doesn't.
+    let mut cut = Region::whole(&s);
+    cut.start = 1_000;
+    cut.end = 12_000;
+    cut.fade_in = Fade {
+        frames: 700,
+        curve: FadeCurve::Log,
+    };
+    cut.fade_out = Fade {
+        frames: 2_500,
+        curve: FadeCurve::Exp,
+    };
+    p.set_pad(5, Some(Pad::new("cut", Layer::new(cut))), None)
+        .unwrap();
     p
 }
 
 /// Each pad's top speed: its own pitch (the file at the engine's rate).
-const TOPS: [f64; 5] = [1.0, 1.0, 1.0, 1.0, 2.0];
+const TOPS: [f64; 6] = [1.0, 1.0, 1.0, 1.0, 2.0, 1.0];
 
 /// An engine playing `p` from memory, or with every pad's layer from the
 /// stick (source `source(0)`).
@@ -180,6 +195,7 @@ fn events(block: usize) -> Vec<(u32, Event)> {
         9 => vec![(64, on(2))],
         14 => vec![(5, on(3))],
         20 => vec![(99, on(4))],
+        25 => vec![(41, on(5))],
         60 => vec![(30, Event::NoteOff { pad: 3 })],
         90 => vec![(1, Event::NoteOff { pad: 2 })],
         _ => Vec::new(),
@@ -228,7 +244,7 @@ fn a_pad_from_the_stick_plays_what_it_plays_from_memory() {
     let mem = perform(&mut engine(&p, false), None, 200);
     let mut e = engine(&p, true);
     let stick = perform(&mut e, Some(&mut rig), 200);
-    for pad in 0..5 {
+    for pad in 0..6 {
         assert!(
             mem[pad].iter().any(|x| x.abs() > 0.05),
             "pad {pad} plays from memory"
@@ -243,6 +259,8 @@ fn a_pad_from_the_stick_plays_what_it_plays_from_memory() {
     );
     assert!(mem[2] == stick[2], "loop: {}", worst(&mem[2], &stick[2]));
     assert!(mem[3] == stick[3], "gate: {}", worst(&mem[3], &stick[3]));
+    // Part of the sound, through its fades and to its end: bit for bit.
+    assert!(mem[5] == stick[5], "cut: {}", worst(&mem[5], &stick[5]));
     // Tuned down, the pads' own 8-point read, the same weights: the same
     // but within its first few frames, where memory holds the region's
     // first frame and the stick's read finds silence before the file.
