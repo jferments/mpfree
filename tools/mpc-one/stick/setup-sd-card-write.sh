@@ -7,10 +7,12 @@ R=''
 # (The R='' line is an empty root prefix; only tests change it.)
 #
 # Run as root, once per opening, when asked: /run/mpfree-app/sd-card-write.request holds a word (the disk
-# test asks now; the pad player's saves will), and a second line `repair` when the owner asked for a repair
-# (only the disk test's --repair-card writes it, for the SD card round; the pad player never repairs a card
-# on its own). Never at the same time as the read-only window (setup-sd-card.sh): each refuses while any
-# mmcblk device is there.
+# test and the pad player's saves and recordings ask), and a second line `repair` when the owner asked for a
+# repair (the disk test's --repair-card, for the SD card round, and the pad player's Repair the card, which
+# asks the owner first every time, the SD card plan's screen 8c; never on its own), or `check` for a check
+# only (the pad player's Check card, screen 8a): steps 1 to 4, then it says what it found (state checked) and
+# closes, the card never made writable. Never at the same time as the read-only window (setup-sd-card.sh):
+# each refuses while any mmcblk device is there.
 #   1. checks, the read-only window's: the startup switch-off finished, no eMMC or SD card block device, both
 #      controllers unbound, the backup not running, the internal drive not open, nothing mounted at the
 #      card's places; and the system has fsck.exfat;
@@ -58,9 +60,12 @@ R=''
 # Every program of Akai's system it runs is in NEEDS (fsck.exfat is checked when asked, so a system without
 # it still makes a stick: the card then stays read-only).
 # Progress and the result: /run/mpfree-setup/sd-card-write-status (key=value lines), read by the asker:
-# state (checking, opening, checking-card, repairing, open, closing, closed, none, refused, failed), message,
-# ask (the request's word), while open card, fs, sectors, mount, write and fsck, once closed written (MiB),
-# and repaired (what the repair mended) from the repair on.
+# state (checking, opening, checking-card, repairing, open, closing, closed, checked, none, refused, failed),
+# message, ask (the request's word), while open card, fs, sectors, mount, write and fsck, once closed written
+# (MiB), and repaired (what the repair mended) from the repair on; refused for the mark or for the check's
+# problems, reason (marked or problems: what Check card and Repair the card can mend); once checked marked
+# and diskerror (yes or no: the in-use mark and the disk-error bit), problems (fsck.exfat -n's exit code, 0
+# clean), files (the files it counted, when it says) and fsck (its version).
 # Notes: /run/mpfree-setup/sd-card-write-log.txt and the kernel log.
 [ -n "$R" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -95,6 +100,12 @@ version=''
 written=''
 
 repaired=''
+marked=''
+diskerror=''
+problems=''
+files=''
+fsck_rc=''
+reason=''
 
 mkdir -p "$S"
 # The asker's word for this opening (hex digits from the request's first line), given back in every status,
@@ -107,6 +118,8 @@ fi
 ask=$(printf '%s' "$ask" | tr -cd '0-9a-f' | cut -c1-32)
 repair=''
 [ "$how" = repair ] && repair=yes
+check=''
+[ "$how" = check ] && check=yes
 rm -f "$ASK/sd-card-write.request" "$ASK/sd-card-write.close" "$ALIVE"
 status() {   # state message
   { echo "state=$1"; echo "message=$2"; echo "ask=$ask"
@@ -115,8 +128,13 @@ status() {   # state message
       if [ -n "$serial" ]; then echo "serial=$serial"; fi
       echo "fsck=$version"
     fi
+    if [ "$1" = checked ]; then
+      echo "marked=$marked"; echo "diskerror=$diskerror"; echo "problems=$problems"; echo "files=$files"
+      echo "fsck=$version"
+    fi
     if [ -n "$written" ]; then echo "written=$written"; fi
     if [ -n "$repaired" ]; then echo "repaired=$repaired"; fi
+    if [ -n "$reason" ]; then echo "reason=$reason"; fi
   } > "$S/sd-card-write-status.new" && mv "$S/sd-card-write-status.new" "$S/sd-card-write-status"
 }
 say() { { echo "mpfree-sd-card-write: $*" > "$R/dev/kmsg"; } 2>/dev/null; echo "$*" >> "$S/sd-card-write-log.txt"; }
@@ -287,9 +305,16 @@ volume_serial() {   # exFAT's volume serial number (bytes 100-103, little-endian
   for o in 103 102 101 100; do v="$v$(printf '%02X' "$((0$(byte "$o")))")"; done
   echo "$v"
 }
-fsck_card() {   # fsck.exfat -n on the card's filesystem; its words go to the notes
+fsck_card() {   # fsck.exfat -n on the card's filesystem; its words go to the notes, its exit code to fsck_rc
   echo "--- fsck.exfat -n /dev/$dev ($1)" >> "$S/sd-card-write-log.txt"
-  fsck.exfat -n "$R/dev/$dev" >> "$S/sd-card-write-log.txt" 2>&1 < /dev/null
+  fsck.exfat -n "$R/dev/$dev" > "$S/sd-card-write-fsck.txt" 2>&1 < /dev/null
+  fsck_rc=$?
+  cat "$S/sd-card-write-fsck.txt" >> "$S/sd-card-write-log.txt"
+  return "$fsck_rc"
+}
+counted() {   # the files the last check counted ("... files 4490"), digits only; empty if it didn't say
+  grep -o 'files [0-9]*' "$S/sd-card-write-fsck.txt" 2>/dev/null | { n=''; while read -r l; do n=$l; done; echo "$n"; } |
+    tr -cd '0-9'
 }
 marks() {   # what the sector's copy says is wrong: the in-use mark, the disk-error bit; empty if neither
   m=''
@@ -388,9 +413,14 @@ grep -q "[[:space:]]exfat\$" "$R/proc/filesystems" 2>/dev/null ||
   refuse "this kernel has no exfat filesystem loaded (the stick must load it before the switch)"
 serial=$(volume_serial)
 need=$(marks)
+case "$(byte 106)" in *[2367]) marked=yes ;; *) marked=no ;; esac
+case "$(byte 106)" in *[4567]) diskerror=yes ;; *) diskerror=no ;; esac
 if [ -n "$need" ]; then
-  [ -n "$repair" ] || refuse "$need: check it on a computer first, or ask for a repair in the MPC"
-  say "found: $need (a repair was asked for)"
+  if [ -z "$repair$check" ]; then
+    reason=marked
+    refuse "$need: check it on a computer first, or ask for a repair in the MPC"
+  fi
+  say "found: $need (a ${check:+check}${repair:+repair} was asked for)"
 fi
 counters > "$S/sd-card-write-counters-before.txt"
 
@@ -403,7 +433,10 @@ if fsck_card "before writing"; then
 elif [ -n "$repair" ]; then
   need="${need:+$need; }its check found problems (fsck.exfat -n)"
   say "found: its check found problems (fsck.exfat -n, see the notes; a repair was asked for)"
+elif [ -n "$check" ]; then
+  say "found: its check found problems (fsck.exfat -n exit code $fsck_rc, see the notes; a check was asked for)"
 else
+  reason=problems
   refuse "the card's check found problems (fsck.exfat -n, see the notes): check it on a computer first, or ask for a repair in the MPC"
 fi
 setro
@@ -413,6 +446,21 @@ counters > "$S/sd-card-write-counters-now.txt"
   fail "the card's write or discard counters moved during the read-only check"
 [ "$(refused)" -le "$refused_before" ] || fail "something wrote to the read-only card during the check (the kernel's log says so)"
 [ -e "$R/sys/block/$card" ] || refuse "the card was taken out during the check"
+
+# 4c. Only a check asked for (Check card): what it found, then closed; the card is never made writable.
+if [ -n "$check" ]; then
+  problems=$fsck_rc
+  files=$(counted)
+  close_window
+  if [ "$problems" = 0 ]; then
+    say "checked, as asked: the card checks clean${need:+, but $need}"
+    status checked "The card checks clean${need:+, but $need}."
+  else
+    say "checked, as asked: its check found problems (fsck.exfat -n exit code $problems)${need:+; and $need}"
+    status checked "Its check found problems (fsck.exfat -n exit code $problems, see the notes)${need:+; and $need}."
+  fi
+  exit 0
+fi
 
 # The card's disk alone writable (after the read-only check only), or refused if its lock switch is on.
 writable() {

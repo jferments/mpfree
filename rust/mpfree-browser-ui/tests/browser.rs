@@ -2061,6 +2061,7 @@ fn open_card(b: &mut Browser, lib: &Library, card: &std::path::Path, dirty: bool
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty,
+        unclean: None,
     });
 }
 
@@ -2082,6 +2083,7 @@ fn the_sd_card_opens_when_its_place_shows_and_is_read_like_a_place() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty: false,
+        unclean: None,
     });
     assert_eq!(names(&b), ["Breaks", "Rhodes chord.wav"]);
     let s = b.screen();
@@ -2193,6 +2195,7 @@ fn an_sd_card_open_for_saving_changes_only_inside_its_mpfree_folder() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty: false,
+        unclean: None,
     });
     let s = b.screen();
     assert_eq!(names(&b), ["Breaks", "MPFree", "Rhodes chord.wav"]);
@@ -2376,6 +2379,7 @@ fn projects_lists_the_sd_cards_projects_beside_the_sticks() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty: false,
+        unclean: None,
     });
     let s = b.screen();
     assert_eq!(
@@ -2456,6 +2460,7 @@ fn projects_lists_the_sd_cards_projects_beside_the_sticks() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB · read only".into(),
         dirty: false,
+        unclean: None,
     });
     b.refresh();
     select_card_project(&mut b);
@@ -2648,6 +2653,7 @@ fn save_as_saves_to_the_drive_picked_and_the_first_save_goes_to_the_card() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty: false,
+        unclean: None,
     });
     // The first save: on the card, named for the time, and said so.
     b.save(snap(90.0), t);
@@ -2753,6 +2759,7 @@ fn a_card_project_saves_on_the_stick_while_the_card_is_out() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty: false,
+        unclean: None,
     });
     b.save_as(t);
     mpfree_browser_ui::sample::type_over(&mut b, "Tape loops");
@@ -2827,6 +2834,7 @@ fn a_card_project_saves_on_the_stick_while_the_card_is_out() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB · read only".into(),
         dirty: false,
+        unclean: None,
     });
     b.save_with(snap(92.0), takes(), t + 120);
     assert_eq!(b.screen().modal, Modal::None, "the stick's project saves");
@@ -3000,4 +3008,162 @@ fn a_last_save_that_doesnt_check_opens_the_save_before() {
     b.input(Input::Button(Button::Versions));
     let rows = names(&b);
     assert_eq!(rows.len(), v.len(), "{rows:?}");
+}
+
+/// The SD card plan's screens 8a to 8c (B4a): a card open read only for
+/// its "in use" mark, on a stick that saves to cards, says why and offers
+/// Check card; what the check found comes on a sheet, Repair… asks again
+/// (on Cancel) before anything is asked of the app, and Not now or Cancel
+/// keep the card read only.
+#[test]
+fn check_card_says_what_it_found_and_repair_asks_first() {
+    use mpfree_browser_ui::state::Confirm;
+    use mpfree_browser_ui::{CardCheck, Unclean};
+    let (mut b, lib) = browser();
+    let card = card_beside(&lib);
+    let before = tree(&card);
+    b.go_source(src("SD card"));
+    b.take_actions();
+    lib.set_card(Some(card.clone()));
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: true,
+        unclean: Some(Unclean::Marked),
+    });
+    let s = b.screen();
+    assert_eq!(s.path, "SD card \u{b7} read only");
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_HINT));
+    assert_eq!(s.list_buttons, [Button::CheckCard, Button::EjectCard]);
+    assert!(s
+        .list_note
+        .as_deref()
+        .is_some_and(|n| n.starts_with("It wasn't put away cleanly last time")));
+    assert_eq!(s.status, None, "the note says why, not the status line");
+    assert_eq!(s.detail.title, "SD card, read only");
+    assert_eq!(
+        s.detail.lines,
+        [
+            ("Format".to_string(), "exFAT, 63.9 GB".to_string()),
+            ("Why".to_string(), "not put away cleanly".to_string()),
+            (
+                "Last checked".to_string(),
+                "not since MPFree started".to_string()
+            ),
+        ]
+    );
+    assert!(s.detail.note.contains("changes nothing"));
+    // Inside a folder: no note, no Check card.
+    b.input(Input::Row(0));
+    let s = b.screen();
+    assert_eq!(s.list_note, None);
+    assert_eq!(s.list_buttons, [Button::EjectCard]);
+    b.back();
+    // Check card: asked of the app, which closes the card meanwhile.
+    b.input(Input::Button(Button::CheckCard));
+    assert_eq!(b.take_actions(), [BrowseAction::CheckCard]);
+    lib.set_card(None);
+    b.set_card(CardState::Checking);
+    let s = b.screen();
+    assert_eq!(s.path, "SD card \u{b7} checking");
+    assert!(s.rows.is_empty() && s.list_buttons.is_empty());
+    assert_eq!(s.detail.kind, "Checking the SD card (about a minute)…");
+    // What it found: the files check clean, the mark is still set.
+    let found = CardCheck {
+        files: Some(4490),
+        marked: true,
+        ..Default::default()
+    };
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    lib.set_card(Some(card.clone()));
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: true,
+        unclean: Some(Unclean::Marked),
+    });
+    assert!(matches!(
+        &b.screen().modal,
+        Modal::Confirm { text, what: Confirm::CardChecked(k) }
+            if text == "The card\u{2019}s files check clean" && k.on_repair && k.files == Some(4490)
+    ));
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_CHECKED_HINT));
+    // Not now: read only, nothing asked.
+    b.input(Input::ConfirmNo);
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.take_actions().is_empty());
+    assert!(b
+        .screen()
+        .status
+        .is_some_and(|(m, _)| m.contains("stays read only")));
+    assert!(b.screen().detail.lines[2].1.ends_with(": mark set"));
+    // Repair…: screen 8c, on Cancel; a push there is Cancel.
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    b.push();
+    assert!(matches!(
+        &b.screen().modal,
+        Modal::Confirm { text, what: Confirm::RepairCard(false) } if text == "Repair the SD card?"
+    ));
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_OUT_HINT));
+    assert!(b.take_actions().is_empty(), "nothing asked of the app yet");
+    b.push();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.take_actions().is_empty());
+    // BROWSE answers both sheets as Not now and Cancel.
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+    // Repair the card: the wheel to it, then the push.
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    b.push();
+    b.dial(1);
+    b.push();
+    assert_eq!(b.take_actions(), [BrowseAction::RepairCard]);
+    b.set_card(CardState::Repairing);
+    assert_eq!(b.screen().path, "SD card \u{b7} repairing");
+    b.card_repaired(Ok(()));
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: None,
+    });
+    let s = b.screen();
+    assert!(s
+        .status
+        .is_some_and(|(m, bad)| !bad && m.starts_with("The SD card is repaired")));
+    assert_eq!(s.list_note, None);
+    assert!(!s.list_buttons.contains(&Button::CheckCard));
+    // A clean check, or one that couldn't finish: no sheet.
+    b.card_checked(Ok(CardCheck::default()), 1_794_440_000);
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b
+        .screen()
+        .status
+        .is_some_and(|(m, _)| m.contains("checks clean")));
+    b.card_checked(
+        Ok(CardCheck {
+            unfinished: true,
+            ..Default::default()
+        }),
+        1_794_440_000,
+    );
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b
+        .screen()
+        .status
+        .is_some_and(|(m, bad)| bad && m.contains("couldn\u{2019}t finish")));
+    // Problems found: said so.
+    b.card_checked(
+        Ok(CardCheck {
+            problems: true,
+            ..Default::default()
+        }),
+        1_794_440_000,
+    );
+    assert!(matches!(
+        &b.screen().modal,
+        Modal::Confirm { text, .. } if text == "The check found problems on the card"
+    ));
+    // The card on disk is as it was: the browser never touched it.
+    assert_eq!(tree(&card), before);
 }

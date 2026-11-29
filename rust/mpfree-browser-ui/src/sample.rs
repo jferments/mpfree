@@ -572,6 +572,7 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         b.set_card(CardState::Open {
             about: "exFAT, 63.9 GB".into(),
             dirty,
+            unclean: None,
         });
     };
     shot(
@@ -634,6 +635,7 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         b.set_card(CardState::Open {
             about: "exFAT, 63.9 GB".into(),
             dirty: false,
+            unclean: None,
         });
     };
     shot(
@@ -760,6 +762,50 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         },
     )?;
     lib.set_card_saves(false);
+    // Check card and Repair the card (the SD card plan's B4a, screens 8a
+    // to 8c): a card Akai's system had, so marked in use, open read only
+    // on a stick that saves to cards.
+    let marked = |b: &mut Browser| {
+        b.set_pad_target(Some("A5".into()));
+        b.go_source(source("SD card"));
+        b.library().set_card(Some(card.clone()));
+        b.library().set_card_saves(false);
+        b.set_card(CardState::Open {
+            about: "exFAT, 63.9 GB".into(),
+            dirty: true,
+            unclean: Some(crate::state::Unclean::Marked),
+        });
+    };
+    shot(
+        "36-sd-card-check",
+        "A card that wasn't put away cleanly, on a stick that saves to cards: read only, the note says why, and Check card reads the whole card without changing anything",
+        Theme::dark(),
+        &|b| marked(b),
+    )?;
+    let checked = crate::state::CardCheck {
+        files: Some(4490),
+        marked: true,
+        ..Default::default()
+    };
+    shot(
+        "37-sd-card-checked",
+        "What Check card found: the card's files check clean, its mark is still set (as Akai's system leaves it); Repair… or Not now",
+        Theme::dark(),
+        &|b| {
+            marked(b);
+            b.card_checked(Ok(checked.clone()), 1_794_440_000);
+        },
+    )?;
+    shot(
+        "38-sd-card-repair",
+        "Repair asks first: what the MPC's repair can do to files anywhere on the card, and how long it takes; Cancel is picked",
+        Theme::dark(),
+        &|b| {
+            marked(b);
+            b.card_checked(Ok(checked.clone()), 1_794_440_000);
+            b.push();
+        },
+    )?;
     lib.set_card(None);
     Ok(out)
 }

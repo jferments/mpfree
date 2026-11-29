@@ -58,8 +58,9 @@ pub use sets::{
     SetsScreen, SetsView, SoundcheckNow, Stepper,
 };
 pub use state::{
-    in_xy_folder, BrowseAction, Browser, Button, CardState, Filter, Input, MapCell, MapShown,
-    PadMap, Pick, PresetFrom, PresetNow, Screen, Sort, Source, NO_XY_LAYOUTS, XY_FOLDER,
+    in_xy_folder, BrowseAction, Browser, Button, CardCheck, CardState, Filter, Input, MapCell,
+    MapShown, PadMap, Pick, PresetFrom, PresetNow, Screen, Sort, Source, Unclean, NO_XY_LAYOUTS,
+    XY_FOLDER,
 };
 pub use view::BrowserView;
 
@@ -113,6 +114,11 @@ pub const CARD_OUT_HINT: &str =
 /// closes it as OK does.
 pub const OPENED_EARLIER_HINT: &str =
     "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose";
+
+/// The hint line while screen 8b's sheet says what Check card found (the
+/// SD card plan's B4a). Screen 8c's question has [`CARD_OUT_HINT`].
+pub const CARD_CHECKED_HINT: &str =
+    "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose  ·  BROWSE: Not now";
 
 /// The hint line while the Export panel shows.
 pub const EXPORT_HINT: &str = "Dial: bars  ·  push: Start (when done, Close)  ·  -: close  ·  BROWSE hides it (an export keeps running)";

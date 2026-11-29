@@ -556,6 +556,61 @@ fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
                 (after.to_string(), true),
             ]
         }
+        // Screen 8b: what Check card found, line by line.
+        crate::state::Confirm::CardChecked(k) => {
+            let mut v = vec![(
+                if k.problems {
+                    "Its folders and files: the check found problems a repair would mend."
+                        .to_string()
+                } else {
+                    match k.files {
+                        Some(n) => format!(
+                            "Its folders and files: no problems found ({} files).",
+                            thousands(n)
+                        ),
+                        None => "Its folders and files: no problems found.".to_string(),
+                    }
+                },
+                false,
+            )];
+            if k.marked {
+                v.push((
+                    "Its \u{201c}not put away cleanly\u{201d} mark is still set. Akai's system leaves it whenever it has had the card, so this is usual.".into(),
+                    false,
+                ));
+            }
+            if k.diskerror {
+                v.push((
+                    "It says a disk error was seen by the last system that wrote to it.".into(),
+                    false,
+                ));
+            }
+            v.push((
+                if k.problems {
+                    "Repair mends them and clears the mark, and then MPFree records and saves on the card again. Not now keeps it read only."
+                } else {
+                    "Repair clears the mark, and then MPFree records and saves on the card again. Not now keeps it read only."
+                }
+                .into(),
+                true,
+            ));
+            v
+        }
+        // Screen 8c: what a repair can do, before it is chosen.
+        crate::state::Confirm::RepairCard(_) => vec![
+            (
+                "Repair uses the MPC's own card repair. It rewrites the card's records to match what is really on it, and clears the mark.".into(),
+                false,
+            ),
+            (
+                "It can change files anywhere on the card, not only in MPFree's folder: a file whose record is wrong may come out shorter, or be moved to a folder of found pieces. If anything on the card matters to you, copy it to a computer first.".into(),
+                false,
+            ),
+            (
+                "It takes a minute or two. Leave the card in and the MPC on until it says it's done; then the card is checked again.".into(),
+                true,
+            ),
+        ],
         crate::state::Confirm::SaveCardOut(a) => vec![(
             if a.read_only {
                 "MPFree can save there again once the card is checked. Or save it whole on the USB stick: the card's copy stays as it was."
@@ -571,6 +626,19 @@ fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
     }
 }
 
+/// 4490 as "4,490".
+fn thousands(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (k, c) in d.chars().enumerate() {
+        if k > 0 && (d.len() - k).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
     let tall = !confirm_body(what).is_empty();
     let note = confirm_note(what).is_some();
@@ -579,6 +647,11 @@ fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
         crate::state::Confirm::SaveCardOut(_) => (820, if note { 372 } else { 268 }),
         // Screen 5b: its two paragraphs.
         crate::state::Confirm::OpenedEarlier(_) => (760, 320),
+        // Screens 8b and 8c, as wide as 4b, with their paragraphs.
+        crate::state::Confirm::CardChecked(k) => {
+            (820, if k.marked && k.diskerror { 400 } else { 360 })
+        }
+        crate::state::Confirm::RepairCard(_) => (820, 420),
         _ if tall => (760, 300),
         _ => (620, 230),
     };
@@ -2099,6 +2172,23 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         cx.text(FontId::Sans, t.size_body, v, Align::Left, t.text, value);
         body = rest;
     }
+    // The SD card's words under its lines (screen 8a).
+    if !d.note.is_empty() && g.map.is_none() && body.h > 40 {
+        let (_, words) = body.take_top(12);
+        let words = match g.detail_buttons.first() {
+            Some((_, br)) => words.take_top((br.y - words.y - 8).max(0)).0,
+            None => words,
+        };
+        paint_lines(
+            cx,
+            words,
+            FontId::Sans,
+            t.size_small,
+            22,
+            t.text_dim,
+            &d.note,
+        );
+    }
     for (b, br) in &g.detail_buttons {
         if s.detail.off.contains(b) {
             off_button(cx, *br, &detail_label(s, *b));
@@ -2310,10 +2400,15 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                 // wheel's pick outlined.
                 let (no, yes) = match what {
                     crate::state::Confirm::OpenedEarlier(_) => ("Earlier saves", "OK"),
+                    crate::state::Confirm::CardChecked(_) => ("Not now", "Repair\u{2026}"),
+                    crate::state::Confirm::RepairCard(_) => ("Cancel", "Repair the card"),
                     _ => ("Cancel", "Save on the USB stick"),
                 };
                 button(cx, a.no, no, false, false);
-                button(cx, a.yes, yes, true, false);
+                // Screen 8c's repair can change files anywhere on the
+                // card: drawn as Delete is, never lit.
+                let danger = matches!(what, crate::state::Confirm::RepairCard(_));
+                button(cx, a.yes, yes, !danger, danger);
                 let on = if right { a.yes } else { a.no };
                 cx.canvas.stroke_round_rect(on, t.round(10), 2, t.text);
                 return paint_export_over(cx, r, s);
@@ -2330,6 +2425,8 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                 crate::state::Confirm::OpenWhatReads(_) => "Open what reads",
                 crate::state::Confirm::SaveCardOut(_) => "Save on the USB stick",
                 crate::state::Confirm::OpenedEarlier(_) => "OK",
+                crate::state::Confirm::CardChecked(_) => "Repair\u{2026}",
+                crate::state::Confirm::RepairCard(_) => "Repair the card",
             };
             button(cx, a.yes, yes, false, true);
         }

@@ -46,8 +46,14 @@ pub enum CardState {
     /// Asked for: the MPC is opening it (a few seconds, a minute at most).
     Opening,
     /// Open, read only. `about` is what it is ("exFAT, 63.9 GB"); `dirty`,
-    /// that it wasn't safely removed last time.
-    Open { about: String, dirty: bool },
+    /// that it wasn't safely removed last time; `unclean`, why it is read
+    /// only on a stick that saves to cards, when Check card and Repair the
+    /// card can mend it (the SD card plan's screen 8a).
+    Open {
+        about: String,
+        dirty: bool,
+        unclean: Option<Unclean>,
+    },
     /// Not opened, and why, in the musician's words.
     NotOpened(String),
     /// Eject card was pressed (the SD card plan's B2c): it is being
@@ -58,6 +64,49 @@ pub enum CardState {
     /// was recording on it carried on on the stick, its first part left on
     /// the card, to be joined when the same card is back.
     Ejected { takes: bool },
+    /// Check card was pressed (screen 8a): the card is closed and read
+    /// through by the MPC's check, which changes nothing, then opened
+    /// again ([`Browser::card_checked`] says what it found).
+    Checking,
+    /// Repair the card was chosen (screen 8c): the MPC's repair runs, then
+    /// the card opens for saving, or read only ([`Browser::card_repaired`]).
+    Repairing,
+}
+
+/// Why an SD card is open read only when Check card can help (the SD card
+/// plan's screen 8a): the MPC saves to a card only once it checks clean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unclean {
+    /// It wasn't put away cleanly last time (its "in use" mark is set: the
+    /// power went, it came out while open, or Akai's system had it), or it
+    /// says a disk error was seen.
+    Marked,
+    /// Its check found problems.
+    Problems,
+}
+
+/// What Check card found, for screen 8b's sheet ([`Browser::card_checked`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CardCheck {
+    /// Its folders and files: problems found (a repair would mend them).
+    pub problems: bool,
+    /// The check couldn't finish: no sheet, and no Repair.
+    pub unfinished: bool,
+    /// The files it counted, when it said.
+    pub files: Option<u64>,
+    /// Its "not put away cleanly" mark is set.
+    pub marked: bool,
+    /// It says a disk error was seen.
+    pub diskerror: bool,
+    /// The sheet's wheel pick: Repair… (the right-hand button, as drawn).
+    pub on_repair: bool,
+}
+
+impl CardCheck {
+    /// Nothing to mend: the card opens for saving again.
+    pub fn clean(&self) -> bool {
+        !self.problems && !self.unfinished && !self.marked && !self.diskerror
+    }
 }
 
 /// The places column, top to bottom. A gap is drawn before Recent and
@@ -350,6 +399,10 @@ pub enum Button {
     EjectCard,
     /// The SD card place's, once ejected: open it again.
     UseCardAgain,
+    /// The SD card place's, while the card is open read only for something
+    /// a repair can mend (the SD card plan's screen 8a): the MPC reads the
+    /// whole card and changes nothing ([`BrowseAction::CheckCard`]).
+    CheckCard,
     /// A project on the SD card: a copy of it, whole, into the stick's
     /// Projects (the SD card plan's screen 5a).
     CopyToStick,
@@ -384,6 +437,7 @@ impl Button {
             Button::MakePhrase => "Make a phrase",
             Button::EjectCard => "Eject card",
             Button::UseCardAgain => "Use the card again",
+            Button::CheckCard => "Check card",
             Button::CopyToStick => "Copy to the stick",
         }
     }
@@ -700,6 +754,16 @@ pub enum BrowseAction {
     /// taking out, answering with [`CardState::Ejecting`], then
     /// [`CardState::Ejected`] (or the card open again, and why not).
     EjectCard,
+    /// Check card (the SD card plan's screen 8a): the app lets go of the
+    /// card and has the MPC check it, answering with
+    /// [`CardState::Checking`], then [`Browser::card_checked`] and the card
+    /// open again.
+    CheckCard,
+    /// Repair the card, chosen on screen 8c's sheet (never otherwise): the
+    /// app lets go of the card and has the MPC repair it, answering with
+    /// [`CardState::Repairing`], then [`Browser::card_repaired`] and the
+    /// card open again.
+    RepairCard,
     /// A finger on the pad map (the Selected column's pads): kit pad `pad`
     /// (0 is A1) pressed or lifted. The app picks it, as a hit on the
     /// MPC's pad does, so Load names it, and plays what is on it while the
@@ -746,6 +810,13 @@ pub enum Confirm {
     /// (the SD card plan's screen 5b, [`mpfree_library::FellBack`]):
     /// Earlier saves lists them all, OK closes the sheet.
     OpenedEarlier(EarlierOpened),
+    /// What Check card found (screen 8b): Repair… asks next
+    /// ([`Confirm::RepairCard`]), Not now keeps the card read only.
+    CardChecked(CardCheck),
+    /// Repair the SD card? (screen 8c): what a repair can do to files
+    /// anywhere on the card, then Cancel or Repair the card. The wheel
+    /// starts on Cancel (`true`: on Repair the card).
+    RepairCard(bool),
 }
 
 impl Confirm {
@@ -755,6 +826,8 @@ impl Confirm {
         match self {
             Confirm::SaveCardOut(a) => Some(a.on_save),
             Confirm::OpenedEarlier(a) => Some(a.on_ok),
+            Confirm::CardChecked(a) => Some(a.on_repair),
+            Confirm::RepairCard(on) => Some(*on),
             _ => None,
         }
     }
@@ -763,6 +836,8 @@ impl Confirm {
         match self {
             Confirm::SaveCardOut(a) => Some(&mut a.on_save),
             Confirm::OpenedEarlier(a) => Some(&mut a.on_ok),
+            Confirm::CardChecked(a) => Some(&mut a.on_repair),
+            Confirm::RepairCard(on) => Some(on),
             _ => None,
         }
     }
@@ -890,6 +965,9 @@ pub struct Detail {
     /// nothing here (elsewhere on an SD card open for saving, Rename, Cut
     /// and Delete: the SD card plan's screen 3b).
     pub off: Vec<Button>,
+    /// Words under the lines, wrapped (empty: none): the SD card's, while
+    /// it is read only for something Check card can help with (screen 8a).
+    pub note: String,
 }
 
 /// The kit on the pads, for the Selected column's pad map (the Play, Pads
@@ -1117,6 +1195,9 @@ pub struct Browser {
     factory: Vec<String>,
     /// The SD card place's state, from the app.
     card: CardState,
+    /// The card's last check in this run (Check card, screen 8a's Last
+    /// checked): when, and what it found. Forgotten when the card goes.
+    last_check: Option<(u64, &'static str)>,
     rows: Vec<Row>,
     selected: Option<usize>,
     top: usize,
@@ -1253,6 +1334,7 @@ impl Browser {
             trash: Vec::new(),
             factory: Vec::new(),
             card: CardState::Closed,
+            last_check: None,
             rows: Vec::new(),
             selected: None,
             top: 0,
@@ -1937,7 +2019,37 @@ impl Browser {
     /// Whether the list has a note at its foot (`Screen::list_note`), which
     /// takes a little of the rows' room.
     pub fn has_list_note(&self) -> bool {
-        self.current() == Source::Place(Place::Projects) && self.lists_card_projects()
+        self.list_note().is_some()
+    }
+
+    /// The list's foot note: in Projects while it lists the SD card's
+    /// projects (screen 5a); at the SD card's top while it is read only
+    /// for something Check card can help with, why (screen 8a).
+    fn list_note(&self) -> Option<&'static str> {
+        if self.current() == Source::Place(Place::Projects) && self.lists_card_projects() {
+            return Some(CARD_PROJECTS_NOTE);
+        }
+        match self.card_unclean() {
+            Some(Unclean::Marked) => Some(CARD_MARKED_NOTE),
+            Some(Unclean::Problems) => Some(CARD_PROBLEMS_NOTE),
+            None => None,
+        }
+    }
+
+    /// At the SD card place's top, in the full browser, with the card open
+    /// read only for something Check card can help with: why.
+    fn card_unclean(&self) -> Option<Unclean> {
+        match &self.card {
+            CardState::Open { unclean, .. }
+                if self.current() == Source::Place(Place::Card)
+                    && self.mode == Mode::Folder
+                    && self.pick.is_none()
+                    && self.folder.is_top() =>
+            {
+                *unclean
+            }
+            _ => None,
+        }
     }
 
     /// Whether the list shows the SD card's projects beside the stick's:
@@ -1961,8 +2073,19 @@ impl Browser {
         if !matches!(self.card, CardState::Open { .. }) {
             self.card_projects.clear();
         }
+        if matches!(
+            self.card,
+            CardState::Closed | CardState::NotOpened(_) | CardState::Ejected { .. }
+        ) {
+            self.last_check = None;
+        }
         match &self.card {
-            CardState::Open { dirty: true, .. } => {
+            // Screen 8a's note says why, and Check card is beside it.
+            CardState::Open {
+                dirty: true,
+                unclean: None,
+                ..
+            } => {
                 self.status = Some((
                     "This card wasn't safely removed last time: check it on a computer".into(),
                     true,
@@ -1997,6 +2120,99 @@ impl Browser {
     /// The SD card place's state.
     pub fn card(&self) -> &CardState {
         &self.card
+    }
+
+    /// Screen 8a's card, with nothing picked at the SD card's top: the
+    /// card read only for `u`, which Check card can help with.
+    fn unclean_detail(&self, u: Unclean, about: &str) -> Detail {
+        Detail {
+            title: "SD card, read only".into(),
+            kind: "Takes go on the USB stick for now".into(),
+            lines: vec![
+                ("Format".into(), about.to_string()),
+                (
+                    "Why".into(),
+                    match u {
+                        Unclean::Marked => "not put away cleanly",
+                        Unclean::Problems => "its check found problems",
+                    }
+                    .into(),
+                ),
+                (
+                    "Last checked".into(),
+                    match self.last_check {
+                        Some((t, found)) => format!("{}: {found}", when_short(t, now_utc())),
+                        None => "not since MPFree started".into(),
+                    },
+                ),
+            ],
+            note: "Takes are recorded on the USB stick until the card checks clean. Check card reads the whole card and changes nothing (about a minute). If it finds anything, it says what, and offers Repair as a step of its own.".into(),
+            ..Detail::default()
+        }
+    }
+
+    /// What Check card found (screen 8b), from the app, or why there was
+    /// no check: the sheet, when there is something to mend (Repair…
+    /// asks next, Not now keeps the card read only); else the status line.
+    /// The card's opening again follows ([`Browser::set_card`]). `now`:
+    /// the time, in seconds since 1970 (UTC), for Last checked.
+    pub fn card_checked(&mut self, r: Result<CardCheck, String>, now: u64) {
+        let k = match r {
+            Ok(k) => k,
+            Err(why) => {
+                self.status = Some((format!("The SD card wasn\u{2019}t checked: {why}"), true));
+                return;
+            }
+        };
+        let found = if k.unfinished {
+            "didn\u{2019}t finish"
+        } else if k.problems {
+            "problems"
+        } else if k.clean() {
+            "clean"
+        } else {
+            "mark set"
+        };
+        self.last_check = Some((now, found));
+        if k.unfinished {
+            self.status = Some((
+                "The SD card\u{2019}s check couldn\u{2019}t finish: check the card on a computer"
+                    .into(),
+                true,
+            ));
+            return;
+        }
+        if k.clean() {
+            self.status = Some((
+                "The SD card checks clean: MPFree records and saves on it again".into(),
+                false,
+            ));
+            return;
+        }
+        self.modal = Modal::Confirm {
+            text: if k.problems {
+                "The check found problems on the card".into()
+            } else {
+                "The card\u{2019}s files check clean".into()
+            },
+            what: Confirm::CardChecked(CardCheck {
+                on_repair: true,
+                ..k
+            }),
+        };
+    }
+
+    /// Repair the card's answer (screen 8c), from the app: repaired (the
+    /// card opens for saving next), or why not (it opens read only).
+    pub fn card_repaired(&mut self, r: Result<(), String>) {
+        self.status = Some(match r {
+            Ok(()) => (
+                "The SD card is repaired and checks clean: MPFree records and saves on it again"
+                    .into(),
+                false,
+            ),
+            Err(why) => (format!("The SD card wasn\u{2019}t repaired: {why}"), true),
+        });
     }
 
     // ------------------------------------------------------------ rows
@@ -2230,9 +2446,13 @@ impl Browser {
             }
         }
         self.rows = rows;
+        // At the top of an SD card read only for something Check card can
+        // help with, nothing is picked at first: the Selected column says
+        // why (screen 8a).
+        let first = (!self.rows.is_empty() && self.card_unclean().is_none()).then_some(0);
         self.selected = keep
             .and_then(|n| self.rows.iter().position(|r| r.name == n))
-            .or(if self.rows.is_empty() { None } else { Some(0) });
+            .or(first);
         self.top = self.top.min(self.rows.len().saturating_sub(1));
         self.keep_in_view();
         self.on_select(false);
@@ -2488,6 +2708,18 @@ impl Browser {
             // Screen 5b's sheet.
             return Some(crate::OPENED_EARLIER_HINT);
         }
+        match &self.modal {
+            // Screens 8b and 8c.
+            Modal::Confirm {
+                what: Confirm::CardChecked(_),
+                ..
+            } => return Some(crate::CARD_CHECKED_HINT),
+            Modal::Confirm {
+                what: Confirm::RepairCard(_),
+                ..
+            } => return Some(crate::CARD_OUT_HINT),
+            _ => {}
+        }
         if matches!(
             self.modal,
             Modal::Keyboard {
@@ -2498,7 +2730,7 @@ impl Browser {
             // Save as with Save to (screen 4a).
             return Some(crate::SAVE_TO_HINT);
         }
-        if self.has_list_note() {
+        if self.current() == Source::Place(Place::Projects) && self.lists_card_projects() {
             // Projects with the card's beside the stick's (screen 5a).
             return Some(crate::CARD_PROJECTS_HINT);
         }
@@ -3227,7 +3459,19 @@ impl Browser {
                 self.refresh();
                 return;
             }
-            Button::EjectCard | Button::UseCardAgain => return,
+            Button::CheckCard
+                if matches!(
+                    self.card,
+                    CardState::Open {
+                        unclean: Some(_),
+                        ..
+                    }
+                ) =>
+            {
+                self.actions.push(BrowseAction::CheckCard);
+                return;
+            }
+            Button::EjectCard | Button::UseCardAgain | Button::CheckCard => return,
             _ => {}
         }
         let row = self.selected_row().cloned();
@@ -3295,7 +3539,7 @@ impl Browser {
         }
         match b {
             // Answered above.
-            Button::EjectCard | Button::UseCardAgain => {}
+            Button::EjectCard | Button::UseCardAgain | Button::CheckCard => {}
             Button::Cancel => self.cancel_picker(),
             Button::Save => self.actions.push(BrowseAction::SaveRequested),
             Button::SaveKit => {
@@ -3689,6 +3933,18 @@ impl Browser {
             // didn't check among them.
             self.show_versions(a.loc.clone());
         }
+        if let (false, Confirm::CardChecked(_)) = (yes, &what) {
+            self.status = Some((
+                "The SD card stays read only: Check card checks it again".into(),
+                false,
+            ));
+        }
+        if let (false, Confirm::RepairCard(_)) = (yes, &what) {
+            self.status = Some((
+                "The SD card wasn\u{2019}t repaired: it stays read only".into(),
+                false,
+            ));
+        }
         if let (false, Confirm::ReplacePreset { name, .. }) = (yes, &what) {
             self.status = Some((
                 format!("{name} wasn't saved: Save preset again with another name"),
@@ -3716,6 +3972,14 @@ impl Browser {
                 Confirm::EmptyTrash => self.send(Job::EmptyTrash),
                 Confirm::SaveCardOut(_) => self.save_card_out_on_stick(),
                 Confirm::OpenedEarlier(_) => {}
+                // Screen 8b's Repair…: screen 8c asks first, on Cancel.
+                Confirm::CardChecked(_) => {
+                    self.modal = Modal::Confirm {
+                        text: "Repair the SD card?".into(),
+                        what: Confirm::RepairCard(false),
+                    };
+                }
+                Confirm::RepairCard(_) => self.actions.push(BrowseAction::RepairCard),
                 Confirm::Open(loc) => self.send(Job::OpenProject(loc)),
                 Confirm::PlaySet(loc, set) => {
                     self.actions.push(BrowseAction::PlaySet { loc, set: *set })
@@ -4095,6 +4359,11 @@ impl Browser {
                 what: Confirm::OpenedEarlier(_),
                 ..
             } => self.confirm(true),
+            // Screens 8b and 8c: Not now, Cancel.
+            Modal::Confirm {
+                what: Confirm::CardChecked(_) | Confirm::RepairCard(_),
+                ..
+            } => self.confirm(false),
             _ => {}
         }
     }
@@ -4412,6 +4681,12 @@ impl Browser {
             (Mode::Found(q, _), _) => format!("Search: \u{201c}{q}\u{201d}"),
             (_, Source::Place(Place::Trash)) => "Trash".into(),
             (_, Source::Place(Place::Card)) => match &self.card {
+                // Read only for something Check card can help with: its
+                // two buttons take the room, and the Selected column says
+                // what it is (screen 8a).
+                CardState::Open {
+                    unclean: Some(_), ..
+                } if self.folder.is_top() => "SD card \u{b7} read only".into(),
                 CardState::Open { about, .. } if self.folder.is_top() => {
                     if self.library().card_saves() {
                         format!("SD card \u{b7} {about} \u{b7} saves go in MPFree")
@@ -4421,6 +4696,8 @@ impl Browser {
                 }
                 CardState::Ejecting => "SD card \u{b7} ejecting".into(),
                 CardState::Ejected { .. } => "SD card \u{b7} ejected".into(),
+                CardState::Checking => "SD card \u{b7} checking".into(),
+                CardState::Repairing => "SD card \u{b7} repairing".into(),
                 _ => self.folder.display(),
             },
             (_, Source::Place(_)) => self.folder.display(),
@@ -4454,7 +4731,7 @@ impl Browser {
                 && !self.folder.is_top()
                 && !self.folder_changes())
             .then(|| "look, load, copy".to_string()),
-            list_note: self.has_list_note().then(|| CARD_PROJECTS_NOTE.to_string()),
+            list_note: self.list_note().map(str::to_string),
             can_go_back: self.mode != Mode::Folder
                 || (src != Source::Place(Place::Trash)
                     && self.current_source().is_place()
@@ -4486,6 +4763,11 @@ impl Browser {
                     }
                     v.push(Button::NewFolder);
                     v
+                }
+                // Read only for something a repair can mend: Check card
+                // first (screen 8a).
+                Source::Place(Place::Card) if self.card_unclean().is_some() => {
+                    vec![Button::CheckCard, Button::EjectCard]
                 }
                 Source::Place(Place::Card)
                     if matches!(self.card, CardState::Open { .. }) && self.folder.is_top() =>
@@ -4637,6 +4919,13 @@ impl Browser {
                 }
                 Mode::Folder => {}
             }
+            if let (Some(u), CardState::Open { about, .. }) = (self.card_unclean(), &self.card) {
+                // Screen 8a's card: why it is read only, and what Check
+                // card does. (An empty card says so in the list instead.)
+                if !self.rows.is_empty() {
+                    return self.unclean_detail(u, about);
+                }
+            }
             let preset_pick = matches!(self.pick, Some(Pick::Preset { .. }));
             return Detail {
                 title: self
@@ -4663,6 +4952,10 @@ impl Browser {
                                 .into()
                         }
                         CardState::Ejected { .. } => "The SD card can be taken out now".into(),
+                        CardState::Checking => {
+                            "Checking the SD card (about a minute)\u{2026}".into()
+                        }
+                        CardState::Repairing => "Repairing the SD card: leave it in\u{2026}".into(),
                         CardState::Open { .. } if self.folder.is_top() => {
                             "Nothing on the card".into()
                         }
@@ -4980,6 +5273,13 @@ pub fn when_short(secs: u64, now: u64) -> String {
 /// plan's screen 5a).
 pub const CARD_PROJECTS_NOTE: &str =
     "The SD card's projects show here while the card is in. They're in its MPFree / Projects folder.";
+
+/// The foot of the SD card's top while it is read only for its "in use"
+/// mark (screen 8a).
+pub const CARD_MARKED_NOTE: &str = "It wasn't put away cleanly last time (the power went, or it came out while open). MPFree reads it, but won't record or save on it until it's checked.";
+
+/// The same, for problems its check found.
+pub const CARD_PROBLEMS_NOTE: &str = "Its check found problems. MPFree reads it, but won't record or save on it until they're repaired.";
 
 fn entry_detail(e: &Entry) -> String {
     match e.kind {
