@@ -86,6 +86,15 @@ pub const SET_ADD_HINT: &str = "Dial: move  ·  push or +: add the song picked  
 /// The hint line while the browser is open.
 pub const BROWSER_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  ERASE: to Trash  ·  BROWSE closes  ·  SHIFT + BROWSE: save project";
 
+/// The hint line on the SD card's MPFree folder while the card is open for
+/// saving (the SD card plan's screen 3a): ERASE deletes there, for good,
+/// and asks first.
+pub const CARD_SAVES_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  ERASE: delete (asks)  ·  BROWSE closes";
+
+/// The hint line anywhere else on the SD card (screen 3b): nothing there
+/// is deleted.
+pub const CARD_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  BROWSE closes  ·  SHIFT + BROWSE: save project";
+
 /// The hint line while the Export panel shows.
 pub const EXPORT_HINT: &str = "Dial: bars  ·  push: Start (when done, Close)  ·  -: close  ·  BROWSE hides it (an export keeps running)";
 

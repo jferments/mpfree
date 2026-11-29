@@ -79,7 +79,18 @@ LIBRARY_NEEDLES = (
     ("mpfree-library/lib.rs", "let _ = fs::remove_dir(&slot);"),                        # restore: the empty slot
     ("mpfree-library/lib.rs", "fs::remove_dir_all(&p)?;"),                              # empty_trash (Prefs, browser), Trash only
     ("mpfree-library/lib.rs", "fs::remove_file(&p)?;"),                                 # empty_trash (Prefs, browser), Trash only;
-                                                                                        # clear_work: files (not links) in .work/<owner>
+                                                                                        # clear_work: files (not links) in .work/<owner>;
+                                                                                        # delete_for_good: a file in the card's MPFree
+    # The SD card's MPFree folder (the SD card plan's B3a, 29 Nov 2026; Jay approved screens 3a to 3c as drawn):
+    # only while the card is open for saving (Library::set_card_saves: the write window has the card's own MPFree
+    # folder writable, gui.rs sd_card_tick), check_writable lets the browser's New folder, Paste (a copy), Rename,
+    # Cut (copied whole and synced, then the original deleted) and Delete for good (asks first; the card has no
+    # Trash) act inside <card>/MPFree, never on that folder itself (check_not_card_folder) and never anywhere else
+    # on the card; names are valid_name's and links are refused as in the library. delete_for_good removes a
+    # file (the line above) or a folder through remove_tree: files and links themselves, deepest first, never
+    # following a link, MAX_DEPTH deep at most, then the folder above is synced.
+    ("mpfree-library/lib.rs", "fs::remove_file(&path)?;"),                              # remove_tree: a file or link
+    ("mpfree-library/lib.rs", "fs::remove_dir(p)"),                                     # remove_tree: the emptied folder
     ("mpfree-library/project.rs", "fs::remove_dir_all(&new)?;"),                        # project save: a stale parts.new
     ("mpfree-library/project.rs", "fs::rename(&parts, v.join(PARTS))?;"),               # project save: old parts kept
     ("mpfree-library/project.rs", "fs::rename(&new, &parts)?;"),                        # project save: new parts in

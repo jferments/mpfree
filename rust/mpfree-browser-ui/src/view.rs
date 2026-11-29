@@ -354,19 +354,52 @@ fn key_label(k: Key, shift: bool) -> String {
 struct Ask {
     card: Rect,
     text: Rect,
+    /// Where [`confirm_body`]'s lines go (empty when it has none).
+    body: Rect,
     no: Rect,
     yes: Rect,
 }
 
-fn confirm_geo(r: Rect) -> Ask {
-    let w = 620.min(r.w - 40);
-    let card = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - 230) / 2, w, 230);
+/// The lines a confirm sheet says under its question, each with whether
+/// it is faint: Delete for good on the SD card says why it can't be put
+/// back (the SD card plan's screen 3c).
+fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
+    match what {
+        crate::state::Confirm::DeleteForGood(loc) => vec![
+            (
+                "The SD card has no Trash, so it can't be put back.".into(),
+                false,
+            ),
+            (
+                format!(
+                    "It goes from the card's {}. Copy it to the library first to keep a copy on the USB stick.",
+                    loc.parent().map(|p| p.names().join(" / ")).unwrap_or_default()
+                ),
+                true,
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
+    let tall = !confirm_body(what).is_empty();
+    let (w, h) = if tall { (760, 300) } else { (620, 230) };
+    let w = w.min(r.w - 40);
+    let card = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
     let inner = card.inset(24);
     let (btns, text) = inner.take_bottom(64);
+    let (text, body) = if tall {
+        let (t, rest) = text.take_top(48);
+        (t, rest.take_bottom(16).1)
+    } else {
+        (text, Rect::new(text.x, text.bottom(), text.w, 0))
+    };
     let bw = (btns.w - 12) / 2;
     Ask {
         card,
         text,
+        body,
         no: Rect::new(btns.x, btns.y, bw, btns.h),
         yes: Rect::new(btns.x + bw + 12, btns.y, bw, btns.h),
     }
@@ -898,8 +931,8 @@ impl BrowserView {
                     .find(|(_, kr)| kr.contains(x, y))
                     .map(|(key, _)| Input::Key(*key));
             }
-            Modal::Confirm { .. } => {
-                let a = confirm_geo(r);
+            Modal::Confirm { what, .. } => {
+                let a = confirm_geo(r, what);
                 if a.yes.contains(x, y) {
                     return Some(Input::ConfirmYes);
                 }
@@ -1033,8 +1066,8 @@ impl Widget for BrowserView {
                     .map(|(i, (key, kr))| Target::tap("key", i, format!("{key:?}"), *kr))
                     .collect();
             }
-            Modal::Confirm { .. } => {
-                let a = confirm_geo(r);
+            Modal::Confirm { what, .. } => {
+                let a = confirm_geo(r, what);
                 return vec![
                     Target::tap("confirm-yes", 0, "Yes", a.yes),
                     Target::tap("confirm-no", 0, "No", a.no),
@@ -1072,7 +1105,10 @@ impl Widget for BrowserView {
         }
         for (b, br) in &g.detail_buttons {
             let label = detail_label(s, *b);
-            out.push(Target::tap("button", *b as usize, &label, *br));
+            out.push(
+                Target::tap("button", *b as usize, &label, *br)
+                    .disabled_if(s.detail.off.contains(b)),
+            );
         }
         if let (Some(m), Some(map)) = (&g.map, &s.pad_map) {
             if map.banks > 1 {
@@ -1224,6 +1260,21 @@ fn button(cx: &mut PaintCx, r: Rect, label: &str, lit: bool, danger: bool) {
         t.text
     };
     cx.text(FontId::Sans, t.size_body, r, Align::Center, ink, label);
+}
+
+/// A button that does nothing here: no fill, an outline and faint
+/// words (a tap only says why).
+fn off_button(cx: &mut PaintCx, r: Rect, label: &str) {
+    let t = cx.theme.clone();
+    cx.canvas.stroke_round_rect(r, t.round(10), 1, t.outline);
+    cx.text(
+        FontId::Sans,
+        t.size_body,
+        r,
+        Align::Center,
+        t.text_faint,
+        label,
+    );
 }
 
 fn chip(cx: &mut PaintCx, r: Rect, label: &str, on: bool) {
@@ -1613,6 +1664,16 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         t.text,
         &s.path,
     );
+    if let (Some(note), true) = (&s.path_note, g.list_buttons.is_empty()) {
+        cx.text(
+            FontId::Sans,
+            t.size_body,
+            g.path.inset_xy(6, 0),
+            Align::Right,
+            t.text_dim,
+            note,
+        );
+    }
     for (b, br) in &g.list_buttons {
         button(cx, *br, b.label(), false, matches!(b, Button::EmptyTrash));
     }
@@ -1748,6 +1809,10 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         body = rest;
     }
     for (b, br) in &g.detail_buttons {
+        if s.detail.off.contains(b) {
+            off_button(cx, *br, &detail_label(s, *b));
+            continue;
+        }
         let lit = match b {
             Button::Audition => s.audition,
             _ => false,
@@ -1891,20 +1956,39 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
         }
         Modal::Confirm { text, what } => {
             cx.canvas.fill_rect(r, t.bg.with_alpha(200));
-            let a = confirm_geo(r);
+            let a = confirm_geo(r, what);
             cx.canvas.fill_round_rect(a.card, t.radius, t.surface);
             cx.canvas.stroke_round_rect(a.card, t.radius, 1, t.outline);
+            let body = confirm_body(what);
             cx.text(
                 FontId::Bold,
                 t.size_title,
                 a.text,
-                Align::Center,
+                if body.is_empty() {
+                    Align::Center
+                } else {
+                    Align::Left
+                },
                 t.text,
                 text,
             );
+            let mut y = a.body.y;
+            let line = 28;
+            for (words, faint) in &body {
+                let ink = if *faint { t.text_dim } else { t.text };
+                for l in wrap(cx, FontId::Sans, t.size_body, words, a.body.w) {
+                    let lr = Rect::new(a.body.x, y, a.body.w, line);
+                    if lr.bottom() <= a.body.bottom() + 1 {
+                        cx.text(FontId::Sans, t.size_body, lr, Align::Left, ink, &l);
+                    }
+                    y += line;
+                }
+                y += 6;
+            }
             button(cx, a.no, "Cancel", false, false);
             let yes = match what {
                 crate::state::Confirm::Delete(_) => "Move to Trash",
+                crate::state::Confirm::DeleteForGood(_) => "Delete for good",
                 crate::state::Confirm::EmptyTrash => "Delete for good",
                 crate::state::Confirm::Open(_) | crate::state::Confirm::OpenVersion(..) => "Open",
                 crate::state::Confirm::NewProject => "New project",

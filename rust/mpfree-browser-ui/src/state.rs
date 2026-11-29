@@ -708,6 +708,9 @@ pub enum BrowseAction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     Delete(Loc),
+    /// Delete this, in the SD card's MPFree folder, for good: the card has
+    /// no Trash (the SD card plan's screen 3c).
+    DeleteForGood(Loc),
     EmptyTrash,
     /// Open this project over unsaved changes.
     Open(Loc),
@@ -805,6 +808,10 @@ pub struct Detail {
     /// A quick waveform: (min, max) per column.
     pub overview: Option<Vec<(f32, f32)>>,
     pub buttons: Vec<Button>,
+    /// Those of `buttons` shown faint: a tap only says why it does
+    /// nothing here (elsewhere on an SD card open for saving, Rename, Cut
+    /// and Delete: the SD card plan's screen 3b).
+    pub off: Vec<Button>,
 }
 
 /// The kit on the pads, for the Selected column's pad map (the Play, Pads
@@ -849,6 +856,10 @@ pub struct Screen {
     pub source: usize,
     /// `"Samples / Drums"`.
     pub path: String,
+    /// A few faint words at the right of the list's head where it has no
+    /// buttons: elsewhere on an SD card open for saving, "look, load,
+    /// copy" (the SD card plan's screen 3b).
+    pub path_note: Option<String>,
     pub can_go_back: bool,
     pub rows: Vec<Row>,
     pub selected: Option<usize>,
@@ -919,6 +930,7 @@ impl Screen {
         Screen {
             source: SAMPLES,
             path: String::new(),
+            path_note: None,
             can_go_back: false,
             rows: Vec::new(),
             selected: None,
@@ -1038,6 +1050,9 @@ pub struct Browser {
     open_read: Option<std::time::Duration>,
     modal: Modal,
     clip: Option<Clip>,
+    /// The SD card folder a Paste went to, until it lands: its line says
+    /// so in the card's words (screen 3a).
+    card_paste: Option<Loc>,
     recent: Vec<Loc>,
     favourites: Vec<Loc>,
     /// Pick this name when the list next arrives.
@@ -1150,6 +1165,7 @@ impl Browser {
             open_read: None,
             modal: Modal::None,
             clip: None,
+            card_paste: None,
             recent: Vec::new(),
             favourites: Vec::new(),
             select_name: None,
@@ -1338,6 +1354,7 @@ impl Browser {
         match d.result {
             Err(e) => {
                 self.sets_failed();
+                self.card_paste = None;
                 if let Some((_, name, _)) = self.saving_preset.take() {
                     self.status = Some((format!("{name} wasn't saved: {e}"), true));
                     return;
@@ -1490,6 +1507,28 @@ impl Browser {
             Ok(Outcome::At(loc)) if loc.place == Place::Sets && self.sets_waits_new() => {
                 self.sets_made(loc)
             }
+            Ok(Outcome::At(loc))
+                if loc.place == Place::Card
+                    && loc.parent().is_some()
+                    && loc.parent() == self.card_paste =>
+            {
+                self.card_paste = None;
+                let into = loc
+                    .parent()
+                    .map(|p| p.names().join(" / "))
+                    .unwrap_or_default();
+                self.status = Some((
+                    format!(
+                        "Pasted \u{201c}{}\u{201d} into the card's {into}.",
+                        loc.name()
+                    ),
+                    false,
+                ));
+                if loc.parent().as_ref() == Some(&self.folder) {
+                    self.select_name = Some(loc.name().to_string());
+                }
+                self.refresh();
+            }
             Ok(Outcome::At(loc)) => {
                 let what = match loc.place {
                     // A set renamed or copied: by its name, as the place shows it.
@@ -1507,6 +1546,14 @@ impl Browser {
                 if let Some(from) = &item.from {
                     self.forget(from);
                 }
+                self.refresh();
+            }
+            Ok(Outcome::DeletedForGood(loc)) => {
+                self.status = Some((
+                    format!("Deleted {} from the SD card for good", loc.name()),
+                    false,
+                ));
+                self.forget(&loc);
                 self.refresh();
             }
             Ok(Outcome::Emptied(bytes)) => {
@@ -1748,6 +1795,23 @@ impl Browser {
 
     fn current_source(&self) -> SourceKind {
         SourceKind(self.current())
+    }
+
+    /// Whether things can be made or pasted in the folder shown: a place
+    /// of the library's (not the Trash), or the SD card's MPFree folder
+    /// and its folders while the card is open for saving.
+    fn folder_changes(&self) -> bool {
+        if self.current() == Source::Place(Place::Card) {
+            return self.mode == Mode::Folder && self.library().can_change(&self.folder);
+        }
+        self.current_source().is_writable_place()
+    }
+
+    /// Whether a thing on the SD card can be renamed, moved or deleted:
+    /// inside the card's MPFree folder (never that folder itself), while
+    /// the card is open for saving.
+    fn can_rename(&self, loc: &Loc) -> bool {
+        self.library().can_change(loc) && loc.names().len() > 1
     }
 
     fn rebuild(&mut self) {
@@ -2134,6 +2198,22 @@ impl Browser {
             self.actions.push(BrowseAction::OpenCard);
             self.refresh();
         }
+    }
+
+    /// The hint line for the SD card place, while it shows (no picker
+    /// open): ERASE deletes for good inside the card's MPFree folder open
+    /// for saving ([`crate::CARD_SAVES_HINT`], the SD card plan's screen
+    /// 3a), and does nothing anywhere else on the card
+    /// ([`crate::CARD_HINT`], screen 3b). None elsewhere.
+    pub fn card_hint(&self) -> Option<&'static str> {
+        if self.pick.is_some() || self.current() != Source::Place(Place::Card) {
+            return None;
+        }
+        Some(if self.mode == Mode::Folder && self.folder_changes() {
+            crate::CARD_SAVES_HINT
+        } else {
+            crate::CARD_HINT
+        })
     }
 
     /// The Plugins place is the one shown (and no picker is open).
@@ -2816,21 +2896,44 @@ impl Browser {
         }
         let row = self.selected_row().cloned();
         let loc = row.as_ref().and_then(|r| r.loc.clone());
-        // The SD card is read only: nothing on it is renamed, moved or
-        // deleted (ERASE included), and nothing is made there.
-        let on_card = loc.as_ref().map_or(
-            self.current() == Source::Place(Place::Card) && self.mode == Mode::Folder,
-            |l| l.place == Place::Card,
-        );
+        // On the SD card only its MPFree folder changes, while the card is
+        // open for saving (the SD card plan's B3): nothing elsewhere on it
+        // is renamed, moved or deleted (ERASE included), nothing is made
+        // there, and the MPFree folder itself stays as it is.
+        let in_folder = self.current() == Source::Place(Place::Card) && self.mode == Mode::Folder;
+        let on_card = loc.as_ref().map_or(in_folder, |l| l.place == Place::Card);
+        let changes = match b {
+            Button::NewFolder | Button::Paste => self.folder_changes(),
+            _ => loc.as_ref().is_some_and(|l| self.can_rename(l)),
+        };
         if on_card
+            && !changes
             && matches!(
                 b,
                 Button::Delete | Button::Rename | Button::Cut | Button::NewFolder | Button::Paste
             )
         {
+            let what = loc
+                .as_ref()
+                .filter(|l| l.names().len() > 1 || l.name() != mpfree_library::CARD_FOLDER)
+                .map(|l| l.name().to_string());
             self.status = Some((
-                "The SD card is read only: nothing on it changes. Copy puts a thing in the library."
-                    .into(),
+                if !self.library().card_saves() {
+                    "The SD card is read only: nothing on it changes. Copy puts a thing in the library."
+                        .into()
+                } else if loc
+                    .as_ref()
+                    .is_some_and(|l| l.names() == [mpfree_library::CARD_FOLDER])
+                    && !matches!(b, Button::NewFolder | Button::Paste)
+                {
+                    "The card's MPFree folder stays as it is: what's in it can change.".into()
+                } else if let Some(name) = what {
+                    format!(
+                        "Only the card's MPFree folder can be changed. Copy puts \u{201c}{name}\u{201d} in your library or in MPFree."
+                    )
+                } else {
+                    "Only the card's MPFree folder can be changed.".into()
+                },
                 false,
             ));
             return;
@@ -3110,7 +3213,7 @@ impl Browser {
                 };
             }
             Button::NewFolder => {
-                if self.current_source().is_writable_place() {
+                if self.folder_changes() {
                     self.modal = Modal::Keyboard {
                         title: format!("New folder in {}", self.folder.display()),
                         text: "New folder".into(),
@@ -3136,10 +3239,11 @@ impl Browser {
                 });
             }
             Button::Paste => {
-                if !self.current_source().is_writable_place() || self.mode != Mode::Folder {
+                if !self.folder_changes() || self.mode != Mode::Folder {
                     return;
                 }
                 let to = self.folder.clone();
+                self.card_paste = (to.place == Place::Card).then(|| to.clone());
                 match self.clip.take() {
                     Some(Clip::Copy(from)) => {
                         self.send(Job::Copy {
@@ -3172,6 +3276,13 @@ impl Browser {
                 };
                 let Some(loc) = loc else { return };
                 if r.factory.is_some() || r.trash_id.is_some() {
+                    return;
+                }
+                if loc.place == Place::Card {
+                    self.modal = Modal::Confirm {
+                        text: format!("Delete \u{201c}{}\u{201d} for good?", r.name),
+                        what: Confirm::DeleteForGood(loc),
+                    };
                     return;
                 }
                 self.modal = Modal::Confirm {
@@ -3227,6 +3338,14 @@ impl Browser {
                         self.clip = None;
                     }
                     self.send(Job::Delete(loc));
+                }
+                Confirm::DeleteForGood(loc) => {
+                    if self.clip.as_ref().is_some_and(|c| match c {
+                        Clip::Copy(l) | Clip::Cut(l) => loc.contains(l),
+                    }) {
+                        self.clip = None;
+                    }
+                    self.send(Job::DeleteForGood(loc));
                 }
                 Confirm::EmptyTrash => self.send(Job::EmptyTrash),
                 Confirm::Open(loc) => self.send(Job::OpenProject(loc)),
@@ -3733,7 +3852,11 @@ impl Browser {
             (_, Source::Place(Place::Trash)) => "Trash".into(),
             (_, Source::Place(Place::Card)) => match &self.card {
                 CardState::Open { about, .. } if self.folder.is_top() => {
-                    format!("SD card \u{b7} {about} \u{b7} read only")
+                    if self.library().card_saves() {
+                        format!("SD card \u{b7} {about} \u{b7} saves go in MPFree")
+                    } else {
+                        format!("SD card \u{b7} {about} \u{b7} read only")
+                    }
                 }
                 CardState::Ejecting => "SD card \u{b7} ejecting".into(),
                 CardState::Ejected { .. } => "SD card \u{b7} ejected".into(),
@@ -3762,6 +3885,14 @@ impl Browser {
                 }
                 _ => self.path_text(src),
             },
+            path_note: (src == Source::Place(Place::Card)
+                && self.mode == Mode::Folder
+                && self.pick.is_none()
+                && matches!(self.card, CardState::Open { .. })
+                && self.library().card_saves()
+                && !self.folder.is_top()
+                && !self.folder_changes())
+            .then(|| "look, load, copy".to_string()),
             can_go_back: self.mode != Mode::Folder
                 || (src != Source::Place(Place::Trash)
                     && self.current_source().is_place()
@@ -3780,9 +3911,29 @@ impl Browser {
                 // Nothing to make or paste in a search or a project's saves.
                 _ if self.mode != Mode::Folder => Vec::new(),
                 Source::Place(Place::Trash) => vec![Button::EmptyTrash],
-                // Read only: nothing is made or pasted there. Open, it
-                // can be ejected.
-                Source::Place(Place::Card) if matches!(self.card, CardState::Open { .. }) => {
+                // Inside its MPFree folder, while the card is open for
+                // saving: Paste and New folder (screen 3a). Elsewhere on
+                // it nothing is made or pasted; at its top, open, it can be
+                // ejected.
+                Source::Place(Place::Card)
+                    if matches!(self.card, CardState::Open { .. }) && self.folder_changes() =>
+                {
+                    let mut v = Vec::new();
+                    if self.clip.is_some() {
+                        v.push(Button::Paste);
+                    }
+                    v.push(Button::NewFolder);
+                    v
+                }
+                Source::Place(Place::Card)
+                    if matches!(self.card, CardState::Open { .. }) && self.folder.is_top() =>
+                {
+                    vec![Button::EjectCard]
+                }
+                Source::Place(Place::Card)
+                    if matches!(self.card, CardState::Open { .. })
+                        && !self.library().card_saves() =>
+                {
                     vec![Button::EjectCard]
                 }
                 Source::Place(Place::Card) => Vec::new(),
@@ -4139,12 +4290,24 @@ impl Browser {
                 d.buttons = vec![Button::Rename, Button::Copy, Button::Cut, Button::Delete];
             }
         }
-        if !self.current_source().is_writable_place() || self.mode != Mode::Folder {
+        let card_saves = loc.is_some_and(|l| l.place == Place::Card) && self.library().card_saves();
+        if (!self.current_source().is_writable_place() && !card_saves) || self.mode != Mode::Folder
+        {
             // Recent, Favourites and search results point at things: no cut or rename there.
             d.buttons
                 .retain(|b| !matches!(b, Button::Cut | Button::Rename));
         }
-        if loc.is_some_and(|l| l.place == Place::Card) {
+        if card_saves && loc.is_some_and(|l| !self.can_rename(l)) {
+            // Elsewhere on the card, and the card's MPFree folder itself:
+            // shown faint, and a tap says why (screen 3b).
+            d.off = d
+                .buttons
+                .iter()
+                .copied()
+                .filter(|b| matches!(b, Button::Rename | Button::Cut | Button::Delete))
+                .collect();
+        }
+        if loc.is_some_and(|l| l.place == Place::Card) && !card_saves {
             // Read only: heard, loaded and copied out, nothing else.
             d.buttons.retain(|b| {
                 matches!(
@@ -4163,6 +4326,8 @@ impl Browser {
         if let Some(p) = &self.pick {
             d.buttons.retain(|b| p.allows(*b));
         }
+        let shown = d.buttons.clone();
+        d.off.retain(|b| shown.contains(b));
         d
     }
 }

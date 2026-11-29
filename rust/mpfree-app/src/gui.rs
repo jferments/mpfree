@@ -15279,12 +15279,18 @@ impl Player {
         for h in self.sd_card.tick(using) {
             use crate::sd_card::Heard;
             use mpfree_browser_ui::CardState;
+            // Whether the card's MPFree folder can change in the browser:
+            // only while the window has it writable, at the card's own
+            // MPFree folder (the SD card plan's B3).
+            let mut saves = false;
             let (mount, state) = match h {
                 Heard::Say(line) => {
                     self.say(line);
                     continue;
                 }
                 Heard::Open(card) => {
+                    saves = card.write.as_deref()
+                        == Some(card.mount.join(mpfree_library::CARD_FOLDER).as_path());
                     // The card is a drive of its own for the audio tracks,
                     // and this opening the one their takes there read on.
                     let lease = self.card_lease(&card.mount);
@@ -15354,6 +15360,7 @@ impl Player {
             };
             if let Some(b) = self.browser.as_mut() {
                 b.library().set_card(mount);
+                b.library().set_card_saves(saves);
                 b.set_card(state);
                 if self.view == View::Browser {
                     mpfree_browser_ui::show(&mut self.ui, b);
@@ -25038,8 +25045,8 @@ fn browser_set_soundcheck(fonts: Fonts) -> Result<Player, String> {
 /// a scratch library, open read only as the pad player opens the real one
 /// (nothing is asked of the stick), Rhodes chord picked. Removed again once
 /// the browser has read what it shows. For the manual's Saving chapter.
-fn browser_sd_card(fonts: Fonts) -> Result<Player, String> {
-    use mpfree_browser_ui::sample::{fill, fill_card, select, source};
+fn browser_sd_card(fonts: Fonts, saving: bool) -> Result<Player, String> {
+    use mpfree_browser_ui::sample::{fill, fill_card, fill_card_folder, into, select, source};
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -25049,6 +25056,9 @@ fn browser_sd_card(fonts: Fonts) -> Result<Player, String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let lib = fill(&dir)?;
         let card = fill_card(&lib, &dir.join("card"))?;
+        if saving {
+            fill_card_folder(&lib, &dir.join("card"))?;
+        }
         let mut p = sample_sampler(fonts);
         p.set_browser(mpfree_browser_ui::Browser::inline(lib), "");
         p.take_actions();
@@ -25058,11 +25068,29 @@ fn browser_sd_card(fonts: Fonts) -> Result<Player, String> {
         // OpenCard: the stand-in is opened here, not asked of the stick.
         b.take_actions();
         b.library().set_card(Some(card));
+        b.library().set_card_saves(saving);
         b.set_card(mpfree_browser_ui::CardState::Open {
             about: "exFAT, 63.9 GB".into(),
             dirty: false,
         });
-        select(b, "Rhodes chord.wav");
+        if saving {
+            // Open for saving (the SD card plan's screen 3a): a sound
+            // copied from the card's Breaks and pasted in its MPFree
+            // folder's Samples.
+            into(b, "Breaks");
+            select(b, "Kick 01.wav");
+            b.input(mpfree_browser_ui::Input::Button(
+                mpfree_browser_ui::Button::Copy,
+            ));
+            b.back();
+            into(b, mpfree_library::CARD_FOLDER);
+            into(b, "Samples");
+            b.input(mpfree_browser_ui::Input::Button(
+                mpfree_browser_ui::Button::Paste,
+            ));
+        } else {
+            select(b, "Rhodes chord.wav");
+        }
         p.step_browser();
         p.take_actions();
         Ok(p)
@@ -25283,7 +25311,7 @@ fn place_hint(b: &mpfree_browser_ui::Browser) -> Option<&'static str> {
     } else if b.sets_shown() {
         Some(mpfree_browser_ui::SETS_HINT)
     } else {
-        None
+        b.card_hint()
     }
 }
 
@@ -29151,9 +29179,14 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         Err(e) => eprintln!("browser: not drawn ({e})"),
     }
     // The browser's SD card place, a stand-in card open read only.
-    match browser_sd_card(fonts()) {
+    match browser_sd_card(fonts(), false) {
         Ok(card) => out.push(("browser-sd-card", card)),
         Err(e) => eprintln!("browser-sd-card: not drawn ({e})"),
+    }
+    // The card open for saving: a sound pasted in its MPFree folder.
+    match browser_sd_card(fonts(), true) {
+        Ok(card) => out.push(("browser-sd-card-saving", card)),
+        Err(e) => eprintln!("browser-sd-card-saving: not drawn ({e})"),
     }
     // A MIDI file on the SD card picked (step 3 of the phrases, board F):
     // Make a phrase beside Load and Copy; then its sheet over the Selected

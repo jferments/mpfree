@@ -78,6 +78,33 @@ pub fn fill_card(lib: &Library, at: &Path) -> Result<std::path::PathBuf, String>
     Ok(card.root().join(Place::Samples.folder()))
 }
 
+/// The card's own `MPFree` folder on a stand-in card [`fill_card`] made at
+/// `at` (as the write window leaves it, with a few sounds saved there):
+/// `MPFree / Samples` holding Field recordings, Bass stab, Kick 03, Snare
+/// room and Vox chop 2.
+pub fn fill_card_folder(lib: &Library, at: &Path) -> Result<(), String> {
+    let card = Library::at(at).map_err(|e| e.to_string())?;
+    let e = |e: std::io::Error| e.to_string();
+    let top = Loc::top(Place::Samples);
+    let own = card
+        .new_folder_unsynced(&top, mpfree_library::CARD_FOLDER)
+        .map_err(e)?;
+    let samples = card.new_folder_unsynced(&own, "Samples").map_err(e)?;
+    card.new_folder_unsynced(&samples, "Field recordings")
+        .map_err(e)?;
+    for (from, name) in [
+        ("Loops/Bass loop A.wav", "Bass stab.wav"),
+        ("Drums/Kick 02.wav", "Kick 03.wav"),
+        ("Drums/Snare tight.wav", "Snare room.wav"),
+        ("Drums/Rim.wav", "Vox chop 2.wav"),
+    ] {
+        let bytes = std::fs::read(lib.root().join("Samples").join(from))
+            .map_err(|err| format!("{from}: {err}"))?;
+        card.write_new_unsynced(&samples, name, &bytes).map_err(e)?;
+    }
+    Ok(())
+}
+
 pub fn fill(data: &Path) -> Result<Library, String> {
     let lib = Library::at(data).map_err(|e| e.to_string())?;
     let e = |e: std::io::Error| e.to_string();
@@ -202,6 +229,14 @@ pub fn select(b: &mut Browser, name: &str) {
     }
 }
 
+/// Opens the folder called `name` with a tap on its row (one tap opens a
+/// folder, picked or not).
+pub fn into(b: &mut Browser, name: &str) {
+    if let Some(i) = b.screen().rows.iter().position(|r| r.name == name) {
+        b.input(Input::Row(i));
+    }
+}
+
 /// Selects the row called `name` and opens it.
 pub fn open(b: &mut Browser, name: &str) {
     select(b, name);
@@ -250,6 +285,9 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         b.set_set_rows(list, songs);
         setup(&mut b);
         let _ = b.take_actions();
+        if let (Some(h), Some(l)) = (b.card_hint(), u.get_mut::<Label>("hint")) {
+            l.text = h.to_string();
+        }
         crate::show(&mut u, &b);
         out.push(Sample { name, about, ui: u });
         Ok(())
@@ -577,6 +615,58 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             ));
         },
     )?;
+    // Open for saving (the SD card plan's B3, screens 3a to 3c): the card's
+    // MPFree folder changes, nothing else on it does.
+    fill_card_folder(&lib, &data.join("sd-card-stand-in"))?;
+    let saving = |b: &mut Browser| {
+        b.set_pad_target(Some("A5".into()));
+        b.go_source(source("SD card"));
+        b.library().set_card(Some(card.clone()));
+        b.library().set_card_saves(true);
+        b.set_card(CardState::Open {
+            about: "exFAT, 63.9 GB".into(),
+            dirty: false,
+        });
+    };
+    shot(
+        "29-sd-card-saving",
+        "Inside the card's MPFree folder, the card open for saving: Paste and New folder at the top, Rename, Copy, Cut and Delete for the sound; a sound copied from the card's Breaks pasted there, said in the card's words",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            into(b, "Breaks");
+            select(b, "Kick 01.wav");
+            b.input(Input::Button(Button::Copy));
+            b.back();
+            into(b, mpfree_library::CARD_FOLDER);
+            into(b, "Samples");
+            b.input(Input::Button(Button::Paste));
+        },
+    )?;
+    shot(
+        "30-sd-card-elsewhere",
+        "Elsewhere on a card open for saving: look, load, copy at the top; Rename, Cut and Delete faint, and a tap on one says only the card's MPFree folder changes",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            into(b, "Breaks");
+            select(b, "Break 92 bpm.wav");
+            b.input(Input::Button(Button::Rename));
+        },
+    )?;
+    shot(
+        "31-sd-card-delete-for-good",
+        "Delete in the card's MPFree folder asks first: the card has no Trash, so it goes for good",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            into(b, mpfree_library::CARD_FOLDER);
+            into(b, "Samples");
+            select(b, "Kick 03.wav");
+            b.erase();
+        },
+    )?;
+    lib.set_card_saves(false);
     lib.set_card(None);
     Ok(out)
 }

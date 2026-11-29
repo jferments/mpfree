@@ -49,6 +49,9 @@ pub enum Job {
         to: Loc,
     },
     Delete(Loc),
+    /// A file or folder in the SD card's MPFree folder, deleted for good
+    /// ([`Library::delete_for_good`]: the card has no Trash).
+    DeleteForGood(Loc),
     /// Each entry's size and time in a folder [`Library::list`] listed
     /// without them, at most this many.
     Sizes(Loc, usize),
@@ -162,6 +165,8 @@ pub enum Outcome {
     /// A file or folder made, renamed, copied, moved or restored: where it is now.
     At(Loc),
     Deleted(TrashItem),
+    /// Deleted for good from the SD card: what it was.
+    DeletedForGood(Loc),
     Trash(Vec<TrashItem>),
     Read(Loc, Vec<u8>),
     /// A project saved, here, and how ([`crate::Saved`]: its id, and
@@ -309,6 +314,10 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
         Job::Copy { from, to } => Outcome::At(lib.copy(&from, &to)?),
         Job::Move { from, to } => Outcome::At(lib.move_to(&from, &to)?),
         Job::Delete(l) => Outcome::Deleted(lib.delete(&l)?),
+        Job::DeleteForGood(l) => {
+            lib.delete_for_good(&l)?;
+            Outcome::DeletedForGood(l)
+        }
         Job::Sizes(l, max) => Outcome::Sizes(l.clone(), lib.sizes(&l, max)?),
         Job::SaveKit {
             folder,

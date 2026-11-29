@@ -2169,6 +2169,173 @@ fn the_sd_card_opens_when_its_place_shows_and_is_read_like_a_place() {
     assert_eq!(tree(&card), before, "nothing on the card changed");
 }
 
+/// The SD card plan's B3 (screens 3a to 3c): open for saving, the card's
+/// MPFree folder takes Paste, New folder, Rename, Cut and Delete (for
+/// good, asked first); elsewhere on the card things are only looked at,
+/// loaded and copied, and the MPFree folder itself stays as it is.
+#[test]
+fn an_sd_card_open_for_saving_changes_only_inside_its_mpfree_folder() {
+    let (mut b, lib) = browser();
+    let card = card_beside(&lib);
+    std::fs::create_dir_all(card.join("MPFree/Samples")).unwrap();
+    let elsewhere = |card: &std::path::Path| {
+        tree(card)
+            .into_iter()
+            .filter(|(p, _)| !p.starts_with(card.join("MPFree")))
+            .collect::<Vec<_>>()
+    };
+    let before = elsewhere(&card);
+    b.go_source(src("SD card"));
+    assert_eq!(b.take_actions(), [BrowseAction::OpenCard]);
+    assert_eq!(b.screen().detail.kind, "Opening the SD card, read only…");
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+    });
+    let s = b.screen();
+    assert_eq!(names(&b), ["Breaks", "MPFree", "Rhodes chord.wav"]);
+    assert_eq!(
+        s.path,
+        "SD card \u{b7} exFAT, 63.9 GB \u{b7} saves go in MPFree"
+    );
+    assert_eq!(s.list_buttons, [Button::EjectCard]);
+    assert_eq!(s.path_note, None);
+    // The MPFree folder itself: Rename, Cut and Delete faint, and a tap
+    // says why.
+    select(&mut b, "MPFree");
+    let d = b.screen().detail;
+    assert!(!d.off.is_empty());
+    assert!(d
+        .off
+        .iter()
+        .all(|o| matches!(o, Button::Rename | Button::Cut | Button::Delete)));
+    b.erase();
+    let s = b.screen();
+    assert_eq!(s.modal, Modal::None);
+    assert_eq!(
+        s.status.unwrap().0,
+        "The card's MPFree folder stays as it is: what's in it can change."
+    );
+    // Elsewhere on the card (screen 3b): look, load and copy only.
+    select(&mut b, "Breaks");
+    b.enter();
+    let s = b.screen();
+    assert_eq!(s.path, "SD card / Breaks");
+    assert_eq!(s.path_note.as_deref(), Some("look, load, copy"));
+    assert!(s.list_buttons.is_empty());
+    select(&mut b, "Amen.wav");
+    let d = b.screen().detail;
+    assert_eq!(d.off, [Button::Rename, Button::Cut, Button::Delete]);
+    assert!(d.buttons.contains(&Button::Copy) && d.buttons.contains(&Button::Load));
+    for what in [Button::Rename, Button::Cut, Button::Delete] {
+        b.input(Input::Button(what));
+        let s = b.screen();
+        assert_eq!(s.modal, Modal::None, "{what:?}");
+        assert!(s.clipboard.is_none(), "{what:?}");
+        assert_eq!(
+            s.status.unwrap().0,
+            "Only the card's MPFree folder can be changed. Copy puts \u{201c}Amen.wav\u{201d} in your library or in MPFree.",
+            "{what:?}"
+        );
+    }
+    b.input(Input::Button(Button::Copy));
+    // Inside MPFree (screen 3a): Paste and New folder, and Paste says
+    // where it went in the card's words.
+    b.back();
+    select(&mut b, "MPFree");
+    b.enter();
+    select(&mut b, "Samples");
+    b.enter();
+    let s = b.screen();
+    assert_eq!(s.path, "SD card / MPFree / Samples");
+    assert_eq!(s.path_note, None);
+    assert_eq!(s.list_buttons, [Button::Paste, Button::NewFolder]);
+    b.input(Input::Button(Button::Paste));
+    assert_eq!(names(&b), ["Amen.wav"]);
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Pasted \u{201c}Amen.wav\u{201d} into the card's MPFree / Samples."
+    );
+    assert_eq!(
+        std::fs::read(card.join("MPFree/Samples/Amen.wav")).unwrap(),
+        std::fs::read(card.join("Breaks/Amen.wav")).unwrap()
+    );
+    // Renamed, and a folder made there.
+    select(&mut b, "Amen.wav");
+    assert!(b.screen().detail.off.is_empty());
+    b.input(Input::Button(Button::Rename));
+    for _ in 0.."Amen.wav".len() {
+        b.input(Input::Key(Key::Backspace));
+    }
+    for c in "Break.wav".chars() {
+        b.input(Input::Key(Key::Char(c)));
+    }
+    b.input(Input::Key(Key::Done));
+    assert_eq!(names(&b), ["Break.wav"]);
+    b.input(Input::Button(Button::NewFolder));
+    b.input(Input::Key(Key::Done));
+    assert_eq!(names(&b), ["New folder", "Break.wav"]);
+    assert!(card.join("MPFree/Samples/New folder").is_dir());
+    // A library sound cut and pasted onto the card: copied there whole,
+    // then the library's own goes to the Trash.
+    b.go_source(src("Samples"));
+    select(&mut b, "Rhodes chord.wav");
+    b.input(Input::Button(Button::Cut));
+    b.go_source(src("SD card"));
+    select(&mut b, "MPFree");
+    b.enter();
+    select(&mut b, "Samples");
+    b.enter();
+    assert_eq!(b.screen().path, "SD card / MPFree / Samples");
+    b.input(Input::Button(Button::Paste));
+    assert_eq!(names(&b), ["New folder", "Break.wav", "Rhodes chord.wav"]);
+    assert!(card.join("MPFree/Samples/Rhodes chord.wav").is_file());
+    assert!(!lib.root().join("Samples/Rhodes chord.wav").exists());
+    assert!(lib
+        .trash()
+        .unwrap()
+        .iter()
+        .any(|t| t.name == "Rhodes chord.wav"));
+    // Delete there is for good, and asks first (screen 3c).
+    select(&mut b, "Break.wav");
+    b.erase();
+    match &b.screen().modal {
+        Modal::Confirm { text, .. } => {
+            assert_eq!(text, "Delete \u{201c}Break.wav\u{201d} for good?")
+        }
+        m => panic!("{m:?}"),
+    }
+    b.input(Input::ConfirmNo);
+    assert!(card.join("MPFree/Samples/Break.wav").is_file());
+    b.erase();
+    b.input(Input::ConfirmYes);
+    assert_eq!(names(&b), ["New folder", "Rhodes chord.wav"]);
+    assert!(!card.join("MPFree/Samples/Break.wav").exists());
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Deleted Break.wav from the SD card for good"
+    );
+    assert!(
+        lib.trash().unwrap().iter().all(|t| t.name != "Break.wav"),
+        "the card has no Trash"
+    );
+    // Read only again (the card reopened without its window): nothing
+    // changes, and it says so.
+    lib.set_card_saves(false);
+    b.refresh();
+    let s = b.screen();
+    assert_eq!(s.list_buttons, [Button::EjectCard]);
+    assert_eq!(s.path_note, None);
+    select(&mut b, "Rhodes chord.wav");
+    assert!(!b.screen().detail.buttons.contains(&Button::Rename));
+    b.erase();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.screen().status.unwrap().0.contains("read only"));
+    assert_eq!(elsewhere(&card), before, "nothing else on the card changed");
+}
+
 #[test]
 fn a_card_that_doesnt_open_says_why_and_a_tap_tries_again() {
     let (mut b, _lib) = browser();

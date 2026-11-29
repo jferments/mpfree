@@ -25,10 +25,17 @@
 //!   can be put back ([`Library::restore`]) until the Trash is emptied.
 //! - **Off the UI and audio threads:** [`Worker`] runs every operation on
 //!   one thread named `mpfree-library` and hands back what happened.
-//! - **The SD card is read only** ([`Place::Card`]): while the pad player
-//!   has the card open ([`Library::set_card`]), its folders are listed and
-//!   its files read and copied out like a place's, and nothing on it is
-//!   ever written, renamed, moved or deleted.
+//! - **On the SD card only its `MPFree` folder changes** ([`Place::Card`]):
+//!   while the pad player has the card open ([`Library::set_card`]), its
+//!   folders are listed and its files read and copied out like a place's.
+//!   Only while it is open for saving ([`Library::set_card_saves`]: the
+//!   write window, the SD card plan's B3) can anything inside its
+//!   [`CARD_FOLDER`] be made, copied in, renamed, moved or deleted, and
+//!   never that folder itself or anything else on the card. The card has
+//!   no Trash: a delete there is for good ([`Library::delete_for_good`],
+//!   asked first), and a move there is a copy, synced, then the original
+//!   deleted ([`Library::move_to`]), until Akai's kernel's exFAT move is
+//!   checked.
 
 #![forbid(unsafe_code)]
 
@@ -80,6 +87,9 @@ pub const MAX_SEARCH_FOLDERS: usize = 4000;
 pub const MAX_SEARCH_DEPTH: usize = 16;
 /// A project folder holds this file (written by `mpfree-project`).
 pub const PROJECT_FILE: &str = "project.txt";
+/// The SD card's own folder, at its top: the one place on it that changes
+/// (the write window's writable folder, the SD card plan's layout A).
+pub const CARD_FOLDER: &str = "MPFree";
 
 /// The library's top-level places.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,8 +107,10 @@ pub enum Place {
     Recordings,
     Trash,
     /// The SD card, while it is open (the hardware page's step S1: the
-    /// card mounted read only). Not in `library/`: [`Library::set_card`]
-    /// gives its folder, and it is never written.
+    /// card mounted read only, and since S2b's write window, its
+    /// [`CARD_FOLDER`] writable). Not in `library/`:
+    /// [`Library::set_card`] gives its folder, and only its `MPFree`
+    /// folder is ever written, while [`Library::set_card_saves`] says so.
     Card,
 }
 
@@ -389,8 +401,10 @@ fn is_real_dir(p: &Path) -> bool {
 pub struct Library {
     root: PathBuf,
     /// The SD card's folder while it is open, shared by every clone (the
-    /// worker's and the browser's).
+    /// worker's and the browser's), and whether its [`CARD_FOLDER`] is
+    /// writable (open for saving).
     card: Arc<RwLock<Option<PathBuf>>>,
+    card_saves: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Folders the computers a card has been in leave at its top, never the
@@ -413,6 +427,7 @@ impl Library {
         let lib = Library {
             root,
             card: Arc::default(),
+            card_saves: Arc::default(),
         };
         for p in Place::ALL.into_iter().chain([Place::Trash]) {
             Self::ensure_dir(&lib.root.join(p.folder()))?;
@@ -447,12 +462,36 @@ impl Library {
     /// only: the card is mounted so), or `None` once it is closed. Every
     /// clone of this library sees it.
     pub fn set_card(&self, folder: Option<PathBuf>) {
+        if folder.is_none() {
+            self.set_card_saves(false);
+        }
         *self.card.write().unwrap_or_else(|e| e.into_inner()) = folder;
     }
 
     /// The SD card's folder, while it is open.
     pub fn card(&self) -> Option<PathBuf> {
         self.card.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether the card's [`CARD_FOLDER`] can be changed: the card is open
+    /// for saving (the write window, with that folder writable). Off at
+    /// first, and whenever the card closes. Every clone sees it.
+    pub fn set_card_saves(&self, on: bool) {
+        self.card_saves.store(on, Ordering::Release);
+    }
+
+    /// The card is open for saving ([`Library::set_card_saves`]).
+    pub fn card_saves(&self) -> bool {
+        self.card_saves.load(Ordering::Acquire) && self.card().is_some()
+    }
+
+    /// Whether `loc` can change: anywhere in the library's places but the
+    /// Trash, and on the SD card only inside its [`CARD_FOLDER`] while
+    /// the card is open for saving (the folder itself included, as a
+    /// place to put things in, though it is never renamed, moved or
+    /// deleted).
+    pub fn can_change(&self, loc: &Loc) -> bool {
+        self.check_writable(loc).is_ok()
     }
 
     /// The path of `loc`. Every folder on the way must be a real folder;
@@ -750,6 +789,8 @@ impl Library {
     /// a move, never lose the file). Fails if `name` is taken there; never
     /// moves a folder or a link.
     pub fn move_file_unsynced(&self, from: &Loc, folder: &Loc, name: &str) -> io::Result<Loc> {
+        Self::check_on_stick(from)?;
+        Self::check_on_stick(folder)?;
         self.check_writable(from)?;
         self.check_writable(folder)?;
         let (src, m) = self.existing(from)?;
@@ -771,6 +812,8 @@ impl Library {
     /// (new files are written whole and renamed in), so a change through
     /// one name never shows through the other.
     pub fn link_file_unsynced(&self, from: &Loc, folder: &Loc, name: &str) -> io::Result<Loc> {
+        Self::check_on_stick(from)?;
+        Self::check_on_stick(folder)?;
         self.check_writable(from)?;
         self.check_writable(folder)?;
         let (src, m) = self.existing(from)?;
@@ -783,6 +826,17 @@ impl Library {
         let (dst, loc) = self.new_slot(folder, name)?;
         fs::hard_link(&src, &dst)?;
         Ok(loc)
+    }
+
+    /// The first-start setup's own moves and links are the stick's alone.
+    fn check_on_stick(loc: &Loc) -> io::Result<()> {
+        if loc.place == Place::Card {
+            return Err(err(
+                io::ErrorKind::PermissionDenied,
+                "not on the SD card".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// The path and place of a new item `name` in the existing folder
@@ -851,9 +905,22 @@ impl Library {
         r.map(|_| loc)
     }
 
+    /// The card's [`CARD_FOLDER`] itself: changed only by what is put in
+    /// it, never renamed, moved or deleted.
+    fn check_not_card_folder(loc: &Loc) -> io::Result<()> {
+        if loc.place == Place::Card && loc.names.len() == 1 {
+            return Err(err(
+                io::ErrorKind::PermissionDenied,
+                "the card's MPFree folder itself stays as it is".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Renames a file or folder in place. Fails if the new name is taken.
     pub fn rename(&self, loc: &Loc, new_name: &str) -> io::Result<Loc> {
         self.check_writable(loc)?;
+        Self::check_not_card_folder(loc)?;
         if loc.is_top() {
             return Err(err(
                 io::ErrorKind::InvalidInput,
@@ -928,14 +995,40 @@ impl Library {
     }
 
     /// Moves a file or folder into `folder` (same name, or ` 2` ...).
+    ///
+    /// On or off the SD card (the SD card plan's B3), nothing is moved by
+    /// a rename until Akai's kernel's exFAT move is checked: it is copied
+    /// whole into `folder` ([`Library::copy`]: synced), and only then does
+    /// the original go: for good from the card ([`Library::delete_for_good`]),
+    /// into the Trash from the stick ([`Library::delete`]), so a cut at any
+    /// point leaves it in one place or both, never in neither.
     pub fn move_to(&self, from: &Loc, folder: &Loc) -> io::Result<Loc> {
         self.check_writable(from)?;
         self.check_writable(folder)?;
+        Self::check_not_card_folder(from)?;
         if from.is_top() {
             return Err(err(
                 io::ErrorKind::InvalidInput,
                 "a place cannot be moved".into(),
             ));
+        }
+        if from.place == Place::Card || folder.place == Place::Card {
+            if from.contains(folder) {
+                return Err(err(
+                    io::ErrorKind::InvalidInput,
+                    "a folder cannot be moved into itself".into(),
+                ));
+            }
+            if from.parent().as_ref() == Some(folder) {
+                return Ok(from.clone());
+            }
+            let to = self.copy(from, folder)?;
+            if from.place == Place::Card {
+                self.delete_for_good(from)?;
+            } else {
+                self.delete(from)?;
+            }
+            return Ok(to);
         }
         if from.contains(folder) {
             return Err(err(
@@ -961,9 +1054,41 @@ impl Library {
         Ok(loc)
     }
 
+    /// Deletes a file or folder inside the SD card's [`CARD_FOLDER`] for
+    /// good (the card has no Trash; the browser asks first): a file goes,
+    /// or a folder and everything in it, links themselves and never what
+    /// they point to; then its folder is synced. Nothing else is deleted
+    /// so: not on the stick, not the card's `MPFree` folder itself, and
+    /// nothing elsewhere on the card.
+    pub fn delete_for_good(&self, loc: &Loc) -> io::Result<()> {
+        if loc.place != Place::Card {
+            return Err(err(
+                io::ErrorKind::PermissionDenied,
+                "only things on the SD card are deleted for good: the library's go to the Trash"
+                    .into(),
+            ));
+        }
+        self.check_writable(loc)?;
+        Self::check_not_card_folder(loc)?;
+        let (p, m) = self.existing(loc)?;
+        if m.is_dir() {
+            remove_tree(&p, 0)?;
+        } else {
+            fs::remove_file(&p)?;
+        }
+        sync_dir(p.parent().expect("has parent"))
+    }
+
     /// Moves a file or folder to the Trash, with a note of where it was.
+    /// Not on the SD card, which has no Trash: [`Library::delete_for_good`].
     pub fn delete(&self, loc: &Loc) -> io::Result<TrashItem> {
         self.check_writable(loc)?;
+        if loc.place == Place::Card {
+            return Err(err(
+                io::ErrorKind::PermissionDenied,
+                "the SD card has no Trash: what goes from it goes for good".into(),
+            ));
+        }
         if loc.is_top() {
             return Err(err(
                 io::ErrorKind::InvalidInput,
@@ -1168,10 +1293,19 @@ impl Library {
 
     fn check_writable(&self, loc: &Loc) -> io::Result<()> {
         if loc.place == Place::Card {
-            return Err(err(
-                io::ErrorKind::PermissionDenied,
-                "the SD card is read only: copy from it into the library to change it".into(),
-            ));
+            if loc.names.first().map(String::as_str) != Some(CARD_FOLDER) {
+                return Err(err(
+                    io::ErrorKind::PermissionDenied,
+                    "only the card's MPFree folder can be changed: copy from it into the library or into MPFree".into(),
+                ));
+            }
+            if !self.card_saves() {
+                return Err(err(
+                    io::ErrorKind::PermissionDenied,
+                    "the SD card is read only now: MPFree saves on it once it opens for saving"
+                        .into(),
+                ));
+            }
         }
         if loc.place == Place::Trash {
             return Err(err(
@@ -1265,6 +1399,28 @@ fn copy_tree(src: &Path, dst: &Path, depth: usize) -> io::Result<()> {
         }
     }
     sync_dir(dst)
+}
+
+/// Removes a folder on the SD card and everything in it: files, links
+/// (the link, never what it names) and folders, deepest first. Never
+/// follows a link into another folder.
+fn remove_tree(p: &Path, depth: usize) -> io::Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(err(
+            io::ErrorKind::InvalidInput,
+            "folders too deep to delete".into(),
+        ));
+    }
+    for e in fs::read_dir(p)? {
+        let e = e?;
+        let path = e.path();
+        if e.file_type()?.is_dir() {
+            remove_tree(&path, depth + 1)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+    fs::remove_dir(p)
 }
 
 fn tree_bytes(p: &Path, depth: usize) -> u64 {
@@ -1364,7 +1520,9 @@ pub(crate) mod tests {
             let e = r.expect_err(what);
             assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{what}: {e}");
             assert!(
-                e.to_string().contains("SD card is read only"),
+                ["only the card's MPFree folder", "not on the SD card"]
+                    .iter()
+                    .any(|w| e.to_string().contains(w)),
                 "{what}: {e}"
             );
         };
@@ -1421,6 +1579,163 @@ pub(crate) mod tests {
         assert_eq!(
             other.read(&brk, 100).unwrap_err().kind(),
             io::ErrorKind::NotFound
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The SD card plan's B3: inside the card's MPFree folder, while the
+    /// card is open for saving, things are made, copied in, renamed,
+    /// moved (copied, then the original gone) and deleted for good; the
+    /// folder itself and everything else on the card stay as they are,
+    /// and nothing changes while the card is read only.
+    #[test]
+    fn only_the_cards_mpfree_folder_changes_and_only_while_it_is_open_for_saving() {
+        let d = temp();
+        let lib = Library::at(&d).unwrap();
+        let card = d.join("card");
+        fs::create_dir_all(card.join("MPFree/Samples")).unwrap();
+        fs::create_dir_all(card.join("MPFree/.work/audiotracks")).unwrap();
+        fs::create_dir_all(card.join("Breaks")).unwrap();
+        fs::write(card.join("MPFree/Samples/Kick 03.wav"), b"kick").unwrap();
+        fs::write(card.join("MPFree/.work/audiotracks/take.wav"), b"take").unwrap();
+        fs::write(card.join("Breaks/Amen.wav"), b"amen").unwrap();
+        let top = Loc::top(Place::Card);
+        let mpfree = top.join(CARD_FOLDER).unwrap();
+        let samples = mpfree.join("Samples").unwrap();
+        let kick = samples.join("Kick 03.wav").unwrap();
+        let amen = top.join("Breaks").unwrap().join("Amen.wav").unwrap();
+        let mine = lib
+            .write_new(&Loc::top(Place::Samples), "Mine.wav", b"mine")
+            .unwrap();
+        let denied = |r: io::Result<()>, words: &str, what: &str| {
+            let e = r.expect_err(what);
+            assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{what}: {e}");
+            assert!(e.to_string().contains(words), "{what}: {e}");
+        };
+        // Open read only (not for saving): nothing in MPFree changes.
+        lib.set_card(Some(card.clone()));
+        assert!(!lib.card_saves() && !lib.can_change(&samples));
+        let before = tree(&card);
+        denied(
+            lib.new_folder(&samples, "New").map(drop),
+            "read only now",
+            "new folder",
+        );
+        denied(
+            lib.copy(&mine, &samples).map(drop),
+            "read only now",
+            "copy in",
+        );
+        denied(lib.delete_for_good(&kick), "read only now", "delete");
+        assert_eq!(tree(&card), before);
+        // Open for saving: every clone sees it.
+        let other = lib.clone();
+        lib.set_card_saves(true);
+        assert!(other.card_saves());
+        assert!(lib.can_change(&mpfree) && lib.can_change(&kick));
+        assert!(!lib.can_change(&top) && !lib.can_change(&amen));
+        let folder = lib.new_folder(&samples, "Field recordings").unwrap();
+        assert!(card.join("MPFree/Samples/Field recordings").is_dir());
+        let pasted = lib.copy(&mine, &samples).unwrap();
+        assert_eq!(lib.read(&pasted, 100).unwrap(), b"mine");
+        let from_card = lib.copy(&amen, &mpfree).unwrap();
+        assert_eq!(lib.read(&from_card, 100).unwrap(), b"amen");
+        let renamed = lib.rename(&pasted, "Mine 2.wav").unwrap();
+        assert!(card.join("MPFree/Samples/Mine 2.wav").is_file());
+        lib.write_new(&mpfree, "Kit.txt", b"kit").unwrap();
+        // A move on the card is a copy, then the original goes for good.
+        let moved = lib.move_to(&renamed, &folder).unwrap();
+        assert_eq!(lib.read(&moved, 100).unwrap(), b"mine");
+        assert!(!card.join("MPFree/Samples/Mine 2.wav").exists());
+        // Out to the stick: copied, and gone from the card.
+        let out = lib.move_to(&moved, &Loc::top(Place::Recordings)).unwrap();
+        assert_eq!(out.place, Place::Recordings);
+        assert!(!card
+            .join("MPFree/Samples/Field recordings/Mine 2.wav")
+            .exists());
+        // In from the stick: copied, and the stick's original into the
+        // Trash, where it can be put back.
+        let trash_before = lib.trash().unwrap().len();
+        let came = lib.move_to(&out, &samples).unwrap();
+        assert_eq!(came.place, Place::Card);
+        assert!(!lib.exists(&out));
+        assert_eq!(lib.trash().unwrap().len(), trash_before + 1);
+        // No Trash on the card: Delete refuses, for good removes.
+        denied(
+            lib.delete(&kick).map(drop),
+            "no Trash",
+            "delete into a Trash",
+        );
+        lib.delete_for_good(&kick).unwrap();
+        assert!(!card.join("MPFree/Samples/Kick 03.wav").exists());
+        // A folder goes whole; a link in it goes, never what it names.
+        std::os::unix::fs::symlink(
+            d.join("library"),
+            card.join("MPFree/Samples/Field recordings/lib"),
+        )
+        .unwrap();
+        fs::write(card.join("MPFree/Samples/Field recordings/a.wav"), b"a").unwrap();
+        lib.delete_for_good(&folder).unwrap();
+        assert!(!card.join("MPFree/Samples/Field recordings").exists());
+        assert!(
+            d.join("library/Samples/Mine.wav").is_file(),
+            "what the link names is untouched"
+        );
+        // The MPFree folder itself, and everything outside it, stay.
+        let stays = "MPFree folder itself";
+        denied(
+            lib.rename(&mpfree, "Other").map(drop),
+            stays,
+            "rename MPFree",
+        );
+        denied(lib.delete_for_good(&mpfree), stays, "delete MPFree");
+        denied(
+            lib.move_to(&mpfree, &Loc::top(Place::Samples)).map(drop),
+            stays,
+            "move MPFree",
+        );
+        let outside = "only the card's MPFree folder";
+        denied(
+            lib.write_new(&top, "y.wav", b"y").map(drop),
+            outside,
+            "write at the top",
+        );
+        denied(
+            lib.rename(&amen, "B.wav").map(drop),
+            outside,
+            "rename outside",
+        );
+        denied(lib.delete_for_good(&amen), outside, "delete outside");
+        denied(
+            lib.move_to(&amen, &mpfree).map(drop),
+            outside,
+            "move from outside",
+        );
+        denied(
+            lib.new_folder(&top, "New").map(drop),
+            outside,
+            "new folder at the top",
+        );
+        // MPFree's own hidden files are never named.
+        assert!(mpfree.join(".work").is_err());
+        assert!(card.join("MPFree/.work/audiotracks/take.wav").is_file());
+        // Never on the stick: its deletes go to the Trash.
+        denied(lib.delete_for_good(&mine), "Trash", "for good on the stick");
+        denied(
+            lib.link_file_unsynced(&from_card, &Loc::top(Place::Samples), "b.wav")
+                .map(drop),
+            "not on the SD card",
+            "the setup's links",
+        );
+        // Closed: read only again, also once it opens again.
+        lib.set_card(None);
+        assert!(!other.card_saves());
+        lib.set_card(Some(card.clone()));
+        assert!(!lib.card_saves());
+        denied(
+            lib.new_folder(&samples, "New").map(drop),
+            "read only now",
+            "reopened",
         );
         fs::remove_dir_all(&d).unwrap();
     }
