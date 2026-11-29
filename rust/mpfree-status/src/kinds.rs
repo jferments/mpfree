@@ -17,8 +17,8 @@
 //! `docs/dev/design/disk-streaming.md` says why each has its level), and
 //! phase 3's MIDI clock and plugin kinds (`docs/dev/design/status.md`).
 //! The MPC's temperature and clock kinds wait for lines measured on the
-//! MPC. The kernel's stick and memory errors (the app's kernel.rs) follow
-//! phase 3. The words are drafts; any can change.
+//! MPC. The kernel's stick, SD card and memory errors (the app's
+//! kernel_log.rs) follow phase 3. The words are drafts; any can change.
 
 use crate::{Action, Kind, Level, Shape, System};
 
@@ -345,6 +345,42 @@ pub static STICK_FILES_ERROR: Kind = Kind {
     hides: &[],
 };
 
+/// The kernel couldn't read or write the SD card while it was open (the
+/// SD card plan's B4b, screen 8d; kernel_log.rs: the stick's messages on
+/// the open card's `mmcblk` disk, with the card still in a few seconds
+/// later). MPFree opens it read-only until it is checked, and takes record
+/// on the stick.
+pub static CARD_ERRORS: Kind = Kind {
+    id: "storage/card-errors",
+    system: System::Storage,
+    level: Level::Fail,
+    shape: Shape::Happens,
+    short: "SD card errors",
+    title: "The SD card had read and write errors",
+    what: "The MPC couldn't read or write part of the SD card, so something on it may be missing.",
+    to_try: "Save the project to the USB stick, then check the card.",
+    action: None,
+    manual: "the-sd-card-had-read-and-write-errors",
+    hides: &[],
+};
+
+/// The SD card's file system reported an error while it was open
+/// (kernel_log.rs: "exFAT-fs (mmcblk1p1): error, …"). As
+/// [`CARD_ERRORS`], it opens read-only until it is checked.
+pub static CARD_FILES_ERROR: Kind = Kind {
+    id: "storage/card-files-error",
+    system: System::Storage,
+    level: Level::Fail,
+    shape: Shape::Happens,
+    short: "Card files error",
+    title: "The SD card's files have an error",
+    what: "The MPC found a mistake in how the SD card keeps its files, so a file on it may be damaged or missing.",
+    to_try: "Save the project to the USB stick, then check the card.",
+    action: None,
+    manual: "the-sd-cards-files-have-an-error",
+    hides: &[],
+};
+
 /// The store's or the library's save failed ("not saved: ...").
 pub static SAVE_FAILED: Kind = Kind {
     id: "storage/save-failed",
@@ -455,6 +491,24 @@ pub static CARD_NEARLY_FULL: Kind = Kind {
     to_try: "Remove takes you don't need from the card's MPFree folder, or put in a card with more room.",
     action: None,
     manual: "the-sd-card-is-nearly-full",
+    hides: &[],
+};
+
+/// More tracks are armed to record on the SD card than its Test SD card
+/// kept up with recording while as many played (the SD card plan's B4c,
+/// screen 8e): said before recording starts, while they are armed.
+pub static CARD_TOO_MANY_ARMED: Kind = Kind {
+    id: "storage/card-too-many-armed",
+    system: System::Storage,
+    level: Level::Warn,
+    shape: Shape::Lasts,
+    short: "Too many armed",
+    title: "More tracks are armed than the SD card kept up with",
+    what:
+        "Its test kept up with fewer tracks recording at once, so a take may fall behind and stop.",
+    to_try: "Arm fewer tracks, or eject the card so takes record on the USB stick.",
+    action: None,
+    manual: "more-tracks-are-armed-than-the-sd-card-kept-up-with",
     hides: &[],
 };
 
@@ -795,6 +849,8 @@ pub static ALL: &[&Kind] = &[
     &STICK_FELL_BEHIND,
     &STICK_ERRORS,
     &STICK_FILES_ERROR,
+    &CARD_ERRORS,
+    &CARD_FILES_ERROR,
     &SAVE_FAILED,
     &RECORDING_MAY_STOP,
     &NOT_SAVED_YET,
@@ -802,6 +858,7 @@ pub static ALL: &[&Kind] = &[
     &CARD_OUT,
     &STICK_NEARLY_FULL,
     &CARD_NEARLY_FULL,
+    &CARD_TOO_MANY_ARMED,
     &TAKE_DAMAGED,
     &TAKE_RECOVERED,
     &NO_SESSION,
@@ -958,6 +1015,7 @@ mod tests {
             &STREAMING_AT_LIMIT,
             &STICK_NEARLY_FULL,
             &CARD_NEARLY_FULL,
+            &CARD_TOO_MANY_ARMED,
             &CARD_OUT,
             &CLOCK_STOPPED,
             &MPC_HOT,
@@ -978,6 +1036,8 @@ mod tests {
             &PLUGIN_STOPPED,
             &STICK_ERRORS,
             &STICK_FILES_ERROR,
+            &CARD_ERRORS,
+            &CARD_FILES_ERROR,
             &OUT_OF_MEMORY,
         ] {
             assert_eq!(k.level, Level::Fail, "{}", k.id);

@@ -35,6 +35,10 @@ pub const TOUCH: &str = "touch";
 /// there (docs/dev/design/browser.md).
 pub const BROWSER: &str = "browser";
 pub const BROWSER_LISTS: &str = "lists.txt";
+/// The SD card's owner name in the store, and each card's last Test SD
+/// card results there (the SD card plan's B4c, `card_test::Kept`).
+pub const SD_CARD: &str = "sd-card";
+pub const SD_CARD_TESTS: &str = "tests.txt";
 
 /// A control's key in the "map" settings: its name in lower case, words
 /// joined by "-" ("PAD BANK A/E" is pad-bank-a-e).

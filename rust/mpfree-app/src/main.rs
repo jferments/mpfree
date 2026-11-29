@@ -101,6 +101,7 @@ mod app;
 mod audiotracks;
 mod bundled;
 mod calibrate_page;
+mod card_test;
 mod chain_page;
 mod control;
 mod controller_out;
@@ -4315,9 +4316,10 @@ fn read_patterns(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// The kernel's stick and memory errors, followed (read-only) onto the
-/// status board (`kernel_log`); without `/dev/kmsg`, what the system log's
-/// follower feeds them from.
+/// The kernel's stick, SD card and memory errors, followed (read-only):
+/// the stick's and memory's onto the status board, the SD card's to the
+/// screen, which counts them only for the open card (`kernel_log`);
+/// without `/dev/kmsg`, what the system log's follower feeds them from.
 fn follow_kernel(tx: SyncSender<gui::ToUi>) -> Option<kernel_log::FromJournal> {
     let lines = tx.clone();
     kernel_log::follow(
@@ -4326,7 +4328,10 @@ fn follow_kernel(tx: SyncSender<gui::ToUi>) -> Option<kernel_log::FromJournal> {
             let _ = io::stdout().flush();
             let _ = lines.try_send(gui::ToUi::Line(l));
         },
-        move |r| tx.send(gui::ToUi::Problem(r)).is_ok(),
+        move |found, times| match kernel_log::report(found, times) {
+            Some(r) => tx.send(gui::ToUi::Problem(r)).is_ok(),
+            None => tx.send(gui::ToUi::CardKernel(found, times)).is_ok(),
+        },
     )
 }
 
@@ -10799,6 +10804,14 @@ fn player_session(
             lists,
         });
     }
+    // Each SD card's last Test SD card results (the SD card plan's B4c).
+    if store.saves() {
+        if let Some(b) = store.read(app::saved::SD_CARD, app::saved::SD_CARD_TESTS) {
+            out.show(gui::ToUi::CardTests(
+                String::from_utf8_lossy(&b).into_owned(),
+            ));
+        }
+    }
     // The tunings folder: Scala files the user put in files/tunings/ (read
     // only), offered on the Synth tab after the built-in tunings. The scales
     // are read and the keyboard maps worked out here, before the sound
@@ -12327,6 +12340,19 @@ fn player_session(
                     let line = status_report::save(&store, &mut report_names, text);
                     out.note(&line);
                     out.show(gui::ToUi::Tell(line));
+                }
+                // Test SD card's results, each card's (the SD card plan's
+                // B4c, card_test.rs).
+                gui::FromUi::SaveCardTests(text) => {
+                    if !store.saves() {
+                        out.note("sd card: the test's results not kept (no data folder)");
+                    } else if let Err(e) = store.write(
+                        app::saved::SD_CARD,
+                        app::saved::SD_CARD_TESTS,
+                        text.into_bytes(),
+                    ) {
+                        out.note(&format!("sd card: the test's results not kept ({e})"));
+                    }
                 }
                 gui::FromUi::SaveBrowserLists(text) => {
                     if !store.saves() {

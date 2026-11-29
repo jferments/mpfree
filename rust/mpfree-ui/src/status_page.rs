@@ -37,9 +37,11 @@ pub const BUTTON: usize = 300;
 pub const SAVE_REPORT: usize = 400;
 /// `Tab(CLEAR_COPIES)`: Clear copies, on Memory's Audio MPFree made card.
 pub const CLEAR_COPIES: usize = 500;
-/// `Tab(FOOT)`: the picked system's own button, left of Save a report
-/// ([`StatusView::foot`]: Storage's Eject card).
+/// `Tab(FOOT + i)`: the picked system's own button `i`, left of Save a
+/// report ([`StatusView::foot`]: Storage's Check card and Eject card), at
+/// most [`FOOT_MAX`] of them.
 pub const FOOT: usize = 401;
+pub const FOOT_MAX: usize = 4;
 
 /// The head's height, and a system row's.
 const HEAD_H: i32 = 76;
@@ -111,6 +113,21 @@ pub struct MadeAudio {
     pub shares: Vec<MadeShare>,
 }
 
+/// A card of what was measured, not a problem (Storage's Test SD card,
+/// the SD card plan's B4c, screen 8e): a title and when on its first
+/// line, a line for each measure, then a note. Drawn after the problems'
+/// cards, before the numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestCard {
+    /// "What this SD card can take".
+    pub title: String,
+    /// "tested today 07:10 UTC", "about 2 min left".
+    pub when: String,
+    /// Each measure: its name and its value.
+    pub rows: Vec<(String, String)>,
+    pub note: String,
+}
+
 /// What Clear copies does, beside its button.
 pub const CLEAR_COPIES_WORDS: &str = "Throws away every copy that isn't playing or about to. Each is made again when it's next needed, and no recording is lost. Not an UNDO step.";
 
@@ -135,10 +152,13 @@ pub struct StatusView {
     pub numbers: Vec<(String, String)>,
     /// Memory's Audio MPFree made card, under its numbers.
     pub made: Option<MadeAudio>,
-    /// The picked system's own button, at the foot of the cards panel
-    /// left of Save a report ("Eject card" on Storage while the SD card is
-    /// open, the SD card plan's B2c); None: none.
-    pub foot: Option<String>,
+    /// Storage's Test SD card card, after the problems' cards.
+    pub tested: Option<TestCard>,
+    /// The picked system's own buttons, left to right, at the foot of the
+    /// cards panel left of Save a report (on Storage while the SD card is
+    /// open: "Check card" and "Eject card", the SD card plan's B2c and
+    /// B4b); empty: none. At most [`FOOT_MAX`].
+    pub foot: Vec<String>,
 }
 
 /// The page.
@@ -206,13 +226,25 @@ impl StatusPage {
         Rect::new(inner.right() - 200, inner.bottom() - 44, 200, 44)
     }
 
-    /// The picked system's own button, left of Save a report, sized to its
-    /// words.
-    fn foot_rect(&self, r: Rect) -> Option<Rect> {
-        let words = self.view.foot.as_ref()?;
+    /// The picked system's own buttons, left to right, ending left of Save
+    /// a report, each sized to its words.
+    fn foot_rects(&self, r: Rect) -> Vec<Rect> {
         let save = Self::report_rect(r);
-        let w = 44 + 9 * words.chars().count() as i32;
-        Some(Rect::new(save.x - 12 - w, save.y, w, save.h))
+        let mut x = save.x;
+        let mut out: Vec<Rect> = self
+            .view
+            .foot
+            .iter()
+            .take(FOOT_MAX)
+            .rev()
+            .map(|words| {
+                let w = 44 + 9 * words.chars().count() as i32;
+                x -= 12 + w;
+                Rect::new(x, save.y, w, save.h)
+            })
+            .collect();
+        out.reverse();
+        out
     }
 
     /// The cards and numbers stop above Save a report.
@@ -250,6 +282,65 @@ impl StatusPage {
 }
 
 impl StatusPage {
+    /// The Test SD card card from `y` down, as far as it fits above the
+    /// foot (its note's lines first to go); where the next thing starts.
+    fn paint_test(&self, cx: &mut PaintCx, area: Rect, y: i32, tc: &TestCard) -> i32 {
+        let t = cx.theme.clone();
+        let w = area.w - 32;
+        let note = wrap(cx, &tc.note, w);
+        let room = area.bottom() - y;
+        let rows = tc.rows.len() as i32;
+        let base = 40 + 28 * rows + 12;
+        let fit = ((room - base) / 24).clamp(0, note.len() as i32) as usize;
+        let h = base + 24 * fit as i32;
+        if h > room {
+            return y;
+        }
+        let rect = Rect::new(area.x, y, area.w, h);
+        cx.canvas.fill_round_rect(rect, t.round(10), t.raised);
+        cx.canvas.fill_rect(
+            Rect::new(rect.x, rect.y + 8, 4, rect.h - 16),
+            t.tone(Tone::Accent),
+        );
+        let head = Rect::new(rect.x + 16, rect.y + 8, w, 28);
+        cx.text(
+            FontId::Bold,
+            t.size_small,
+            head,
+            Align::Left,
+            t.text,
+            &tc.title,
+        );
+        cx.text(
+            FontId::Sans,
+            t.size_small,
+            head,
+            Align::Right,
+            t.text_dim,
+            &tc.when,
+        );
+        let mut ly = rect.y + 40;
+        for (k, value) in &tc.rows {
+            let line = Rect::new(rect.x + 16, ly, w, 26);
+            cx.text(FontId::Sans, t.size_small, line, Align::Left, t.text_dim, k);
+            cx.text(
+                FontId::Bold,
+                t.size_small,
+                line,
+                Align::Right,
+                t.text,
+                value,
+            );
+            ly += 28;
+        }
+        for l in note.iter().take(fit) {
+            let line = Rect::new(rect.x + 16, ly, w, 24);
+            cx.text(FontId::Sans, t.size_small, line, Align::Left, t.text_dim, l);
+            ly += 24;
+        }
+        rect.bottom() + 8
+    }
+
     /// The Audio MPFree made card from `y` down, as tall as it needs
     /// with a line for each share; without them if only that fits; None
     /// if neither fits above `bottom`. Also gives whether the lines fit.
@@ -543,7 +634,7 @@ impl Widget for StatusPage {
             t.button_ink(true),
             "Save a report",
         );
-        if let (Some(f), Some(words)) = (self.foot_rect(r), &v.foot) {
+        for (f, words) in self.foot_rects(r).into_iter().zip(&v.foot) {
             cx.canvas.fill_round_rect(f, t.round(10), t.raised);
             cx.text(
                 FontId::Bold,
@@ -554,7 +645,10 @@ impl Widget for StatusPage {
                 words,
             );
         }
-        if v.cards.is_empty() {
+        // Nothing wrong: said, unless a measure's card takes the top
+        // (screen 8e).
+        let quiet = v.cards.is_empty() && v.tested.is_none();
+        if quiet {
             let line = inner.take_top(36).0;
             let words = if v.now_only {
                 "Nothing wrong here now"
@@ -572,7 +666,7 @@ impl Widget for StatusPage {
         }
         let rects = self.card_rects(cx, r);
         *self.drawn.borrow_mut() = rects.clone();
-        let mut bottom = inner.y + if v.cards.is_empty() { 44 } else { 0 };
+        let mut bottom = inner.y + if quiet { 44 } else { 0 };
         for (i, (rect, button)) in rects.iter().enumerate() {
             let c = &v.cards[i];
             cx.canvas.fill_round_rect(*rect, t.round(10), t.raised);
@@ -620,6 +714,9 @@ impl Widget for StatusPage {
             }
             bottom = rect.bottom() + 8;
         }
+        if let Some(tc) = &v.tested {
+            bottom = self.paint_test(cx, inner, bottom, tc);
+        }
         let mut y = bottom + 4;
         for (k, value) in &v.numbers {
             if y + 26 > inner.bottom() {
@@ -665,8 +762,8 @@ impl Widget for StatusPage {
         if self.clear_drawn.borrow().is_some_and(|c| c.contains(x, y)) {
             return Some(EventKind::Tab(CLEAR_COPIES));
         }
-        if self.foot_rect(r).is_some_and(|f| f.contains(x, y)) {
-            return Some(EventKind::Tab(FOOT));
+        if let Some(i) = self.foot_rects(r).iter().position(|f| f.contains(x, y)) {
+            return Some(EventKind::Tab(FOOT + i));
         }
         if let Some(i) =
             (0..self.view.systems.len()).find(|&i| Self::system_rect(r, i).contains(x, y))
@@ -717,8 +814,13 @@ impl Widget for StatusPage {
                     .class(crate::touch::Class::Secondary),
             );
         }
-        if let (Some(f), Some(words)) = (self.foot_rect(r), &self.view.foot) {
-            out.push(Target::tap("foot", FOOT, words.clone(), f));
+        for (i, (f, words)) in self
+            .foot_rects(r)
+            .into_iter()
+            .zip(&self.view.foot)
+            .enumerate()
+        {
+            out.push(Target::tap("foot", i, words.clone(), f));
         }
         for (i, s) in self.view.systems.iter().enumerate() {
             out.push(
@@ -777,7 +879,7 @@ mod tests {
                     ..Card::default()
                 },
             ],
-            foot: Some("Eject card".into()),
+            foot: vec!["Check card".into(), "Eject card".into()],
             ..StatusView::default()
         });
         p
@@ -803,19 +905,33 @@ mod tests {
         p.paint(&mut cx, AREA);
     }
 
-    /// The picked system's own button (Storage's Eject card) sits left of
-    /// Save a report, on the same line, apart from it; none without words.
+    /// The picked system's own buttons (Storage's Check card and Eject
+    /// card) sit left of Save a report, in order, on the same line, apart
+    /// from it and each other; none without words.
     #[test]
-    fn the_foot_button_sits_left_of_save_a_report() {
+    fn the_foot_buttons_sit_left_of_save_a_report() {
         let mut p = page();
         drawn(&p);
-        let f = p.foot_rect(AREA).expect("shown");
+        let f = p.foot_rects(AREA);
+        assert_eq!(f.len(), 2);
         let save = StatusPage::report_rect(AREA);
-        assert_eq!((f.y, f.h), (save.y, save.h));
-        assert!(f.right() + 8 <= save.x && f.w >= 120, "{f:?} {save:?}");
-        assert!(f.x > StatusPage::cards_area(AREA).x);
-        p.view.foot = None;
-        assert!(p.foot_rect(AREA).is_none());
+        for b in &f {
+            assert_eq!((b.y, b.h), (save.y, save.h));
+            assert!(b.w >= 120, "{b:?}");
+        }
+        assert!(f[1].right() + 8 <= save.x, "{f:?} {save:?}");
+        assert!(f[0].right() + 8 <= f[1].x, "{f:?}");
+        assert!(f[0].x > StatusPage::cards_area(AREA).x);
+        // The four drawn on screen 8e fit beside Save a report.
+        p.view.foot = vec![
+            "Check card".into(),
+            "Test SD card again".into(),
+            "Eject card".into(),
+        ];
+        let f = p.foot_rects(AREA);
+        assert!(f[0].x > StatusPage::cards_area(AREA).x + 12, "{f:?}");
+        p.view.foot = Vec::new();
+        assert!(p.foot_rects(AREA).is_empty());
         assert!(!p.targets(AREA).iter().any(|t| t.id == "foot"));
     }
 
@@ -848,7 +964,7 @@ mod tests {
                 "card-button" => EventKind::Tab(BUTTON + t.index),
                 "save-report" => EventKind::Tab(SAVE_REPORT),
                 "clear-copies" => EventKind::Tab(CLEAR_COPIES),
-                "foot" => EventKind::Tab(FOOT),
+                "foot" => EventKind::Tab(FOOT + t.index),
                 _ => EventKind::Tab(CARD + t.index),
             };
             assert_eq!(e, Some(want), "{}", t.id);
