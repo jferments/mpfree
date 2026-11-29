@@ -28,7 +28,7 @@ use mpfree_play::{Ahead, Launch, Out, PlayView, Player, Sink, TrackArps};
 use mpfree_prof::alloc;
 use mpfree_prof::budget::MPC;
 use mpfree_sampler::dsp::{Filter, FilterKind};
-use mpfree_sampler::engine::{Engine, EngineView, Event, GRAIN_BUDGET};
+use mpfree_sampler::engine::{Engine, EngineView, Event, StreamLayer, GRAIN_BUDGET};
 use mpfree_sampler::grain_share::RESERVE;
 use mpfree_sampler::model::*;
 use mpfree_seq::mpfree_param::{OnTrack, RelAddr};
@@ -1712,6 +1712,8 @@ pub fn all(rate: u32) -> Vec<Case> {
     v.push(measured(|| stretch_pads(rate, false, 1.0)));
     v.push(measured(|| stretch_pads(rate, true, 1.0)));
     v.push(measured(|| stretch_pads(rate, false, 1.5)));
+    v.push(measured(|| long_pads(rate, false)));
+    v.push(measured(|| long_pads(rate, true)));
     v.extend(grain_worst_cases(rate));
     v.push(measured(|| {
         effect(
@@ -2780,6 +2782,109 @@ fn stretch_pads(rate: u32, align: bool, width: f32) -> Case {
             l.fill(0.0);
             r.fill(0.0);
             e.render(l, r);
+        }),
+        mem_bytes: 0,
+    }
+}
+
+/// 16 pads held, each on a long sound, played from memory or from the
+/// stick through the stream layer (sampler plan step 22b): what the sound
+/// thread's gather each part of the period and the voices' reads cost
+/// against the pads' own reads from memory. The sound is lent to the
+/// player from memory, so the stick case counts the gathers and reads, not
+/// the disk (the stream layer's own cases count the cache). Half the pads
+/// at the sound's own pitch, a quarter tuned down (the pads' 8-point read)
+/// and a quarter up a fourth (the band-limited read); every other pad
+/// loops; each from its own place.
+fn long_pads(rate: u32, stick: bool) -> Case {
+    let name = if stick {
+        "Sampler, 16 long pads from the stick"
+    } else {
+        "Sampler, 16 long pads from memory"
+    };
+    let frames = rate as usize * 6;
+    let data = bench_sound(frames, false);
+    let s = Source::new("long", rate, 2, data.clone()).expect("source");
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    let tune = |i: usize| match i % 4 {
+        0 | 1 => 0,
+        2 => -300,
+        _ => 500,
+    };
+    for i in 0..16usize {
+        let mut r = Region::whole(&s);
+        r.start = (i * 7_919) as u64;
+        r.tune_cents = tune(i);
+        if i % 2 == 1 {
+            r.mode = PlayMode::Loop;
+            let a = r.start + 20_000;
+            r.sustain_loop = Some(Loop {
+                start: a,
+                end: a + 60_000,
+                crossfade: 0,
+                mode: LoopMode::Forward,
+            });
+        }
+        let mut pad = Pad::new("long", Layer::new(r));
+        pad.polyphony = 1;
+        p.set_pad(i, Some(pad), None).expect("pad");
+    }
+    let mut view = EngineView::build(&p, rate);
+    let cfg = StreamConfig {
+        slots: 64,
+        ..StreamConfig::default()
+    };
+    let (mut player, rx, tx) = StreamPlayer::new(cfg);
+    let plan = StreamPlan {
+        rate,
+        ..StreamPlan::default()
+    };
+    let mut c = Coordinator::new(cfg, plan, rx, tx, Box::<Inline>::default());
+    c.new_project();
+    if stick {
+        let source = mpfree_stream::msg::SAMPLER_SOURCES.start as u16;
+        c.open_memory(source, 2, data.into()).expect("opens");
+        for i in 0..16 {
+            let top = (f64::from(tune(i)) / 1200.0).exp2();
+            let layer = StreamLayer { source, top };
+            assert!(view.set_stream(i, 0, Some(layer)), "pad {i} streams");
+        }
+        // The player hears of the source before the case starts.
+        for _ in 0..4 {
+            player.begin();
+            player.end(MAX_BLOCK as u32);
+            c.step();
+        }
+    }
+    let mut e = Engine::new(rate, 16);
+    e.set_view(view);
+    if stick {
+        e.enable_streams();
+        e.set_stream_limit(16);
+    }
+    let mut e = Watched::new(e, name, Allow::default());
+    Case {
+        name: name.to_string(),
+        module: "sampler",
+        what: "16 long pads held, from memory or from the stick (gathered, then read)",
+        block: Box::new(move |b, l, r| {
+            if b == 0 {
+                for pad in 0..16 {
+                    e.apply(Event::NoteOn { pad, velocity: 100 });
+                }
+            }
+            l.fill(0.0);
+            r.fill(0.0);
+            if stick {
+                player.begin();
+                e.render_with(l, r, &mut player);
+                player.end(l.len() as u32);
+            } else {
+                e.render(l, r);
+            }
+            // The coordinator is another thread's work: kept, not stepped.
+            let _ = &c;
         }),
         mem_bytes: 0,
     }

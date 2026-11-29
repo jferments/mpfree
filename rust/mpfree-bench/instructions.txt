@@ -205,13 +205,15 @@
 3126470	Sampler x16 held, ladder
 713542	Sampler x16 held, vowel
 501519	Sampler x4 held, 4 layers each
+469791	Sampler, 16 long pads from memory
+685645	Sampler, 16 long pads from the stick
 1430435	Sampler, 20 pads
 2083227	Sampler, 20 pads + master grains
 448674	Sampler, 4 Stretch pads at half speed
 477273	Sampler, 4 Stretch pads at half speed, steady
-458851	Sampler, Stretch at 150 % width, 4 pads at half speed
 80988	Sampler, 4 drum kits, 64 voices
 82335	Sampler, 4 drum kits, 64 voices, counted for System status
+458851	Sampler, Stretch at 150 % width, 4 pads at half speed
 43447	Sampler, drum kit, 24 voices
 45860	Sampler, drum kit, 24 voices, 16-bit sounds
 82933	Sampler, drum kit, 64 voices
@@ -230,7 +232,7 @@
 701775	Steps: a tap, 8,192 notes: until it plays
 1566520	Steps: the grid rebuilt, 8,192 notes in 64 rows
 65136	Stream voices x16 at 1x, band-limited
-1841036	Stream voices x64 at 0.75x, 8-point
+1023152	Stream voices x64 at 0.75x, 8-point
 3709708	Stream voices x64 at 1.5x, 8-point
 6411531	Stream voices x64 at 1.5x, band-limited
 11814028	Stream voices x64 at 1.5x, band-limited 16
