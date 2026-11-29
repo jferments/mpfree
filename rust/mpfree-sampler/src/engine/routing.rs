@@ -61,14 +61,21 @@ impl Engine {
     /// longer than the block lasts; [`Engine::render_until`] takes a
     /// deadline instead.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.render_mixed(left, right, None);
+        self.render_mixed(left, right, None, None);
+    }
+
+    /// [`Engine::render`] with the stream layer's player, for the voices
+    /// playing from the stick ([`Engine::render_routed_with`]). Call it
+    /// between the player's `begin` and `end`.
+    pub fn render_with(&mut self, left: &mut [f32], right: &mut [f32], player: &mut Player) {
+        self.render_mixed(left, right, None, Some(player));
     }
 
     /// What [`Engine::render`] does, waiting for the lane's voices (once
     /// split) until `deadline` at most: past it they are left out of that
     /// part of the block and the audio thread carries on.
     pub fn render_until(&mut self, left: &mut [f32], right: &mut [f32], deadline: Instant) {
-        self.render_mixed(left, right, Some(deadline));
+        self.render_mixed(left, right, Some(deadline), None);
     }
 
     pub(super) fn render_mixed(
@@ -76,6 +83,7 @@ impl Engine {
         left: &mut [f32],
         right: &mut [f32],
         deadline: Option<Instant>,
+        player: Option<&mut Player>,
     ) {
         assert_eq!(
             left.len(),
@@ -85,7 +93,7 @@ impl Engine {
         let n = left.len();
         left.fill(0.0);
         right.fill(0.0);
-        self.run(n, &mut Mixed { left, right }, true, deadline);
+        self.run(n, &mut Mixed { left, right }, true, deadline, player);
     }
 
     /// Renders the next `frames` frames with each pad apart: every voice
@@ -96,14 +104,30 @@ impl Engine {
     /// pair shorter than `frames` (a programming error). Split, it waits
     /// for the lane's voices no longer than the block lasts.
     pub fn render_routed(&mut self, frames: usize, out: &mut impl PadOut) {
-        self.run(frames, out, false, None);
+        self.run(frames, out, false, None, None);
     }
 
     /// What [`Engine::render_routed`] does, waiting for the lane's voices
     /// (once split) until `deadline` at most: past it they are left out of
     /// that part of the block and the audio thread carries on.
     pub fn render_routed_until(&mut self, frames: usize, out: &mut impl PadOut, deadline: Instant) {
-        self.run(frames, out, false, Some(deadline));
+        self.run(frames, out, false, Some(deadline), None);
+    }
+
+    /// [`Engine::render_routed_until`] with the stream layer's player, for
+    /// the voices playing from the stick (sampler plan step 22b): each part
+    /// of the block, before any voice renders, the sound thread gathers
+    /// their frames from it ([`Engine::enable_streams`]), so they render on
+    /// the lane as on the sound thread. Call it between the player's
+    /// `begin` and `end`. Never allocates.
+    pub fn render_routed_with(
+        &mut self,
+        frames: usize,
+        out: &mut impl PadOut,
+        deadline: Instant,
+        player: &mut Player,
+    ) {
+        self.run(frames, out, false, Some(deadline), Some(player));
     }
 
     /// Splits the voice pool in two: the second half renders on a lane
@@ -142,6 +166,10 @@ impl Engine {
                 rate: self.rate,
             };
             self.lane = Some(Lane::new(carrier, config));
+            // The lane's voices take their cursors with them.
+            if self.streams {
+                self.enable_streams();
+            }
         }
         self.lane.as_ref().map(|l| l.setup())
     }

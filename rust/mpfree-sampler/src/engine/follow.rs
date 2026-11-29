@@ -132,7 +132,9 @@ pub(super) fn follow_edit(
     was_live: bool,
     bpm: f64,
 ) {
-    if !v.active || v.kill_left > 0 || v.audition {
+    // A voice playing from the stick finishes as it began: an edit of its
+    // sound loads the sound whole for the new hits (sampler plan step 22).
+    if !v.active || v.kill_left > 0 || v.audition || v.stream.on {
         return;
     }
     // Its pad's live row (the take's has none: all NaN).
