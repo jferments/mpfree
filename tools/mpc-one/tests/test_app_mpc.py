@@ -1441,7 +1441,12 @@ class StaticTests(unittest.TestCase):
                     # whole to .mpfree-card.new there, synced, renamed into place, the folder synced. Made only
                     # when no marker is there (a damaged one is an error, never written over); kept from then on.
                     ("mpfree-stream/storage.rs", "let mut f = File::create(&new)?;"),
-                    ("mpfree-stream/storage.rs", "std::fs::rename(&new, folder.join(MARKER))?;")} \
+                    ("mpfree-stream/storage.rs", "std::fs::rename(&new, folder.join(MARKER))?;"),
+                    # The kernel's errors on the SD card (kernel_log.rs, gui.rs; the SD card plan's B4b): its log
+                    # lines are read for an MMC disk's name, and the open card's disk named the same way to match
+                    # them. Names only: nothing opens the disk.
+                    ("mpfree-app/kernel_log.rs", "let rest = dev.strip_prefix(\"mmcblk\")?;"),
+                    ("mpfree-app/gui.rs", "let disk = format!(\"mmcblk{n}\");")} \
                    | set(LIBRARY_NEEDLES) | set(PLUGIN_STORE_NEEDLES)
         for name, code in self.program_sources():
             for line in code.splitlines():

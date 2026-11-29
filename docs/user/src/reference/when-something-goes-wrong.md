@@ -132,6 +132,14 @@ Each problem below starts with its colour. A **Note** is listed on the System st
 
 **Red.** The MPC found a mistake in how the stick keeps its files, so a file on it may be damaged or missing. **Try:** save your project under a new name, then copy your music off the stick on a computer and check the stick there.
 
+### The SD card had read and write errors
+
+**Red.** The MPC couldn't read or write part of the SD card while it was open, so something on it may be missing. MPFree opens the card read only from then on: it reads it, but records takes and saves projects on the USB stick until the card is checked. System status's **Storage** says so ("Takes recorded on: USB stick, until the card is checked"). **Try:** save the project to the USB stick, then check the card: **Check card** on Storage (or at the SD card in the browser) looks at it without changing anything, and a card that checks clean is used for saving again. See [Checking and repairing the card](../making-music/saving.md#checking-and-repairing-the-card). Errors logged as a card comes out, or as MPFree closes it, aren't counted.
+
+### The SD card's files have an error
+
+**Red.** The MPC found a mistake in how the SD card keeps its files while it was open, so a file on it may be damaged or missing. As with read and write errors, MPFree opens the card read only until it is checked. **Try:** save the project to the USB stick, then check the card with **Check card**; if the check finds problems, **Repair…** offers the MPC's own repair.
+
 ### Saving didn't work
 
 **Red.** MPFree couldn't write to the stick, so your latest changes aren't saved. **Try:** check the stick is in and has room, then save again.

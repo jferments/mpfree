@@ -1817,6 +1817,10 @@ pub enum ToUi {
     /// heap memory, from any thread. Until System status phase 2 it shows
     /// only on Dev > Status.
     Problem(mpfree_status::Report),
+    /// The kernel's errors on an MMC disk, or a card going, and how
+    /// many times (kernel_log.rs): the SD card's only if it is open on that
+    /// disk and stays in ([`Player::card_kernel`], the SD card plan's B4b).
+    CardKernel(crate::kernel_log::Found, u32),
     /// What the Looper tab shows: the looper, the line input's meter.
     Looper(Box<LooperView>),
     /// What UNDO and SHIFT + UNDO would take back or bring back from the
@@ -2859,6 +2863,10 @@ pub struct Player {
     /// The card's current opening, given to the audio tracks
     /// ([`FromUi::AudioDrive`]) and revoked when the slot hears it closed.
     card_lease: Option<std::sync::Arc<mpfree_stream::storage::Lease>>,
+    /// The kernel's errors on the open SD card's disk, waiting
+    /// [`CARD_ERRORS_WAIT`] to see the card stays in (the SD card plan's
+    /// B4b): see [`Player::card_kernel`].
+    card_errors: Option<CardErrors>,
     /// What each track plays ([`ToUi::TrackSounds`]), written under its
     /// name on Arrange.
     track_sounds: TrackSounds,
@@ -3767,6 +3775,7 @@ impl Player {
             sd_card: crate::sd_card::Slot::on_the_mpc(std::path::Path::new(crate::REPORT_DIR)),
             card_takes: Default::default(),
             card_lease: None,
+            card_errors: None,
             track_sounds: [None; crate::instruments::HOLDERS],
             track_sends: [None; crate::instruments::TRACKS],
             track_kits: crate::sampler::TrackKits::default(),
@@ -11450,7 +11459,9 @@ impl Player {
     /// A touch on System status: a system picked, the switch, a card's
     /// button (its job goes to the app).
     fn status_page_event(&mut self, kind: EventKind) -> Option<FromUi> {
-        use mpfree_ui::status_page::{BUTTON, CARD, CLEAR_COPIES, FOOT, NOW, SAVE_REPORT, SESSION};
+        use mpfree_ui::status_page::{
+            BUTTON, CARD, CLEAR_COPIES, FOOT, FOOT_MAX, NOW, SAVE_REPORT, SESSION,
+        };
         match kind {
             // Clear copies (Memory, 5c.4): the Warps here, the audio
             // tracks' on the loop, which says how many went.
@@ -11459,9 +11470,14 @@ impl Player {
                 self.fill_system_status();
                 return Some(FromUi::ClearCopies { warps });
             }
-            // Storage's Eject card (B2c).
-            EventKind::Tab(FOOT) => {
-                self.ask_eject();
+            // Storage's own buttons: Check card (B4b, screen 8d) and Eject
+            // card (B2c).
+            EventKind::Tab(i) if (FOOT..FOOT + FOOT_MAX).contains(&i) => {
+                use crate::status_screen::Foot;
+                match self.status_place.foot.get(i - FOOT).copied()? {
+                    Foot::CheckCard => self.check_card_from_status(),
+                    Foot::EjectCard => self.ask_eject(),
+                }
                 return None;
             }
             // Save a report: its words go to the store (files/reports/).
@@ -11668,6 +11684,9 @@ impl Player {
                 use mpfree_stream::storage::CardHandle;
                 l.valid()
             }),
+            card_checks: self.sd_card.writes()
+                && self.sd_card.open_card().is_some_and(|c| c.fs == "exfat"),
+            card_errors: self.sd_card.errors_seen(),
             storage: self.storage_use.clone(),
             heat: self.heat,
             engines: self.engines.as_deref().and_then(crate::engines::shares),
@@ -13040,6 +13059,7 @@ impl Player {
             ToUi::Map(m) => DebugPages::set_map(&mut self.ui, &m),
             ToUi::Engines(shared) => self.engines = Some(shared),
             ToUi::Problem(r) => self.report_problem(r),
+            ToUi::CardKernel(found, times) => self.card_kernel(found, times),
             ToUi::OneUndo(next) => self.one_undo = next,
             ToUi::Looper(v) => {
                 // The picked loop's history moved, or a loop was cleared
@@ -15298,6 +15318,7 @@ impl Player {
             || self.card_lease.as_ref().is_some_and(|l| l.users() > 0);
         let dos = self.card_takes.tick(std::time::Instant::now());
         self.card_do(dos);
+        self.card_errors_tick();
         for h in self.sd_card.tick(using) {
             use crate::sd_card::Heard;
             use mpfree_browser_ui::CardState;
@@ -15321,10 +15342,17 @@ impl Player {
                         .write
                         .clone()
                         .unwrap_or_else(|| card.mount.join(crate::card_takes::FOLDER));
+                    // A card with read or write errors takes none until it
+                    // is checked (B4b).
+                    let errors = self.sd_card.errors_seen();
                     let dos = self.card_takes.opened(
                         &folder,
-                        card.write.as_deref(),
-                        card.read_only.as_deref(),
+                        card.write.as_deref().filter(|_| !errors),
+                        if errors {
+                            Some(crate::sd_card::ERRORS_WHY)
+                        } else {
+                            card.read_only.as_deref()
+                        },
                         card.serial,
                     );
                     self.card_do(dos);
@@ -15341,6 +15369,9 @@ impl Player {
                                 }
                                 crate::sd_card::Unclean::Problems => {
                                     mpfree_browser_ui::Unclean::Problems
+                                }
+                                crate::sd_card::Unclean::Errors => {
+                                    mpfree_browser_ui::Unclean::Errors
                                 }
                             }),
                         },
@@ -15445,6 +15476,121 @@ impl Player {
         }
     }
 
+    // ------------------------------------- The card's read and write errors
+
+    /// The kernel's errors on an MMC disk, or a card going (the SD
+    /// card plan's B4b, screen 8d; kernel_log.rs). Errors on the open
+    /// card's disk wait [`CARD_ERRORS_WAIT`]: a card going (the kernel says
+    /// so, or the slot hears it closed) drops them, as its going's own.
+    /// Anything else (no card open, another disk, the card being closed,
+    /// checked or repaired) isn't the card's, and the log says so.
+    fn card_kernel(&mut self, found: crate::kernel_log::Found, times: u32) {
+        use mpfree_stream::storage::CardHandle;
+        let Some(disk) = found.card_disk() else {
+            if let Some(r) = crate::kernel_log::report(found, times) {
+                self.report_problem(r);
+            }
+            return;
+        };
+        let Some(n) = disk else {
+            if let Some(e) = self.card_errors.take() {
+                self.say(format!(
+                    "sd card: {} not counted: a card went right after",
+                    e.words()
+                ));
+            }
+            return;
+        };
+        let disk = format!("mmcblk{n}");
+        let open = self
+            .sd_card
+            .open_card()
+            .is_some_and(|c| c.disk == disk && self.sd_card.can_mend());
+        let lease = self.card_lease.clone().filter(|l| l.valid());
+        let Some(lease) = lease.filter(|_| open) else {
+            self.say(format!(
+                "sd card: the kernel's {times} error{} on {disk} not counted: the card isn't open on it",
+                if times == 1 { "" } else { "s" }
+            ));
+            return;
+        };
+        let e = match self.card_errors.take() {
+            Some(e) if std::sync::Arc::ptr_eq(&e.lease, &lease) => e,
+            _ => CardErrors {
+                errors: 0,
+                files: 0,
+                since: self.status_clock,
+                lease,
+                disk,
+            },
+        };
+        let mut e = e;
+        if matches!(found, crate::kernel_log::Found::CardFiles(_)) {
+            e.files = e.files.saturating_add(times);
+        } else {
+            e.errors = e.errors.saturating_add(times);
+        }
+        self.card_errors = Some(e);
+    }
+
+    /// Once a frame: errors that waited [`CARD_ERRORS_WAIT`] with the card
+    /// still open on the same opening are the card's. System status says
+    /// them, and the card opens read-only (Check card offered) until it is
+    /// checked; takes record on the stick meanwhile. A card closed
+    /// meanwhile drops them.
+    fn card_errors_tick(&mut self) {
+        use mpfree_stream::storage::CardHandle;
+        let Some(e) = &self.card_errors else {
+            return;
+        };
+        let held = self
+            .card_lease
+            .as_ref()
+            .is_some_and(|l| l.valid() && std::sync::Arc::ptr_eq(l, &e.lease));
+        if !held {
+            if let Some(e) = self.card_errors.take() {
+                self.say(format!(
+                    "sd card: {} not counted: the card closed right after",
+                    e.words()
+                ));
+            }
+            return;
+        }
+        if self.status_clock.saturating_duration_since(e.since) < CARD_ERRORS_WAIT {
+            return;
+        }
+        let Some(e) = self.card_errors.take() else {
+            return;
+        };
+        self.say(format!(
+            "sd card: {} (the kernel's log): it opens read-only until it's checked, and takes record on the stick",
+            e.words()
+        ));
+        use mpfree_status::{kinds, Report};
+        if e.errors > 0 {
+            self.report_problem(Report::happened(&kinds::CARD_ERRORS, e.errors));
+        }
+        if e.files > 0 {
+            self.report_problem(Report::happened(&kinds::CARD_FILES_ERROR, e.files));
+        }
+        // Open for saving: takes move to the stick first and whatever plays
+        // from it lets go, as for a check; then it opens again read-only.
+        if self.sd_card.open_card().is_some_and(|c| c.write.is_some()) {
+            self.card_gone();
+            let dos = self.card_takes.closed();
+            self.card_do(dos);
+            if let Some(b) = self.browser.as_mut() {
+                b.library().set_card(None);
+                b.library().set_card_saves(false);
+                b.set_card(mpfree_browser_ui::CardState::Opening);
+                if self.view == View::Browser {
+                    mpfree_browser_ui::show(&mut self.ui, b);
+                }
+            }
+        }
+        self.sd_card.had_errors();
+    }
+
     // ------------------------------------------- Check card, Repair the card
 
     /// Check card (the SD card plan's screen 8a) or, chosen on screen 8c's
@@ -15483,6 +15629,20 @@ impl Player {
                 mpfree_browser_ui::show(&mut self.ui, b);
             }
         }
+    }
+
+    /// Check card from System status's Storage (the SD card plan's screen
+    /// 8d): the Browser opens at the SD card, where the check shows and
+    /// screen 8b's sheet says what it found.
+    fn check_card_from_status(&mut self) {
+        if self.browser.is_none() {
+            return;
+        }
+        self.show_view(View::Browser);
+        if let Some(b) = self.browser.as_mut() {
+            b.show_card_place();
+        }
+        self.mend_card(false);
     }
 
     /// What Check card found, or why there was no check: for the log, and
@@ -21429,6 +21589,49 @@ impl Player {
     pub fn set_screen_row(&mut self, text: String, tone: Tone) {
         self.screen_row = (text, tone);
         self.show_timing();
+    }
+}
+
+/// How long the kernel's errors on the open SD card's disk wait before
+/// they count as the card's (the SD card plan's B4b): a card taken out
+/// logs errors as it goes, and the slot hears it gone within about 3 s
+/// (the window looks each second, the slot every 2 s).
+pub const CARD_ERRORS_WAIT: Duration = Duration::from_secs(5);
+
+/// The kernel's errors on the open SD card's disk, waiting
+/// [`CARD_ERRORS_WAIT`] ([`Player::card_kernel`]).
+#[derive(Debug)]
+struct CardErrors {
+    /// Read and write errors, and its files' errors, so far.
+    errors: u32,
+    files: u32,
+    /// The first's arrival, on the status board's clock.
+    since: Instant,
+    /// The card's opening they came on: they count only while it holds.
+    lease: std::sync::Arc<mpfree_stream::storage::Lease>,
+    /// Its disk, as the kernel names it, for the log.
+    disk: String,
+}
+
+impl CardErrors {
+    /// "3 read or write errors and 1 files error on" the disk.
+    fn words(&self) -> String {
+        let mut parts = Vec::new();
+        if self.errors > 0 {
+            parts.push(format!(
+                "{} read or write error{}",
+                self.errors,
+                if self.errors == 1 { "" } else { "s" }
+            ));
+        }
+        if self.files > 0 {
+            parts.push(format!(
+                "{} files error{}",
+                self.files,
+                if self.files == 1 { "" } else { "s" }
+            ));
+        }
+        format!("{} on {}", parts.join(" and "), self.disk)
     }
 }
 
@@ -44576,6 +44779,116 @@ mod tests {
         assert!(dead.is_empty(), "dead: {dead:?}");
     }
 
+    /// B4b (screen 8d): the kernel's errors on the open card's disk wait a
+    /// few seconds, and a card going drops them; once they count, System
+    /// status says them, the card opens again read only with Check card,
+    /// and Storage's Check card opens the Browser at the card and checks
+    /// it, after which it opens for saving again.
+    #[test]
+    fn the_cards_read_and_write_errors_open_it_read_only_until_its_checked() {
+        use crate::kernel_log::Found;
+        use crate::sd_card::tests::stand_in::StandIn;
+        use mpfree_browser_ui::sample::source;
+        use mpfree_browser_ui::{CardState, Unclean};
+        use mpfree_status::{kinds, System, Window};
+        use mpfree_ui::status_page::{StatusPage, FOOT};
+        use std::time::Duration;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("mpfree-card-errors-{}-{nanos}", std::process::id()));
+        let windows = StandIn::start(&dir);
+        let mut p = browser_samples(Fonts::embedded()).unwrap();
+        p.sd_card = windows.slot();
+        let state = |p: &Player| p.browser.as_ref().unwrap().card().clone();
+        let until = |p: &mut Player, done: &dyn Fn(&Player) -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !done(p) {
+                assert!(
+                    Instant::now() < end,
+                    "not yet: {:?} {:?}",
+                    state(p),
+                    p.said_all
+                );
+                p.tick(0.01);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let errors_on_board = |p: &Player| {
+            p.status_board
+                .problems(System::Storage, Window::Session)
+                .iter()
+                .find(|x| x.kind == &kinds::CARD_ERRORS)
+                .map(|x| x.times)
+        };
+        p.browser.as_mut().unwrap().go_source(source("SD card"));
+        p.step_browser();
+        until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
+        assert!(p.browser.as_ref().unwrap().library().card_saves());
+        // Another disk's errors aren't the card's.
+        p.card_kernel(Found::CardErrors(0), 2);
+        assert!(p.card_errors.is_none());
+        assert!(p
+            .said_all
+            .iter()
+            .any(|l| l.contains("on mmcblk0 not counted: the card isn't open on it")));
+        // Its disk's, then a card going: its going's own.
+        p.card_kernel(Found::CardErrors(1), 3);
+        assert!(p.card_errors.is_some());
+        p.card_kernel(Found::CardGone, 1);
+        assert!(p.card_errors.is_none());
+        assert!(p.said_all.iter().any(|l| l
+            == "sd card: 3 read or write errors on mmcblk1 not counted: a card went right after"));
+        // Errors that wait with the card still in: the card's.
+        p.card_kernel(Found::CardErrors(1), 2);
+        p.card_kernel(Found::CardErrors(1), 1);
+        p.tick(1.0);
+        assert_eq!(errors_on_board(&p), None, "not yet");
+        for _ in 0..5 {
+            p.tick(1.0);
+        }
+        assert_eq!(errors_on_board(&p), Some(3));
+        assert!(p.sd_card.errors_seen());
+        let read_only = CardState::Open {
+            about: "exFAT, 63.9 GB".into(),
+            dirty: false,
+            unclean: Some(Unclean::Errors),
+        };
+        until(&mut p, &|p| state(p) == read_only);
+        assert!(!p.browser.as_ref().unwrap().library().card_saves());
+        // Storage: its line as drawn, Check card beside Eject card.
+        p.show_view(View::SystemStatus);
+        p.status_place.picked = System::Storage;
+        p.fill_system_status();
+        let v =
+            p.ui.get::<StatusPage>(crate::status_screen::WIDGET)
+                .unwrap()
+                .view
+                .clone();
+        assert_eq!(v.systems[2].line, "SD card: read and write errors");
+        assert_eq!(v.cards[0].title, "The SD card had read and write errors");
+        assert_eq!(v.foot, ["Check card", "Eject card"]);
+        // Check card there: the Browser at the card, checked clean, and
+        // open for saving again.
+        p.status_page_event(EventKind::Tab(FOOT));
+        assert_eq!(p.view, View::Browser);
+        assert_eq!(state(&p), CardState::Checking);
+        until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
+        assert_eq!(
+            state(&p),
+            CardState::Open {
+                about: "exFAT, 63.9 GB".into(),
+                dirty: false,
+                unclean: None,
+            }
+        );
+        assert!(p.browser.as_ref().unwrap().library().card_saves());
+        assert!(!p.sd_card.errors_seen());
+        drop(windows);
+    }
+
     /// S2b phase B2a: the card opened is a drive of its own for the audio
     /// tracks, given with its opening (a lease): the same lease while the
     /// slot keeps saying it is open, revoked at once when it closes (taken
@@ -44803,7 +45116,10 @@ mod tests {
         };
         p.sd_card = Slot::new(paths, timing, Duration::from_secs(60));
         p.apply(ToUi::Show(View::SystemStatus));
-        // Not open yet: nothing to eject.
+        // Not open yet: no button. Pressed on a page drawn before the card
+        // went, nothing to eject.
+        assert!(p.status_place.foot.is_empty());
+        p.status_place.foot = vec![crate::status_screen::Foot::EjectCard];
         p.status_page_event(EventKind::Tab(FOOT));
         assert!(!p.outbox.contains(&FromUi::CardUse));
         assert!(p.told.take().is_some_and(|t| t.0.contains("isn't open")));
@@ -44834,6 +45150,10 @@ mod tests {
         };
         let ask = |p: &mut Player| {
             p.outbox.clear();
+            // Storage's Eject card, as drawn with the card open.
+            p.status_place.picked = mpfree_status::System::Storage;
+            p.fill_system_status();
+            assert_eq!(p.status_place.foot, [crate::status_screen::Foot::EjectCard]);
             p.status_page_event(EventKind::Tab(FOOT));
             assert!(
                 p.outbox.contains(&FromUi::CardUse),

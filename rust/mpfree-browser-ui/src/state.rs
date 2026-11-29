@@ -83,6 +83,9 @@ pub enum Unclean {
     Marked,
     /// Its check found problems.
     Problems,
+    /// The MPC couldn't read or write part of it while it was open (the SD
+    /// card plan's B4b, screen 8d).
+    Errors,
 }
 
 /// What Check card found, for screen 8b's sheet ([`Browser::card_checked`]).
@@ -2032,6 +2035,7 @@ impl Browser {
         match self.card_unclean() {
             Some(Unclean::Marked) => Some(CARD_MARKED_NOTE),
             Some(Unclean::Problems) => Some(CARD_PROBLEMS_NOTE),
+            Some(Unclean::Errors) => Some(CARD_ERRORS_NOTE),
             None => None,
         }
     }
@@ -2135,6 +2139,7 @@ impl Browser {
                     match u {
                         Unclean::Marked => "not put away cleanly",
                         Unclean::Problems => "its check found problems",
+                        Unclean::Errors => "read and write errors",
                     }
                     .into(),
                 ),
@@ -2665,6 +2670,18 @@ impl Browser {
             self.actions.push(BrowseAction::OpenCard);
         }
         self.refresh();
+    }
+
+    /// The SD card place's top, shown as a tap on it shows it (System
+    /// status's Check card, the SD card plan's screen 8d). Not while a
+    /// picker is open.
+    pub fn show_card_place(&mut self) {
+        if let Some(i) = SOURCES
+            .iter()
+            .position(|s| *s == Source::Place(Place::Card))
+        {
+            self.go_source(i);
+        }
     }
 
     /// The browser shows again (BROWSE, the folder icon): the SD card
@@ -5280,6 +5297,10 @@ pub const CARD_MARKED_NOTE: &str = "It wasn't put away cleanly last time (the po
 
 /// The same, for problems its check found.
 pub const CARD_PROBLEMS_NOTE: &str = "Its check found problems. MPFree reads it, but won't record or save on it until they're repaired.";
+
+/// The same, for read and write errors while it was open (the SD card
+/// plan's B4b, screen 8d).
+pub const CARD_ERRORS_NOTE: &str = "The MPC couldn't read or write part of it. MPFree reads it, but won't record or save on it until it's checked.";
 
 fn entry_detail(e: &Entry) -> String {
     match e.kind {

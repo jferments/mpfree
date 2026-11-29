@@ -4315,9 +4315,10 @@ fn read_patterns(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// The kernel's stick and memory errors, followed (read-only) onto the
-/// status board (`kernel_log`); without `/dev/kmsg`, what the system log's
-/// follower feeds them from.
+/// The kernel's stick, SD card and memory errors, followed (read-only):
+/// the stick's and memory's onto the status board, the SD card's to the
+/// screen, which counts them only for the open card (`kernel_log`);
+/// without `/dev/kmsg`, what the system log's follower feeds them from.
 fn follow_kernel(tx: SyncSender<gui::ToUi>) -> Option<kernel_log::FromJournal> {
     let lines = tx.clone();
     kernel_log::follow(
@@ -4326,7 +4327,10 @@ fn follow_kernel(tx: SyncSender<gui::ToUi>) -> Option<kernel_log::FromJournal> {
             let _ = io::stdout().flush();
             let _ = lines.try_send(gui::ToUi::Line(l));
         },
-        move |r| tx.send(gui::ToUi::Problem(r)).is_ok(),
+        move |found, times| match kernel_log::report(found, times) {
+            Some(r) => tx.send(gui::ToUi::Problem(r)).is_ok(),
+            None => tx.send(gui::ToUi::CardKernel(found, times)).is_ok(),
+        },
     )
 }
 
