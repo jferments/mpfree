@@ -2340,7 +2340,9 @@ impl Widget for OptionList {
             );
         }
         if let Some(u) = self.under_rect(r) {
-            let px = t.size_small - 1.0;
+            // The note's size, at the floor (layout spec 1a): a loop
+            // cell's card is on Arrange, a performance page.
+            let px = t.size_small;
             let lines = wrap_lines(&self.under, u.w, OPTION_UNDER_LINES, |s| {
                 cx.measure(FontId::Sans, px, s)
             });

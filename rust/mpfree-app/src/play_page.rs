@@ -55,6 +55,7 @@ use mpfree_transport::time::{Tick, PPQ};
 use mpfree_transport::State;
 use mpfree_ui::draw;
 use mpfree_ui::qlink::{QLinkCard, COLUMN_WIDTH, MASTER_WIDTH};
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::text::{Align, FontId};
 use mpfree_ui::{Color, EventKind, PaintCx, Rect, Tone, Touch, Widget};
 use std::collections::VecDeque;
@@ -389,14 +390,7 @@ impl Widget for PadsBar {
             let words = Rect::new(r.x + 40, r.y + 4, r.w - 44, r.h - 8);
             let (top, bottom) = words.take_top(words.h * 11 / 20);
             cx.text(FontId::Bold, t.size_small, top, Align::Left, ink, what);
-            cx.text(
-                FontId::Sans,
-                t.size_small - 3.0,
-                bottom,
-                Align::Left,
-                ink,
-                why,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, bottom, Align::Left, ink, why);
             return;
         }
         let line = r.inset_xy(4, 0);

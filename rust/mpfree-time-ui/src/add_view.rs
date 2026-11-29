@@ -9,6 +9,7 @@
 //! [`crate::adding`]); the page keeps only what the screen picked. The
 //! design is docs/dev/design/compose.md (S2.6).
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -1305,7 +1306,7 @@ impl Widget for AddPanel {
         );
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(x, r.y + 46, r.w - 2 * PAD, 18),
             Align::Left,
             t.text_dim,
@@ -1315,7 +1316,7 @@ impl Widget for AddPanel {
         if v.heard.is_empty() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 line(0),
                 Align::Left,
                 t.text_dim,
@@ -1333,17 +1334,10 @@ impl Widget for AddPanel {
             cx.canvas
                 .fill_round_rect(Rect::new(l.x + 2, l.y + 7, 8, 8), 4, *color);
             let name_r = Rect::new(l.x + 18, l.y, l.w - 18, l.h);
-            let w = cx.text(
-                FontId::Bold,
-                t.size_small - 1.0,
-                name_r,
-                Align::Left,
-                t.text,
-                name,
-            );
+            let w = cx.text(FontId::Bold, SIZE_FLOOR, name_r, Align::Left, t.text, name);
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(name_r.x + w, l.y, (name_r.w - w).max(0), l.h),
                 Align::Left,
                 t.text_dim,
@@ -1353,7 +1347,7 @@ impl Widget for AddPanel {
         if v.heard.len() > most {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 line(most - 1),
                 Align::Left,
                 t.text_dim,
@@ -1417,7 +1411,7 @@ impl Widget for AddPanel {
         }
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             g.role_words,
             Align::Left,
             t.text_dim,
@@ -1434,7 +1428,7 @@ impl Widget for AddPanel {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 g.sound,
                 Align::Right,
                 t.text_dim,
@@ -1448,7 +1442,7 @@ impl Widget for AddPanel {
         };
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             g.status,
             Align::Left,
             ink,
@@ -1648,7 +1642,7 @@ impl Widget for ChordsCard {
         for (k, line) in v.changed.iter().take(3).enumerate() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(x, g.changed_y + k as i32 * 22, r.w - 2 * PAD, 22),
                 Align::Left,
                 t.text_dim,
@@ -1661,14 +1655,7 @@ impl Widget for ChordsCard {
             t.text_dim
         };
         let font = if v.warn { FontId::Bold } else { FontId::Sans };
-        cx.text(
-            font,
-            t.size_small - 1.0,
-            g.verdict,
-            Align::Left,
-            ink,
-            &v.verdict,
-        );
+        cx.text(font, SIZE_FLOOR, g.verdict, Align::Left, ink, &v.verdict);
         for ((color, name, notes, ticked), b) in v.clips.iter().zip(&g.clips) {
             cx.canvas.fill_round_rect(*b, t.round(8), t.raised);
             let tick = Rect::new(b.x + 8, b.y + 6, 16, 16);
@@ -1676,7 +1663,7 @@ impl Widget for ChordsCard {
                 cx.canvas.fill_round_rect(tick, 4, t.accent);
                 cx.text(
                     FontId::Bold,
-                    t.size_small - 3.0,
+                    SIZE_FLOOR,
                     tick,
                     Align::Center,
                     t.ink_on(t.accent),
@@ -1688,7 +1675,7 @@ impl Widget for ChordsCard {
             let words = Rect::new(b.x + 34, b.y, b.w - 42, b.h);
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 words,
                 Align::Left,
                 t.readable(*color, t.raised),
@@ -1696,7 +1683,7 @@ impl Widget for ChordsCard {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 words,
                 Align::Right,
                 t.text_dim,
@@ -1705,22 +1692,19 @@ impl Widget for ChordsCard {
         }
         if let Some(f) = g.fit {
             button(cx, f, "Fit to the new chords", true, v.can_fit);
-            for (k, line) in [
-                "Notes under a changed chord move;",
-                "rhythm stays. Drums and audio",
-                "never move. UNDO takes it back.",
-            ]
-            .iter()
-            .enumerate()
-            {
-                cx.text(
-                    FontId::Sans,
-                    t.size_small - 2.0,
-                    Rect::new(x, g.foot_y + k as i32 * 18, r.w - 2 * PAD, 18),
-                    Align::Left,
-                    t.text_dim,
-                    line,
-                );
+            let lines = cx.wrap(
+                FontId::Sans,
+                SIZE_FLOOR,
+                "Notes under a changed chord move; rhythm stays. Drums and audio never \
+                 move. UNDO takes it back.",
+                r.w - 2 * PAD,
+            );
+            for (k, line) in lines.iter().enumerate() {
+                let at = Rect::new(x, g.foot_y + k as i32 * 18, r.w - 2 * PAD, 18);
+                if at.bottom() > r.bottom() {
+                    break;
+                }
+                cx.text(FontId::Sans, SIZE_FLOOR, at, Align::Left, t.text_dim, line);
             }
         }
     }

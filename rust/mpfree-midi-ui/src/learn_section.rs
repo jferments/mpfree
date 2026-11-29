@@ -63,6 +63,7 @@
 //! [`Live::follow_learning`]: crate::Live::follow_learning
 //! [`LearnLive`]: crate::LearnLive
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::Cell;
 
 use mpfree_midi::learn::{Encoding, Mode, Saved, Source, Takeover};
@@ -1618,7 +1619,7 @@ impl Learn {
         );
         segment(cx, r.back[0], "Off", !f.send_back, true);
         segment(cx, r.back[1], "On", f.send_back, true);
-        para(cx, t.size_small * 0.9, r.says, t.text_dim, &follow_says(m));
+        para(cx, SIZE_FLOOR, r.says, t.text_dim, &follow_says(m));
     }
 
     /// The transport card: a button for each of the transport's controls,
@@ -1640,7 +1641,7 @@ impl Learn {
         }
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(ci.x, ci.y + BUTTON_H, ci.w, 2 * SAYS_LINE_H),
             t.text_dim,
             "Tap one, then press a button or move a knob on your controller. It works in every project.",
@@ -1656,7 +1657,7 @@ impl Learn {
         let last = pick_rects(l)[7];
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(
                 ci.x,
                 last.bottom() + 6,
@@ -1695,7 +1696,7 @@ impl Learn {
         }
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(ci.x, ci.y + BUTTON_H, ci.w, 2 * SAYS_LINE_H),
             t.text_dim,
             "Pick a track, tap one, then press a button on your controller. It is kept with this song.",
@@ -1710,7 +1711,7 @@ impl Learn {
         let last = pick_rects(l)[7];
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(
                 ci.x,
                 last.bottom() + 6,
@@ -1743,7 +1744,7 @@ impl Learn {
         }
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(ci.x, ci.y + BUTTON_H, ci.w, 2 * SAYS_LINE_H),
             t.text_dim,
             "Tap one, then press a footswitch or a button on your controller. It works in every project.",
@@ -1757,7 +1758,7 @@ impl Learn {
         let last = looper_rects(l).1[8];
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(
                 ci.x,
                 last.bottom() + 6,
@@ -1789,7 +1790,7 @@ impl Learn {
         }
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(ci.x, ci.y + BUTTON_H, ci.w, 2 * SAYS_LINE_H),
             t.text_dim,
             "Tap one, then move a knob or a fader (or press a button) on your controller. \
@@ -1803,7 +1804,7 @@ impl Learn {
         let last = rects[rects.len() - 1];
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(
                 last.right() + 12,
                 last.y - 4,
@@ -1837,7 +1838,7 @@ impl Learn {
         }
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(ci.x, ci.y + BUTTON_H, ci.w, 2 * SAYS_LINE_H),
             t.text_dim,
             "Tap one, then press a footswitch or a button on your controller. \
@@ -1850,7 +1851,7 @@ impl Learn {
         let last = rects[6];
         para(
             cx,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(
                 ci.x,
                 last.bottom() + 6,
@@ -2079,7 +2080,7 @@ impl IoSection for Learn {
             cx.canvas.fill_round_rect(chip, t.round(6), t.accent2);
             cx.text(
                 FontId::Bold,
-                t.size_small * 0.85,
+                SIZE_FLOOR,
                 chip,
                 Align::Center,
                 t.ink_on(t.accent2),
@@ -2135,7 +2136,7 @@ impl IoSection for Learn {
         if let Some(key) = l.key {
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.85,
+                SIZE_FLOOR,
                 key,
                 Align::Right,
                 t.text_faint,
@@ -2148,7 +2149,7 @@ impl IoSection for Learn {
         for (i, h) in ["Control", "Moves", "Now", "Kept in"].iter().enumerate() {
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.85,
+                SIZE_FLOOR,
                 Rect::new(cols[i].0 + 10, inner.y, cols[i].1 - 10, TABLE_HEAD_H),
                 Align::Left,
                 t.text_faint,
@@ -2219,7 +2220,7 @@ impl IoSection for Learn {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.9,
+                SIZE_FLOOR,
                 Rect::new(c.x + pw, c.y, c.w - pw, c.h),
                 Align::Left,
                 dim,
@@ -2248,7 +2249,7 @@ impl IoSection for Learn {
             };
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.9,
+                SIZE_FLOOR,
                 Rect::new(c.x + mw, c.y, c.w - mw, c.h),
                 Align::Left,
                 sub_ink,
@@ -2288,20 +2289,13 @@ impl IoSection for Learn {
                 Kept::Project => (t.accent2, "PROJECT"),
             };
             cx.canvas.stroke_round_rect(chip, t.round(6), 1, fill);
-            cx.text(
-                FontId::Bold,
-                t.size_small * 0.8,
-                chip,
-                Align::Center,
-                fill,
-                word,
-            );
+            cx.text(FontId::Bold, SIZE_FLOOR, chip, Align::Center, fill, word);
         }
         if all.len() > shown {
             let lr = Rect::new(l.body.x + 10, l.table.bottom() - 22, l.body.w - 20, 18);
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.85,
+                SIZE_FLOOR,
                 lr,
                 Align::Left,
                 t.text_faint,

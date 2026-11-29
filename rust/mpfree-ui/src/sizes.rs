@@ -21,6 +21,11 @@ pub const SIZE_TITLE: f32 = 19.0;
 pub const SIZE_BODY: f32 = 17.0;
 /// Small text: values, notes, hints.
 pub const SIZE_SMALL: f32 = 14.0;
+/// The smallest size for text anyone needs to read: nothing on Play, Mix,
+/// the Sequencer, the Looper or Arrange is drawn smaller (the touch
+/// design's 14 px floor, layout spec 1a), and the app's text size check
+/// (`mpfree-app/tests/text_sizes.rs`) lets no screen gain text under it.
+pub const SIZE_FLOOR: f32 = 14.0;
 /// Numbers and code in the mono face.
 pub const SIZE_MONO: f32 = 14.0;
 /// The face drawn wherever a widget asks for the regular face.

@@ -16,6 +16,7 @@
 //! (6.2) join it as they are built. The page builds it
 //! ([`crate::view::clip_tools`]).
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Class, EventKind, Fingers, FontId, PaintCx, Press, Rect, Target, Touch};
 
 /// A tap on tool `k` reports `Toggle(TOOLS_TAP + k)`.
@@ -104,7 +105,7 @@ impl ClipTools {
             .stroke_round_rect(p.card, t.round(12), 1, t.outline);
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             p.title,
             Align::Left,
             t.text_dim,
@@ -132,7 +133,7 @@ impl ClipTools {
                 name,
                 &tool.name,
             );
-            let px = t.size_small - 1.0;
+            let px = SIZE_FLOOR;
             for (i, line) in wrap(cx, &tool.line, px, b.w - 28)
                 .iter()
                 .take(3)
@@ -260,7 +261,7 @@ fn close_area(r: Rect, card: Rect) -> Rect {
 }
 
 /// `text` in lines no wider than `w` at `px`, broken between words.
-fn wrap(cx: &mut PaintCx, text: &str, px: f32, w: i32) -> Vec<String> {
+pub(crate) fn wrap(cx: &mut PaintCx, text: &str, px: f32, w: i32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split(' ') {
         match lines.last_mut() {

@@ -1,13 +1,15 @@
 # Runs of text under 3:1 contrast that a sample screen may have, per built-in
-# theme: THEME PAGE COUNT # REASON. Checked by tests/theme_contrast.rs; the
-# counts may only go down. Write them with
+# theme: THEME PAGE COUNT # REASON. On the performance pages (Play, the
+# Sequencer, the Looper, Arrange, the mixer) words count under 4.5:1, and a
+# faded control's words and marks under 3:1 (touch A9). Checked by
+# tests/theme_contrast.rs; the counts may only go down. Write them with
 #     MPFREE_LINT_BLESS=1 cargo test -p mpfree-app --test theme_contrast
 abletown arp-pattern 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
 abletown arp-pattern-mine 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
 abletown arp-pattern-rolls 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
 abletown arp-workspace-record 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
-abletown arrange-clips-loop-print 8 # the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the Print row's or its line's
+abletown arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+abletown arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 abletown arrange-instruments 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
@@ -16,25 +18,24 @@ abletown browser-save-as-card 2 # the stars of the Projects rows under the Save 
 abletown browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 abletown chain 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown chain-comp 3 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown chain-notes 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown chain-xy 6 # as chain (the same page and runs; the XY marks add none)
-abletown clips 12 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+abletown clips 16 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown clips-add-part 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 abletown clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 abletown clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 abletown clips-card 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 abletown clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-abletown clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-abletown clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-abletown clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
 abletown clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
 abletown clips-card-direction 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown clips-card-mutate 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
+abletown clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 abletown clips-chord-picker 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-abletown clips-chords 7 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-abletown clips-loops 10 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-abletown clips-mutes 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown clips-chords 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown clips-loops 9 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+abletown clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+abletown clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+abletown clips-mutes 5 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 abletown clips-perform 7 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
@@ -43,24 +44,51 @@ abletown clips-scene-card 7 # the Clips grid's runs under the scene card, the sa
 abletown clips-solo 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown clips-tracks 5 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown clips-tracks-end 3 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown looper-empty 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown looper 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-countdown 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-empty 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown looper-free 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown looper-free-empty 1 # before the theme refactor (phase 0 baseline)
+abletown looper-free-empty 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-free-make-song 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown looper-free-own-time 2 # before the theme refactor (phase 0 baseline)
-abletown looper-listening 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown looper-master-refused 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown looper-sources 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown looper-window 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown looper-free-picked 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-free-stopped 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-listening 4 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-master-refused 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-move 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-move-ab 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-moved 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-smart-point 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-smart-point-ab 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-smart-point-memory-full 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-smart-point-snapped 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-take-gap 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-this-take 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown looper-window 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown macros 4 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown mixer-io-learn 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown mixer-io-learn-clips 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown mixer-io-learn-looper 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown mixer-io-learn-play 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown mixer-io-learn-show 1 # as mixer-io-learn-play: the same faded PROJECT chip on the mid grey (live shows B1)
-abletown mixer-io-monitor 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown mixer-io-port 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
-abletown sample-auto 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown mixer 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-effects 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-eq 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-controller 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-cv-moving 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-learn 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-learn-clips 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-learn-looper 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-learn-play 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-learn-show 2 # as mixer-io-learn-play: the same faded PROJECT chip on the mid grey (live shows B1); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-monitor 5 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-port 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-routing 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-io-routing-blocks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown mixer-perform 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown play-16-levels 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown play-all-loop 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown play-free-loops 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown play-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown sequencer-gear-lanes 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown sequencer-notes-continue-picks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+abletown sequencer-silent-locks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 abletown synth 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown synth-on-kit 3 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown synth-pads-preview 3 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
@@ -68,369 +96,183 @@ abletown synth-routes 12 # AbleTown (22 Nov): faded off-state labels and small m
 abletown synth-table 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown synth-voice 7 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown xy-banner 3 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
-console arp-quick-band 1 # before the theme refactor (phase 0 baseline)
-console arp-quick-band-phrase 2 # the same runs as play-synth (the Play page on a synth under the band: the root's tag on its key), none of the band's
-console arp-quick-band-pushed 1 # the same runs as arp-quick-band (the Play page under the band), none of the Modifier's
-console arrange-clips-audio 1 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-console arrange-clips-audio-card 2 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
-console arrange-clips-audio-cells 1 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has
-console arrange-clips-audio-copies 1 # new screen (audio tracks 5c.2): the faint labels arrange-clips-audio has
-console arrange-clips-audio-made-at 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
-console arrange-clips-audio-once 2 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has, and a once clip's faint Fit to tempo; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
-console arrange-clips-audio-overdub 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of Overdub's
-console arrange-clips-audio-overdub-short 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of the tools', its faint Overdub included
-console arrange-clips-audio-overdub-wait 1 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-card but its faint Until ready (Riff is on Stretch here), so the pager's faint ‹; none of the cell's "loop at 17.1" or the hint line's
-console arrange-clips-audio-slip 2 # new screen (audio tracks 6.1 screens): the same runs as arrange-clips-audio-card, the card scrolled to its Slip row (the pager's faint ‹ on its first page, Until ready's faint "—"), and in Spaceship its faint card text
-console arrange-clips-audio-stretch 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
-console arrange-clips-audio-tools 1 # new screen (audio tracks 6.1.3 screens, part 2): the pager's faint ‹ the clip card screens have; none of the tools'
-console arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
-console arrange-clips-loop-print 8 # the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the Print row's or its line's
+console arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+console arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 console arrange-instruments 1 # before the theme refactor (phase 0 baseline)
-console arrange-song-tempo 1 # before the theme refactor (phase 0 baseline)
-console browser 3 # before the theme refactor (phase 0 baseline)
-console browser-kits 1 # before the theme refactor (phase 0 baseline)
+console arrange-list-scene-card 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-add 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-audio 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-audio-blocks 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-loop-blocks 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-over 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-panel 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-panel-mix 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-picks-drag 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-region-commit 5 # 6.1 (main, 29 Nov): the Edit card's pages; Console's words on see-through region fills over its scanlines (4.2 to 4.4:1), as on the other Song pages; touch A9: what is left to raise
+console arrange-song-region-consolidating 5 # 6.1 (main, 29 Nov): the Edit card's pages; Console's words on see-through region fills over its scanlines (4.2 to 4.4:1), as on the other Song pages; touch A9: what is left to raise
+console arrange-song-region-edit 5 # 6.1 (main, 29 Nov): the Edit card's pages; Console's words on see-through region fills over its scanlines (4.2 to 4.4:1), as on the other Song pages; touch A9: what is left to raise
+console arrange-song-region-original 5 # 6.1 (main, 29 Nov): the Edit card's pages; Console's words on see-through region fills over its scanlines (4.2 to 4.4:1), as on the other Song pages; touch A9: what is left to raise
+console arrange-song-region-tempo 5 # new screen (audio tracks 5c.3): the Tempo card's faint From its length (it would make nothing there), as a faint button elsewhere; in Spaceship also the Song view's faint labels, as arrange-song; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-takes 4 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-tempo 7 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console arrange-song-tracks 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console browser 2 # before the theme refactor (phase 0 baseline)
 console browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
-console browser-samples 7 # before the theme refactor (phase 0 baseline)
-console browser-save-as-card 3 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
-console browser-xy-layouts 3 # as browser (the same runs: each row's star while not starred)
+console browser-samples 6 # before the theme refactor (phase 0 baseline)
+console browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
+console browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 console chain 1 # before the theme refactor (phase 0 baseline)
-console chain-sidechain-list 1 # before the theme refactor (phase 0 baseline)
 console chain-xy 1 # as chain (the same page and runs; the XY marks add none)
 console clips 10 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 console clips-add-part 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-console clips-add-part-new-track 8 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-console clips-add-part-phrase 9 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips, and the faint Try again of a phrase; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+console clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+console clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips, and the faint Try again of a phrase; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 console clips-card 1 # before the theme refactor (phase 0 baseline)
-console clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 console clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-console clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-console clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-console clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
 console clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
 console clips-card-direction 1 # before the theme refactor (phase 0 baseline)
 console clips-card-mutate 1 # before the theme refactor (phase 0 baseline)
+console clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
+console clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 console clips-chord-picker 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 console clips-chords 7 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-console clips-loops 8 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-console clips-mutes 1 # before the theme refactor (phase 0 baseline)
+console clips-loops 9 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+console clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+console clips-mutes 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
-console clips-perform 16 # before the theme refactor (phase 0 baseline)
-console clips-perform-open 16 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
-console clips-perform-capture 18 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
-console clips-perform-song 16 # the Clips grid's runs, as clips-perform; none of the preview's own
-console clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
-console clips-solo 3 # before the theme refactor (phase 0 baseline)
+console clips-perform 10 # before the theme refactor (phase 0 baseline)
+console clips-perform-capture 8 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
+console clips-perform-open 10 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
+console clips-perform-song 9 # the Clips grid's runs, as clips-perform; none of the preview's own
+console clips-scene-card 9 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console clips-solo 1 # before the theme refactor (phase 0 baseline)
 console clips-tracks 5 # before the theme refactor (phase 0 baseline)
-console clips-tracks-end 4 # before the theme refactor (phase 0 baseline)
-console looper 3 # before the theme refactor (phase 0 baseline)
-console looper-countdown 4 # before the theme refactor (phase 0 baseline)
-console looper-empty 2 # before the theme refactor (phase 0 baseline)
-console looper-free 2 # before the theme refactor (phase 0 baseline)
-console looper-free-empty 2 # before the theme refactor (phase 0 baseline)
-console looper-free-make-song 2 # the Looper page's own runs, as looper-free-picked (the deck's empty loops); none in Make song's button
-console looper-free-own-time 2 # before the theme refactor (phase 0 baseline)
-console looper-free-picked 3 # before the theme refactor (phase 0 baseline)
-console looper-free-stopped 2 # before the theme refactor (phase 0 baseline)
-console looper-history 2 # before the theme refactor (phase 0 baseline)
-console looper-listen 2 # before the theme refactor (phase 0 baseline)
-console looper-listening 2 # before the theme refactor (phase 0 baseline)
-console looper-loops 3 # before the theme refactor (phase 0 baseline)
-console looper-master-refused 2 # before the theme refactor (phase 0 baseline)
-console looper-move 2 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
-console looper-move-ab 2 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
-console looper-moved 2 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
-console looper-perform-throws 2 # before the theme refactor (phase 0 baseline)
-console looper-smart-ask 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-chip 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-close-call 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-point 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-point-ab 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-point-memory-full 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-point-snapped 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-snapped 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-smart-start 2 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-console looper-sources 2 # before the theme refactor (phase 0 baseline)
-console looper-take-gap 3 # before the theme refactor (phase 0 baseline)
-console looper-this-take 3 # before the theme refactor (phase 0 baseline)
-console looper-window 2 # before the theme refactor (phase 0 baseline)
-console mixer 11 # before the theme refactor (phase 0 baseline)
-console mixer-audio-tracks 7 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-console mixer-effects 1 # before the theme refactor (phase 0 baseline)
-console mixer-eq 1 # before the theme refactor (phase 0 baseline)
-console mixer-instruments 5 # before the theme refactor (phase 0 baseline)
-console mixer-io-learn 1 # before the theme refactor (phase 0 baseline)
-console mixer-io-learn-clips 1 # before the theme refactor (phase 0 baseline)
-console mixer-io-learn-looper 1 # before the theme refactor (phase 0 baseline)
-console mixer-io-learn-play 1 # before the theme refactor (phase 0 baseline)
-console mixer-io-learn-show 1 # as mixer-io-learn-play: the Learn section's faint runs (live shows B1)
-console mixer-perform 1 # new screen (touch plan A7a, the Perform look): the Tracks tab's count, as on mixer
-console mixer-sends 1 # new screen (touch plan A7a, the Sends look): the Tracks tab's count, as on mixer
-console pads-edit 2 # before the theme refactor (phase 0 baseline)
-console pads-edit-filter 3 # as pads-edit (the picked section tab's faint summary, Scenes' faint Return to A) plus the filter heading's Paste, faint until a filter is copied (filter gap F5)
-console pads-edit-filter-moves 1 # the picked section tab's faint summary, as on pads-edit; what moves the filter adds none (filter gap F5)
-console pads-edit-filter-types 2 # as pads-edit (the picked section tab's faint summary, Scenes' faint Return to A); the types view adds none (filter gap F5)
-console pads-edit-keys 7 # before the theme refactor (phase 0 baseline)
-console pads-edit-keys-crossfade 5 # before the theme refactor (phase 0 baseline)
-console pads-edit-keys-mapped 5 # before the theme refactor (phase 0 baseline)
-console pads-edit-kit-tuning 7 # as pads-edit-keys (the same Edit pad page and runs; the kit's Tuning row adds none)
-console pads-edit-ladder 6 # as pads-edit-filter plus the faint Slope stepper (‹ 24 dB ›), as the Ladder's slope is fixed (filter gap F5)
-console pads-edit-layers 6 # before the theme refactor (phase 0 baseline)
-console pads-edit-levels 7 # before the theme refactor (phase 0 baseline)
-console pads-edit-links 10 # before the theme refactor (phase 0 baseline)
-console pads-edit-mono 2 # before the theme refactor (phase 0 baseline)
-console pads-edit-movement 2 # before the theme refactor (phase 0 baseline)
-console pads-edit-scenes 1 # before the theme refactor (phase 0 baseline)
-console pads-edit-slices 2 # before the theme refactor (phase 0 baseline)
-console pads-pad 3 # before the theme refactor (phase 0 baseline)
-console pads-perform 6 # before the theme refactor (phase 0 baseline)
-console pads-perform-clips 14 # a window page: its empty cells' faint "empty", the faint Copy, Paste, Clear and throw buttons, the chips' sub-lines, as pads-perform (5.5)
-console pads-perform-knobs 6 # before the theme refactor (phase 0 baseline)
-console pads-perform-scenes 7 # a window page: its empty cells' faint "empty", the faint Copy, Paste, Clear and throw buttons, the chips' sub-lines, as pads-perform (5.5)
-console pads-types 17 # before the theme refactor (phase 0 baseline)
-console play 1 # before the theme refactor (phase 0 baseline)
-console play-controller 1 # before the theme refactor (phase 0 baseline)
-console play-hints-new 1 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-console play-hints-quiet 1 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-console play-hints-shift 1 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-console play-hints-told 1 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-console play-keys 1 # the Play page's own runs (Capture, the loop row's + marks, the master scale), as on play (live shows C1)
-console play-macros 1 # before the theme refactor (phase 0 baseline)
-console play-pad-types 1 # before the theme refactor (phase 0 baseline)
-console play-rec-both 1 # before the theme refactor (phase 0 baseline)
+console clips-tracks-end 3 # before the theme refactor (phase 0 baseline)
+console looper 1 # before the theme refactor (phase 0 baseline)
+console looper-countdown 1 # before the theme refactor (phase 0 baseline)
+console looper-free-make-song 1 # the Looper page's own runs, as looper-free-picked (the deck's empty loops); none in Make song's button
+console looper-free-picked 1 # before the theme refactor (phase 0 baseline)
+console looper-free-stopped 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console looper-history 1 # before the theme refactor (phase 0 baseline)
+console looper-listen 1 # before the theme refactor (phase 0 baseline)
+console looper-loops 1 # before the theme refactor (phase 0 baseline)
+console looper-move 1 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
+console looper-move-ab 1 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
+console looper-moved 1 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
+console looper-perform-throws 1 # before the theme refactor (phase 0 baseline)
+console looper-smart-ask 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-chip 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-close-call 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-point 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-point-ab 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-point-memory-full 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-point-snapped 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-snapped 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-smart-start 1 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
+console looper-take-gap 1 # before the theme refactor (phase 0 baseline)
+console looper-this-take 1 # before the theme refactor (phase 0 baseline)
+console pads-edit-layers 1 # before the theme refactor (phase 0 baseline)
+console pads-edit-levels 1 # before the theme refactor (phase 0 baseline)
+console pads-edit-links 1 # before the theme refactor (phase 0 baseline)
+console play-16-levels 16 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console play-all-loop 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console play-free-loops 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console play-loop 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console play-patches 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console play-rec-list 1 # before the theme refactor (phase 0 baseline)
-console play-rec-pad 1 # before the theme refactor (phase 0 baseline)
-console play-rec-ready 1 # before the theme refactor (phase 0 baseline)
-console play-rec-tracks 1 # before the theme refactor (phase 0 baseline)
-console play-synth 2 # before the theme refactor (phase 0 baseline)
-console play-synth-chords 3 # before the theme refactor (phase 0 baseline)
+console play-synth 1 # before the theme refactor (phase 0 baseline)
+console play-synth-chords 2 # before the theme refactor (phase 0 baseline)
 console play-synth-in-key 1 # before the theme refactor (phase 0 baseline)
-console sample 3 # before the theme refactor (phase 0 baseline)
-console sample-chop 3 # before the theme refactor (phase 0 baseline)
-console sample-chop-audio 6 # before the theme refactor (phase 0 baseline)
-console sample-chop-keys 3 # before the theme refactor (phase 0 baseline)
-console sample-chop-live 4 # before the theme refactor (phase 0 baseline)
-console sample-chop-new-kit 6 # before the theme refactor (phase 0 baseline)
-console sample-chop-on 4 # before the theme refactor (phase 0 baseline)
-console sample-chop-one-pad 3 # before the theme refactor (phase 0 baseline)
-console sample-chop-phrase 3 # before the theme refactor (phase 0 baseline)
-console sample-chop-pitch 3 # before the theme refactor (phase 0 baseline)
-console sample-grain 4 # before the theme refactor (phase 0 baseline)
-console sample-grain-filter 4 # before the theme refactor (phase 0 baseline)
-console sample-grain-mod 4 # new screen (sampler step 17c): the faint labels the other sample-grain screens have
-console sample-grain-original 4 # new screen (sampler step 21): the faint labels the other sample-grain screens have; none of Original's, whose words use ink_on and the note readable
-console sample-grain-movement 4 # before the theme refactor (phase 0 baseline)
-console sample-grain-presets 4 # before the theme refactor (phase 0 baseline)
-console sample-grain-shape 4 # before the theme refactor (phase 0 baseline)
-console sample-layer-chips 5 # new screen (sampler step 15e's follow-up): the faint labels every Sample page screen has (REC, the recall card, the ruler, Off)
-console sample-memory 5 # new screen (sampler step 22c-3b): the faint labels every Sample page screen has (REC, the Keep card, the ruler, Off); none of the Memory stepper's
-console sample-name-symbols 1 # before the theme refactor (phase 0 baseline)
-console sample-recall 1 # before the theme refactor (phase 0 baseline)
-console sample-recording 12 # before the theme refactor (phase 0 baseline)
-console sample-warp 4 # before the theme refactor (phase 0 baseline)
-console sample-zoomed 4 # before the theme refactor (phase 0 baseline)
+console sample-name-symbols 2 # touch A9 (29 Nov): the faintest-part measure counts the big name where the selection runs under part of it
 console sequencer-gear-lane-lfo 3 # before the theme refactor (phase 0 baseline)
-console sequencer-gear-lanes 4 # before the theme refactor (phase 0 baseline)
+console sequencer-gear-lanes 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console sequencer-lock-lanes 4 # before the theme refactor (phase 0 baseline); touch plan A6a: one more, a chance step's dashed outline (a mark, not text; its 50 % chip says it in readable ink) on the taller steps' bright velocity bar, until text and contrast (touch plan A9)
-console sequencer-silent-locks 3 # the same runs as sequencer-steps-synth (the root tag on the picked row, a picked step's badge, Spaceship's meter and Throws labels) and a lock lane's outline as on sequencer-steps; none of its own
+console sequencer-notes 6 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-notes-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-notes-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-notes-pads 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-notes-scale 6 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-notes-scales 6 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-notes-tool 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console sequencer-silent-locks 4 # the same runs as sequencer-steps-synth (the root tag on the picked row, a picked step's badge, Spaceship's meter and Throws labels) and a lock lane's outline as on sequencer-steps; none of its own; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console sequencer-step-ratchet 3 # the same runs as sequencer-steps (the Steps page under it, phase 0 baseline), none of its own; touch plan A6a: one more, a chance step's dashed outline (a mark, not text; its 50 % chip says it in readable ink) on the taller steps' bright velocity bar, until text and contrast (touch plan A9)
 console sequencer-steps 3 # before the theme refactor (phase 0 baseline); touch plan A6a: one more, a chance step's dashed outline (a mark, not text; its 50 % chip says it in readable ink) on the taller steps' bright velocity bar, until text and contrast (touch plan A9)
 console sequencer-steps-synth 3 # before the theme refactor (phase 0 baseline)
-console sequencer-value-lanes 3 # the same runs as sequencer-steps (the Steps page under it, phase 0 baseline), none of its own; touch plan A6a: one more, a chance step's dashed outline (a mark, not text; its 50 % chip says it in readable ink) on the taller steps' bright velocity bar, until text and contrast (touch plan A9)
-console status-red-hint 1 # the Play page's own runs, as on play (System status phase 2)
-console synth 2 # before the theme refactor (phase 0 baseline)
-console synth-filter 1 # before the theme refactor (phase 0 baseline)
-console synth-lfo-2 1 # before the theme refactor (phase 0 baseline)
+console sequencer-value-lanes 4 # the same runs as sequencer-steps (the Steps page under it, phase 0 baseline), none of its own; touch plan A6a: one more, a chance step's dashed outline (a mark, not text; its 50 % chip says it in readable ink) on the taller steps' bright velocity bar, until text and contrast (touch plan A9); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+console synth 1 # before the theme refactor (phase 0 baseline)
 console synth-on-kit 1 # before the theme refactor (phase 0 baseline)
 console synth-pads-preview 1 # before the theme refactor (phase 0 baseline)
-console synth-routes 1 # before the theme refactor (phase 0 baseline)
-console synth-table 4 # before the theme refactor (phase 0 baseline)
-console synth-track 1 # before the theme refactor (phase 0 baseline)
-console synth-voice 3 # before the theme refactor (phase 0 baseline)
-console synth-xy 1 # as synth-filter (the same page and runs; the XY marks add none)
+console synth-table 3 # before the theme refactor (phase 0 baseline)
+console synth-voice 2 # before the theme refactor (phase 0 baseline)
 console xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
-default arp-quick-band 9 # before the theme refactor (phase 0 baseline)
-default arp-quick-band-phrase 10 # the same runs as play-synth (the Play page on a synth under the band: the root's tag on its key), none of the band's
-default arp-quick-band-pushed 9 # the same runs as arp-quick-band (the Play page under the band), none of the Modifier's
-default arp-workspace-record 3 # before the theme refactor (phase 0 baseline)
-default arrange-clips-audio 1 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-default arrange-clips-audio-card 2 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
-default arrange-clips-audio-cells 1 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has
-default arrange-clips-audio-copies 1 # new screen (audio tracks 5c.2): the faint labels arrange-clips-audio has
-default arrange-clips-audio-made-at 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
-default arrange-clips-audio-once 2 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has, and a once clip's faint Fit to tempo; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
-default arrange-clips-audio-overdub 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of Overdub's
-default arrange-clips-audio-overdub-short 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of the tools', its faint Overdub included
-default arrange-clips-audio-overdub-wait 1 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-card but its faint Until ready (Riff is on Stretch here), so the pager's faint ‹; none of the cell's "loop at 17.1" or the hint line's
-default arrange-clips-audio-slip 2 # new screen (audio tracks 6.1 screens): the same runs as arrange-clips-audio-card, the card scrolled to its Slip row (the pager's faint ‹ on its first page, Until ready's faint "—"), and in Spaceship its faint card text
-default arrange-clips-audio-stretch 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
-default arrange-clips-audio-tools 1 # new screen (audio tracks 6.1.3 screens, part 2): the pager's faint ‹ the clip card screens have; none of the tools'
-default arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
-default arrange-clips-loop-print 8 # the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the Print row's or its line's
+default arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+default arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 default arrange-instruments 1 # before the theme refactor (phase 0 baseline)
-default browser 3 # before the theme refactor (phase 0 baseline)
-default browser-kits 1 # before the theme refactor (phase 0 baseline)
+default arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+default arrange-song-picks-drag 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+default browser 2 # before the theme refactor (phase 0 baseline)
 default browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
-default browser-samples 7 # before the theme refactor (phase 0 baseline)
-default browser-save-as-card 3 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
-default browser-xy-layouts 3 # as browser (the same runs: each row's star while not starred)
-default chain 2 # before the theme refactor (phase 0 baseline)
-default chain-comp 1 # before the theme refactor (phase 0 baseline)
-default chain-sidechain 1 # before the theme refactor (phase 0 baseline)
-default chain-sidechain-list 8 # before the theme refactor (phase 0 baseline)
-default chain-xy 2 # as chain (the same page and runs; the XY marks add none)
+default browser-samples 6 # before the theme refactor (phase 0 baseline)
+default browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
+default browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
+default chain 1 # before the theme refactor (phase 0 baseline)
+default chain-xy 1 # as chain (the same page and runs; the XY marks add none)
 default clips 10 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 default clips-add-part 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-default clips-add-part-new-track 8 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-default clips-add-part-phrase 9 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips, and the faint Try again of a phrase; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+default clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+default clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips, and the faint Try again of a phrase; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 default clips-card 1 # before the theme refactor (phase 0 baseline)
-default clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 default clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-default clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-default clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-default clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
 default clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
 default clips-card-direction 1 # before the theme refactor (phase 0 baseline)
 default clips-card-mutate 1 # before the theme refactor (phase 0 baseline)
+default clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
+default clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 default clips-chord-picker 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 default clips-chords 7 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 default clips-loops 8 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-default clips-mutes 1 # before the theme refactor (phase 0 baseline)
+default clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+default clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+default clips-mutes 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 default clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
-default clips-perform 16 # before the theme refactor (phase 0 baseline)
-default clips-perform-open 16 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
-default clips-perform-capture 18 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
-default clips-perform-song 16 # the Clips grid's runs, as clips-perform; none of the preview's own
+default clips-perform 7 # before the theme refactor (phase 0 baseline)
+default clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
+default clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 default clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
-default clips-solo 15 # before the theme refactor (phase 0 baseline)
+default clips-solo 1 # before the theme refactor (phase 0 baseline)
 default clips-tracks 5 # before the theme refactor (phase 0 baseline)
-default clips-tracks-end 4 # before the theme refactor (phase 0 baseline)
-default looper 4 # before the theme refactor (phase 0 baseline)
-default looper-countdown 3 # before the theme refactor (phase 0 baseline)
-default looper-empty 8 # before the theme refactor (phase 0 baseline)
-default looper-free 8 # before the theme refactor (phase 0 baseline)
-default looper-free-empty 8 # before the theme refactor (phase 0 baseline)
-default looper-free-make-song 4 # the Looper page's own runs, as looper-free-picked (the deck's empty loops); none in Make song's button
-default looper-free-own-time 8 # before the theme refactor (phase 0 baseline)
-default looper-free-picked 4 # before the theme refactor (phase 0 baseline)
-default looper-free-stopped 4 # before the theme refactor (phase 0 baseline)
-default looper-history 7 # before the theme refactor (phase 0 baseline)
-default looper-listen 7 # before the theme refactor (phase 0 baseline)
-default looper-listening 7 # before the theme refactor (phase 0 baseline)
-default looper-loops 7 # before the theme refactor (phase 0 baseline)
-default looper-master-refused 8 # before the theme refactor (phase 0 baseline)
-default looper-move 7 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
-default looper-move-ab 7 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
-default looper-moved 7 # new screen (looper refactor R2, Move start / Move end): the Looper page's own runs, as looper-smart-point; none in the loop point view's steps, arrows, hits or your move
-default looper-perform-throws 7 # before the theme refactor (phase 0 baseline)
-default looper-smart-ask 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-chip 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-close-call 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-point 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-point-ab 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-point-memory-full 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-point-snapped 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-snapped 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-smart-start 7 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-default looper-sources 8 # before the theme refactor (phase 0 baseline)
-default looper-take-gap 4 # before the theme refactor (phase 0 baseline)
-default looper-this-take 4 # before the theme refactor (phase 0 baseline)
-default looper-window 8 # before the theme refactor (phase 0 baseline)
-default mixer 11 # before the theme refactor (phase 0 baseline)
-default mixer-audio-tracks 7 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-default mixer-effects 1 # before the theme refactor (phase 0 baseline)
-default mixer-eq 1 # before the theme refactor (phase 0 baseline)
-default mixer-instruments 5 # before the theme refactor (phase 0 baseline)
-default mixer-io-learn 1 # before the theme refactor (phase 0 baseline)
-default mixer-io-learn-clips 1 # before the theme refactor (phase 0 baseline)
-default mixer-io-learn-looper 1 # before the theme refactor (phase 0 baseline)
-default mixer-io-learn-play 1 # before the theme refactor (phase 0 baseline)
-default mixer-io-learn-show 1 # as mixer-io-learn-play: the Learn section's faint runs (live shows B1)
-default mixer-perform 1 # new screen (touch plan A7a, the Perform look): the Tracks tab's count, as on mixer
-default mixer-sends 1 # new screen (touch plan A7a, the Sends look): the Tracks tab's count, as on mixer
-default pads-edit 2 # before the theme refactor (phase 0 baseline)
-default pads-edit-filter 3 # as pads-edit (the picked section tab's faint summary, Scenes' faint Return to A) plus the filter heading's Paste, faint until a filter is copied (filter gap F5)
-default pads-edit-filter-moves 1 # the picked section tab's faint summary, as on pads-edit; what moves the filter adds none (filter gap F5)
-default pads-edit-filter-types 2 # as pads-edit (the picked section tab's faint summary, Scenes' faint Return to A); the types view adds none (filter gap F5)
-default pads-edit-keys 7 # before the theme refactor (phase 0 baseline)
-default pads-edit-keys-crossfade 5 # before the theme refactor (phase 0 baseline)
-default pads-edit-keys-mapped 5 # before the theme refactor (phase 0 baseline)
-default pads-edit-kit-tuning 7 # as pads-edit-keys (the same Edit pad page and runs; the kit's Tuning row adds none)
-default pads-edit-ladder 6 # as pads-edit-filter plus the faint Slope stepper (‹ 24 dB ›), as the Ladder's slope is fixed (filter gap F5)
-default pads-edit-layers 6 # before the theme refactor (phase 0 baseline)
-default pads-edit-levels 7 # before the theme refactor (phase 0 baseline)
-default pads-edit-links 10 # before the theme refactor (phase 0 baseline)
-default pads-edit-mono 2 # before the theme refactor (phase 0 baseline)
-default pads-edit-movement 2 # before the theme refactor (phase 0 baseline)
-default pads-edit-scenes 1 # before the theme refactor (phase 0 baseline)
-default pads-edit-slices 2 # before the theme refactor (phase 0 baseline)
-default pads-pad 3 # before the theme refactor (phase 0 baseline)
-default pads-perform 6 # before the theme refactor (phase 0 baseline)
-default pads-perform-clips 14 # a window page: its empty cells' faint "empty", the faint Copy, Paste, Clear and throw buttons, the chips' sub-lines, as pads-perform (5.5)
-default pads-perform-knobs 6 # before the theme refactor (phase 0 baseline)
-default pads-perform-scenes 7 # a window page: its empty cells' faint "empty", the faint Copy, Paste, Clear and throw buttons, the chips' sub-lines, as pads-perform (5.5)
-default pads-types 17 # before the theme refactor (phase 0 baseline)
-default play 9 # before the theme refactor (phase 0 baseline)
-default play-all-loop 4 # before the theme refactor (phase 0 baseline)
-default play-controller 9 # before the theme refactor (phase 0 baseline)
-default play-free-loops 7 # before the theme refactor (phase 0 baseline)
-default play-hints-new 9 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-default play-hints-quiet 9 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-default play-hints-shift 9 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-default play-hints-told 9 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-default play-keys 9 # the Play page's own runs (Capture, the loop row's + marks, the master scale), as on play (live shows C1)
-default play-loop 7 # before the theme refactor (phase 0 baseline)
-default play-macros 9 # before the theme refactor (phase 0 baseline)
-default play-pad-types 9 # before the theme refactor (phase 0 baseline)
-default play-rec-both 9 # before the theme refactor (phase 0 baseline)
+default clips-tracks-end 3 # before the theme refactor (phase 0 baseline)
+default looper-free-stopped 1 # before the theme refactor (phase 0 baseline)
+default pads-edit-layers 1 # before the theme refactor (phase 0 baseline)
+default pads-edit-levels 1 # before the theme refactor (phase 0 baseline)
+default pads-edit-links 1 # before the theme refactor (phase 0 baseline)
+default play-16-levels 16 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+default play-all-loop 1 # before the theme refactor (phase 0 baseline)
+default play-free-loops 1 # before the theme refactor (phase 0 baseline)
+default play-loop 1 # before the theme refactor (phase 0 baseline)
 default play-rec-list 1 # before the theme refactor (phase 0 baseline)
-default play-rec-pad 9 # before the theme refactor (phase 0 baseline)
-default play-rec-ready 9 # before the theme refactor (phase 0 baseline)
-default play-rec-tracks 9 # before the theme refactor (phase 0 baseline)
-default play-synth 10 # before the theme refactor (phase 0 baseline)
-default play-synth-chords 11 # before the theme refactor (phase 0 baseline)
-default play-synth-in-key 8 # before the theme refactor (phase 0 baseline)
-default sample 3 # before the theme refactor (phase 0 baseline)
-default sample-chop 3 # before the theme refactor (phase 0 baseline)
-default sample-chop-audio 6 # before the theme refactor (phase 0 baseline)
-default sample-chop-keys 3 # before the theme refactor (phase 0 baseline)
-default sample-chop-live 4 # before the theme refactor (phase 0 baseline)
-default sample-chop-new-kit 6 # before the theme refactor (phase 0 baseline)
-default sample-chop-on 4 # before the theme refactor (phase 0 baseline)
-default sample-chop-one-pad 3 # before the theme refactor (phase 0 baseline)
-default sample-chop-phrase 3 # before the theme refactor (phase 0 baseline)
-default sample-chop-pitch 3 # before the theme refactor (phase 0 baseline)
-default sample-grain 4 # before the theme refactor (phase 0 baseline)
-default sample-grain-filter 4 # before the theme refactor (phase 0 baseline)
-default sample-grain-mod 4 # new screen (sampler step 17c): the faint labels the other sample-grain screens have
-default sample-grain-original 4 # new screen (sampler step 21): the faint labels the other sample-grain screens have; none of Original's, whose words use ink_on and the note readable
-default sample-grain-movement 4 # before the theme refactor (phase 0 baseline)
-default sample-grain-presets 4 # before the theme refactor (phase 0 baseline)
-default sample-grain-shape 4 # before the theme refactor (phase 0 baseline)
-default sample-layer-chips 5 # new screen (sampler step 15e's follow-up): the faint labels every Sample page screen has (REC, the recall card, the ruler, Off)
-default sample-memory 5 # new screen (sampler step 22c-3b): the faint labels every Sample page screen has (REC, the Keep card, the ruler, Off); none of the Memory stepper's
-default sample-recall 1 # before the theme refactor (phase 0 baseline)
-default sample-recording 12 # before the theme refactor (phase 0 baseline)
-default sample-warp 4 # before the theme refactor (phase 0 baseline)
-default sample-zoomed 4 # before the theme refactor (phase 0 baseline)
-default sequencer-gear-lane-lfo 1 # before the theme refactor (phase 0 baseline)
 default sequencer-gear-lanes 1 # before the theme refactor (phase 0 baseline)
 default sequencer-silent-locks 1 # the same runs as sequencer-steps-synth (the root tag on the picked row, a picked step's badge, Spaceship's meter and Throws labels) and a lock lane's outline as on sequencer-steps; none of its own
-default sequencer-steps-synth 2 # before the theme refactor (phase 0 baseline)
-default status-red-hint 9 # the Play page's own runs, as on play (System status phase 2)
-default synth 2 # before the theme refactor (phase 0 baseline)
-default synth-filter 1 # before the theme refactor (phase 0 baseline)
-default synth-lfo-2 1 # before the theme refactor (phase 0 baseline)
+default synth 1 # before the theme refactor (phase 0 baseline)
 default synth-on-kit 1 # before the theme refactor (phase 0 baseline)
 default synth-pads-preview 1 # before the theme refactor (phase 0 baseline)
-default synth-routes 1 # before the theme refactor (phase 0 baseline)
-default synth-table 4 # before the theme refactor (phase 0 baseline)
-default synth-track 1 # before the theme refactor (phase 0 baseline)
-default synth-voice 4 # before the theme refactor (phase 0 baseline)
-default synth-xy 1 # as synth-filter (the same page and runs; the XY marks add none)
+default synth-table 3 # before the theme refactor (phase 0 baseline)
+default synth-voice 2 # before the theme refactor (phase 0 baseline)
 default xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
-light arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
-light arrange-clips-loop-print 8 # the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the Print row's or its line's
-light arrange-instruments 1 # Light (phase 4): faint text, under 3:1 in Default too
+light arrange-clips-audio-made-at 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+light arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
+light arrange-instruments 2 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-list-link 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-list-linked 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-list-scene-card 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-report-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-show 4 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light browser 2 # Light (phase 4): faint text, under 3:1 in Default too
 light browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 light browser-samples 6 # Light (phase 4): faint text, under 3:1 in Default too
@@ -438,80 +280,103 @@ light browser-save-as-card 2 # the stars of the Projects rows under the Save as 
 light browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 light chain 1 # Light (phase 4): faint text, under 3:1 in Default too
 light chain-xy 1 # as chain (the same page and runs; the XY marks add none)
-light clips 11 # Light (phase 4): faint text, under 3:1 in Default too; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+light clips 11 # Light (phase 4): faint text, under 3:1 in Default too; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light clips-add-part 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 light clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 light clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-light clips-card 1 # Light (phase 4): faint text, under 3:1 in Default too
-light clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
-light clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-light clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-light clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-light clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
-light clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
-light clips-card-direction 1 # Light (phase 4): faint text, under 3:1 in Default too
-light clips-card-mutate 1 # Light (phase 4): faint text, under 3:1 in Default too
+light clips-card 2 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-card-continue 2 # the clip card's own runs, as clips-card (baseline before the theme refactor); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-card-convert 2 # the Clips grid's runs, as clips-card-mutate; none of the preview's own; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-card-direction 2 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-card-mutate 2 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-card-phrase 2 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-card-style 2 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light clips-chord-picker 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 light clips-chords 7 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-light clips-loops 9 # Light (phase 4): faint text, under 3:1 in Default too; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-light clips-mutes 1 # Light (phase 4): faint text, under 3:1 in Default too
+light clips-loops 8 # Light (phase 4): faint text, under 3:1 in Default too; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+light clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+light clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+light clips-mutes 5 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 light clips-perform 7 # Light (phase 4): faint text, under 3:1 in Default too
 light clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 light clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
-light clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
-light clips-solo 1 # Light (phase 4): faint text, under 3:1 in Default too
+light clips-scene-card 9 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light clips-solo 2 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light clips-tracks 5 # Light (phase 4): faint text, under 3:1 in Default too
 light clips-tracks-end 3 # Light (phase 4): faint text, under 3:1 in Default too
-light looper-empty 1 # Light (phase 4): faint text, under 3:1 in Default too
-light looper-free 1 # Light (phase 4): faint text, under 3:1 in Default too
-light looper-free-empty 1 # before the theme refactor (phase 0 baseline)
-light looper-free-own-time 1 # before the theme refactor (phase 0 baseline)
-light looper-listening 1 # Light (phase 4): faint text, under 3:1 in Default too
-light looper-master-refused 1 # Light (phase 4): faint text, under 3:1 in Default too
-light looper-sources 1 # Light (phase 4): faint text, under 3:1 in Default too
-light looper-window 1 # Light (phase 4): faint text, under 3:1 in Default too
+light looper-free-stopped 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-move 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-move-ab 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-moved 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-smart-point 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-smart-point-ab 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-smart-point-memory-full 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light looper-smart-point-snapped 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-effects 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-learn 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-learn-clips 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-learn-looper 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-learn-play 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-learn-show 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-monitor 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-port 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-routing 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-io-routing-blocks 4 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light mixer-perform 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-16-levels 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-all-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-free-loops 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-keys 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-pad-types 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-rec-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-rec-tracks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light play-xy-setup 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light sequencer-empty-clip 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light sequencer-gear-lanes 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+light sequencer-silent-locks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light synth 1 # Light (phase 4): faint text, under 3:1 in Default too
 light synth-on-kit 1 # Light (phase 4): faint text, under 3:1 in Default too
 light synth-pads-preview 1 # Light (phase 4): faint text, under 3:1 in Default too
 light synth-table 3 # Light (phase 4): faint text, under 3:1 in Default too
 light synth-voice 2 # Light (phase 4): faint text, under 3:1 in Default too
 light xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
-slate arp-pattern 2 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
-slate arp-pattern-mine 2 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
-slate arp-pattern-rolls 2 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
-slate arp-workspace-record 3 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
-slate arrange-clips-loop-print 8 # the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the Print row's or its line's
+slate arp-pattern 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
+slate arp-pattern-mine 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
+slate arp-pattern-rolls 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
+slate arp-workspace-record 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+slate arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 slate arrange-instruments 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate browser 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 slate browser-samples 6 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 slate browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 slate chain 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate chain-comp 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate chain-notes 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate chain-sidechain 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate chain-sidechain-list 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate chain-xy 2 # as chain (the same page and runs; the XY marks add none)
-slate clips 11 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+slate clips 10 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 slate clips-add-part 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 slate clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 slate clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 slate clips-card 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 slate clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-slate clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-slate clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-slate clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
 slate clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
 slate clips-card-direction 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate clips-card-mutate 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
+slate clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
 slate clips-chord-picker 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-slate clips-chords 7 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-slate clips-loops 9 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-slate clips-mutes 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate clips-chords 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate clips-loops 8 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+slate clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+slate clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+slate clips-mutes 5 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 slate clips-perform 7 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
@@ -520,293 +385,138 @@ slate clips-scene-card 7 # the Clips grid's runs under the scene card, the same 
 slate clips-solo 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate clips-tracks 5 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate clips-tracks-end 3 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate looper-empty 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate debug-touch 1 # touch A9 (29 Nov): the faintest-part measure counts the taps line where the trace runs under it (a Dev page)
+slate looper-empty 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate looper-free 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate looper-free-empty 1 # before the theme refactor (phase 0 baseline)
+slate looper-free-empty 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate looper-free-own-time 1 # before the theme refactor (phase 0 baseline)
-slate looper-listening 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate looper-master-refused 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate looper-sources 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate looper-window 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate mixer-io-monitor 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate looper-free-stopped 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-listening 3 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-master-refused 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-move 4 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-move-ab 4 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-moved 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-smart-point 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-smart-point-ab 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-smart-point-memory-full 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-smart-point-snapped 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate looper-window 6 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate mixer-io-learn 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate mixer-io-learn-clips 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate mixer-io-learn-looper 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate mixer-io-learn-play 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate mixer-io-learn-show 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate mixer-io-monitor 5 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate mixer-io-port 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate sample-auto 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate play-all-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate play-free-loops 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate play-loop 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate sequencer-gear-lanes 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate sequencer-notes-continue-picks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+slate sequencer-silent-locks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate synth 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate synth-filter 3 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate synth-on-kit 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate synth-pads-preview 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate synth-routes 6 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate synth-table 6 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate synth-voice 7 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
-slate synth-xy 3 # as synth-filter (the same page and runs; the XY marks add none)
 slate xy-banner 2 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
-spaceship arp-pattern 3 # the master bar's scale (as arp-panel), the faded Original and Keep as a phrase (its pattern plays more than one note) and a rest in the step strip; none of the pattern list's
-spaceship arp-pattern-mine 2 # the master bar's scale (as arp-panel), the faded Original and Keep as a phrase (its pattern plays more than one note) and a rest in the step strip; none of the pattern list's
-spaceship arp-pattern-rolls 1 # the master bar's scale (as arp-panel), the faded Original and a rest in the step strip; none of the pattern list's
-spaceship arp-phrase-answer 2 # new screen (composing tools, S5 board B): the same runs as arp-panel (the master bar's scale) and the free Q4 card's faint Q4 and free, as sequencer-notes-tool; none of the Answer panel's
-spaceship arp-quick-band 12 # before the theme refactor (phase 0 baseline)
-spaceship arp-quick-band-phrase 13 # the same runs as play-synth (the Play page on a synth under the band: the root's tag on its key), none of the band's
-spaceship arp-quick-band-pushed 12 # the same runs as arp-quick-band (the Play page under the band), none of the Modifier's
-spaceship arp-workspace-record 18 # before the theme refactor (phase 0 baseline)
-spaceship arrange-clips-audio 9 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-spaceship arrange-clips-audio-card 11 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
-spaceship arrange-clips-audio-cells 9 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has
-spaceship arrange-clips-audio-copies 9 # new screen (audio tracks 5c.2): the faint labels arrange-clips-audio has
-spaceship arrange-clips-audio-made-at 10 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
-spaceship arrange-clips-audio-once 11 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has, and a once clip's faint Fit to tempo; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
-spaceship arrange-clips-audio-overdub 10 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-tools, the faint labels arrange-clips-audio has and the pager's faint ‹; none of Overdub's
-spaceship arrange-clips-audio-overdub-short 10 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-tools, the faint labels arrange-clips-audio has and the pager's faint ‹; none of the tools', its faint Overdub included
-spaceship arrange-clips-audio-overdub-wait 10 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-card but its faint Until ready (Riff is on Stretch here); none of the cell's "loop at 17.1" or the hint line's
-spaceship arrange-clips-audio-slip 11 # new screen (audio tracks 6.1 screens): the same runs as arrange-clips-audio-card, the card scrolled to its Slip row (the pager's faint ‹ on its first page, Until ready's faint "—"), and in Spaceship its faint card text
-spaceship arrange-clips-audio-stretch 10 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
-spaceship arrange-clips-audio-tools 10 # new screen (audio tracks 6.1.3 screens, part 2): the faint labels arrange-clips-audio has and the pager's faint ‹; none of the tools'
-spaceship arrange-clips-loop-card 32 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell), and the card's faint Length value, as spaceship's faint text everywhere (the Takes panel's beside it)
-spaceship arrange-clips-loop-print 32 # the Clips grid's runs and the card's faint Length value, as arrange-clips-loop-card (spaceship's faint text everywhere); none of the Print row's or its line's
-spaceship arrange-instruments 67 # before the theme refactor (phase 0 baseline)
-spaceship arrange-list 39 # before the theme refactor (phase 0 baseline)
-spaceship arrange-list-link 39 # new screen (Arrange 4b.5): arrange-list's 39 runs; Link's chooser over it adds none
-spaceship arrange-list-linked 41 # new screen (Arrange 4b.2): arrange-list's 39 runs, and the Song row's name and times, faint by the approved design (the song's own bars)
-spaceship arrange-list-scene-card 39 # the song list's runs under the scene card, the same with it closed; none of the card's own
-spaceship arrange-report 12 # the report card (Arrange 4.3) over arrange-song with nothing picked: arrange-song's 10 runs plus the faint Make unique and Delete, all under the card's dimming; the card adds none
-spaceship arrange-report-exact 10 # arrange-song with the exact line on the hint (Arrange 4.3): the same 10 runs as arrange-song
-spaceship arrange-report-list 39 # the report card (Arrange 4.3) over arrange-list: the same 39 runs as arrange-list, under the dimming; the card adds none
-spaceship arrange-report-scrolls 12 # as arrange-report, with nine rows scrolling: the card adds none
-spaceship arrange-show 1 # the transport bar's faint Undo, as on every Arrange page in this theme (live shows B1)
-spaceship arrange-song 10 # before the theme refactor (phase 0 baseline)
-spaceship arrange-song-add 12 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-spaceship arrange-song-audio 10 # before the theme refactor (phase 0 baseline)
-spaceship arrange-song-audio-blocks 10 # the same Song view chrome as arrange-song-audio (none in the audio blocks, whose names use ink_on)
-spaceship arrange-song-loop-blocks 10 # the same Song view chrome as arrange-song-audio (none in the loop blocks, whose names and chips use ink_on)
-spaceship arrange-song-block 10 # arrange-song with Hook picked (Arrange phase 6): its start grip, Split and Duplicate; the same 10 runs as arrange-song
-spaceship arrange-song-box 12 # new screen (Arrange 6.5): arrange-song's faint runs (the ruler's numbers, the faint Duplicate, Make unique and Delete, the morph bar's and Takes' faint labels); the box adds none
-spaceship arrange-song-chord-picker 13 # new screen (composing step 6, board C): arrange-song-chords' 12 runs and the picker's faint Use Ab7 (nothing changed yet)
-spaceship arrange-song-chords 12 # new screen (composing step 6, board C): arrange-song's 10 runs and the faint Duplicate and Make unique with nothing picked, as arrange-report; none of the Chords lane's
-spaceship arrange-song-over 12 # the Song view's runs, as arrange-song; none of the preview's own
-spaceship arrange-song-panel 12 # before the theme refactor (phase 0 baseline)
-spaceship arrange-song-panel-mix 12 # new screen (instrument redesign, step 9): the faint labels arrange-song-panel has
-spaceship arrange-song-region-edit 10 # new screen (audio tracks 6.1 screens): the same 10 Song view runs as arrange-song-audio (the ruler, the morph bar's and Takes' faint labels); none of the Edit card's
-spaceship arrange-song-region-consolidating 10 # new screen (audio tracks 6.1.3 screens): the same 10 Song view runs as arrange-song-region-edit (the ruler, the morph bar's and Takes' faint labels); none of the Edit card's or its Consolidate's
-spaceship arrange-song-region-commit 10 # new screen (audio tracks 6.1.4 screens): the same 10 Song view runs as arrange-song-region-edit (the ruler, the morph bar's and Takes' faint labels); none of the Edit card's or its Commit stretch's
-spaceship arrange-song-region-original 10 # new screen (audio tracks 6.1.4 screens): the same 10 Song view runs as arrange-song-region-tempo; none of the Tempo card's or its Stretch from the original's
-spaceship arrange-song-region-tempo 10 # new screen (audio tracks phase 5c.3): the same 10 Song view runs as arrange-song-audio; none of the Tempo card's (its faint From its length is faded, 6.1 screens)
-spaceship arrange-song-passes 10 # new screen (Arrange 4b.4): arrange-song's 10 faint runs; the pass label adds none
-spaceship arrange-song-picks 11 # new screen (Arrange 6.5): arrange-song's faint runs, Make unique faint; the picks' outlines add none
-spaceship arrange-song-picks-drag 11 # new screen (Arrange 6.5): the same runs as arrange-song-picks; the dragged cards add none
-spaceship arrange-song-section 10 # arrange-song with the Verse picked (Arrange 3.3): its faint text, the same 10 runs as arrange-song
-spaceship arrange-song-takes 10 # before the theme refactor (phase 0 baseline)
-spaceship arrange-song-tempo 10 # before the theme refactor (phase 0 baseline)
-spaceship arrange-song-tracks 12 # before the theme refactor (phase 0 baseline)
-spaceship arrange-song-trim 10 # arrange-song-block with its start grip dragged two bars back (Arrange phase 6): the same 10 runs
-spaceship arrange-song-zoom-4 14 # new screen (Arrange 6.4): arrange-song's faint runs; the ruler's faint bar numbers, spread out, count as more runs
-spaceship arrange-song-zoom-64 18 # new screen (Arrange 6.4): arrange-song's faint runs; the ruler's faint bar numbers, spread out, count as more runs
-spaceship browser 3 # before the theme refactor (phase 0 baseline)
-spaceship browser-kits 1 # before the theme refactor (phase 0 baseline)
+spaceship arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+spaceship arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
+spaceship arrange-instruments 1 # before the theme refactor (phase 0 baseline)
+spaceship arrange-show 2 # the transport bar's faint Undo, as on every Arrange page in this theme (live shows B1); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+spaceship browser 2 # before the theme refactor (phase 0 baseline)
 spaceship browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
-spaceship browser-samples 22 # before the theme refactor (phase 0 baseline)
-spaceship browser-save-as-card 3 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
-spaceship browser-sd-card 15 # the pad map's faint empty cells, as on browser-samples (Spaceship shows the map under a sound); none of the SD card place's own
-spaceship browser-sd-card-saving 15 # the pad map's faint empty cells, as browser-sd-card; none of the card's MPFree folder's own (SD card plan B3a)
-spaceship browser-set-song 4 # the Fade row, faint while Ends isn't Fade (live shows B1)
-spaceship browser-xy-layouts 3 # as browser (the same runs: each row's star while not starred)
-spaceship chain 3 # before the theme refactor (phase 0 baseline)
-spaceship chain-comp 3 # before the theme refactor (phase 0 baseline)
-spaceship chain-eq 2 # before the theme refactor (phase 0 baseline)
-spaceship chain-sidechain 2 # before the theme refactor (phase 0 baseline)
-spaceship chain-sidechain-list 9 # before the theme refactor (phase 0 baseline)
-spaceship chain-xy 3 # as chain (the same page and runs; the XY marks add none)
-spaceship clips 43 # before the theme refactor (phase 0 baseline)
-spaceship clips-add-part 41 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-spaceship clips-add-part-new-track 42 # new screen (composing tools S2.6b): as clips-add-part (the faint + of empty cells, the playing rings and the transport's Undo), with the Bass cell's + (the try plays on the new track) and the faint ‹ Try of a first try (spaceship's text_faint); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-spaceship clips-add-part-phrase 42 # new screen (composing tools P2, board H): as clips-add-part (the faint + of empty cells, the playing rings and the transport's Undo), with the faint Try again of a phrase, which plays one way (spaceship's text_faint); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-spaceship clips-bank-b 56 # the Clips grid's runs (its empty cells' faint +), as clips; none of the bank chip's own
-spaceship clips-card 68 # before the theme refactor (phase 0 baseline)
-spaceship clips-card-style 68 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
-spaceship clips-card-continue 68 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-spaceship clips-card-phrase 68 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-spaceship clips-make-phrase 66 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-spaceship clips-make-style 66 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
-spaceship clips-card-convert 67 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
-spaceship clips-card-direction 68 # before the theme refactor (phase 0 baseline)
-spaceship clips-card-mutate 68 # before the theme refactor (phase 0 baseline)
-spaceship clips-chord-picker 42 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-spaceship clips-chords 45 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-spaceship clips-loops 31 # before the theme refactor (phase 0 baseline)
-spaceship clips-mutes 42 # before the theme refactor (phase 0 baseline)
-spaceship clips-pad-window 62 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
-spaceship clips-perform 41 # before the theme refactor (phase 0 baseline)
-spaceship clips-perform-open 46 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
-spaceship clips-perform-capture 44 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
-spaceship clips-perform-song 42 # the Clips grid's runs, as clips-perform; none of the preview's own
-spaceship clips-scene-card 62 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
-spaceship clips-solo 81 # before the theme refactor (phase 0 baseline)
-spaceship clips-tracks 66 # before the theme refactor (phase 0 baseline)
-spaceship clips-tracks-end 67 # before the theme refactor (phase 0 baseline)
-spaceship debug 27 # before the theme refactor (phase 0 baseline)
-spaceship looper 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-countdown 7 # before the theme refactor (phase 0 baseline)
-spaceship looper-empty 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-free 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-free-empty 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-free-make-song 8 # the Looper page's own runs, as looper-free-picked (the deck's empty loops); none in Make song's button
-spaceship looper-free-own-time 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-free-picked 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-free-stopped 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-history 7 # before the theme refactor (phase 0 baseline)
-spaceship looper-listen 11 # before the theme refactor (phase 0 baseline)
-spaceship looper-listening 7 # before the theme refactor (phase 0 baseline)
-spaceship looper-loops 11 # before the theme refactor (phase 0 baseline)
-spaceship looper-master-refused 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-move 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-move-ab 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-moved 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-perform-throws 11 # before the theme refactor (phase 0 baseline)
-spaceship looper-smart-ask 11 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-spaceship looper-smart-chip 11 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-spaceship looper-smart-close-call 11 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-spaceship looper-smart-point 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-smart-point-ab 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-smart-point-memory-full 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-smart-point-snapped 11 # the Looper page's own runs, as looper-listen (the deck's empty loops), and the free Q3 and Q4 cards' while the loop point view shows (Q1 and Q2 move its start and end; spaceship's text_faint on bg, as sequencer-notes-tool); none in the view's own
-spaceship looper-smart-snapped 11 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-spaceship looper-smart-start 11 # the Looper page's own runs, as looper-listen (the deck's empty loops); none in smart loop end's chip, view or buttons
-spaceship looper-sources 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-take-gap 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-this-take 8 # before the theme refactor (phase 0 baseline)
-spaceship looper-window 8 # before the theme refactor (phase 0 baseline)
-spaceship macros 7 # before the theme refactor (phase 0 baseline)
-spaceship mixer 72 # before the theme refactor (phase 0 baseline)
-spaceship mixer-audio-tracks 49 # new screen (audio tracks rethink, phase 1): the faint labels its neighbours have
-spaceship mixer-effects 14 # before the theme refactor (phase 0 baseline)
-spaceship mixer-eq 10 # before the theme refactor (phase 0 baseline)
-spaceship mixer-instruments 41 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io 18 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-controller 18 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-cv-moving 18 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn 17 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn-clips 27 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn-looper 29 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn-play 31 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn-show 29 # as mixer-io-learn-play: the Learn section's faint runs (live shows B1)
-spaceship mixer-io-monitor 40 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-port 28 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-routing 30 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-routing-blocks 39 # before the theme refactor (phase 0 baseline)
-spaceship mixer-perform 80 # new screen (touch plan A7a, the Perform look): Spaceship's faint text (under 3:1 on its background) in the tab bar, the heading and the column labels, as on mixer
-spaceship mixer-sends 13 # new screen (touch plan A7a, the Sends look): Spaceship's faint text (under 3:1 on its background) in the tab bar, the heading and the column labels, as on mixer
-spaceship pads-edit 11 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-filter 15 # Spaceship's text_faint on its panels, as on pads-edit: the filter section's faint notes, labels and faint buttons (filter gap F5)
-spaceship pads-edit-filter-moves 17 # Spaceship's text_faint on its panels, as on pads-edit: the filter section's faint notes, labels and faint buttons (filter gap F5)
-spaceship pads-edit-filter-types 13 # Spaceship's text_faint on its panels, as on pads-edit: the filter section's faint notes, labels and faint buttons (filter gap F5)
-spaceship pads-edit-keys 19 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-keys-crossfade 18 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-keys-mapped 18 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-kit-tuning 19 # as pads-edit-keys (the same Edit pad page and runs; the kit's Tuning row adds none)
-spaceship pads-edit-ladder 19 # Spaceship's text_faint on its panels, as on pads-edit: the filter section's faint notes, labels and faint buttons (filter gap F5)
-spaceship pads-edit-layers 21 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-levels 28 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-links 32 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-mono 11 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-movement 13 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-scenes 8 # before the theme refactor (phase 0 baseline)
-spaceship pads-edit-slices 11 # before the theme refactor (phase 0 baseline)
-spaceship pads-pad 6 # before the theme refactor (phase 0 baseline)
-spaceship pads-perform 24 # before the theme refactor (phase 0 baseline)
-spaceship pads-perform-clips 23 # a window page: its empty cells' faint "empty", the faint Copy, Paste, Clear and throw buttons, the chips' sub-lines, as pads-perform (5.5)
-spaceship pads-perform-knobs 22 # before the theme refactor (phase 0 baseline)
-spaceship pads-perform-scenes 18 # a window page: its empty cells' faint "empty", the faint Copy, Paste, Clear and throw buttons, the chips' sub-lines, as pads-perform (5.5)
-spaceship pads-types 21 # before the theme refactor (phase 0 baseline)
-spaceship play 12 # before the theme refactor (phase 0 baseline)
-spaceship play-all-loop 8 # before the theme refactor (phase 0 baseline); 4e.5b: one more faint label on the page (Spaceship's faint text is under 3:1 on its background), now that the sample has no Loop track
-spaceship play-controller 12 # before the theme refactor (phase 0 baseline)
-spaceship play-free-loops 11 # before the theme refactor (phase 0 baseline); 4e.5b: one more faint label on the page (Spaceship's faint text is under 3:1 on its background), now that the sample has no Loop track
-spaceship play-hints-new 12 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-spaceship play-hints-quiet 12 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-spaceship play-hints-shift 12 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-spaceship play-hints-told 12 # new screen (touch plan A6b, Play without its hint line): as many runs as play, the Play page drawn under it
-spaceship play-keys 13 # the Play page's own runs (Capture, the loop row's + marks, the master scale), as on play (live shows C1); 4e.5b: one more faint label on the page (Spaceship's faint text is under 3:1 on its background), now that the sample has no Loop track
-spaceship play-loop 11 # before the theme refactor (phase 0 baseline)
-spaceship play-macros 12 # before the theme refactor (phase 0 baseline)
-spaceship play-pad-types 19 # before the theme refactor (phase 0 baseline); 4e.5b: one more faint label on the page (Spaceship's faint text is under 3:1 on its background), now that the sample has no Loop track
-spaceship play-rec-both 12 # before the theme refactor (phase 0 baseline)
+spaceship browser-samples 6 # before the theme refactor (phase 0 baseline)
+spaceship browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
+spaceship browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
+spaceship chain 1 # before the theme refactor (phase 0 baseline)
+spaceship chain-xy 1 # as chain (the same page and runs; the XY marks add none)
+spaceship clips 10 # before the theme refactor (phase 0 baseline)
+spaceship clips-add-part 8 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+spaceship clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part (the faint + of empty cells, the playing rings and the transport's Undo), with the Bass cell's + (the try plays on the new track) and the faint ‹ Try of a first try (spaceship's text_faint); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+spaceship clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part (the faint + of empty cells, the playing rings and the transport's Undo), with the faint Try again of a phrase, which plays one way (spaceship's text_faint); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+spaceship clips-card 1 # before the theme refactor (phase 0 baseline)
+spaceship clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
+spaceship clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
+spaceship clips-card-direction 1 # before the theme refactor (phase 0 baseline)
+spaceship clips-card-mutate 1 # before the theme refactor (phase 0 baseline)
+spaceship clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
+spaceship clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
+spaceship clips-chord-picker 8 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+spaceship clips-chords 7 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+spaceship clips-loops 8 # before the theme refactor (phase 0 baseline)
+spaceship clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+spaceship clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+spaceship clips-mutes 5 # before the theme refactor (phase 0 baseline)
+spaceship clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
+spaceship clips-perform 7 # before the theme refactor (phase 0 baseline)
+spaceship clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
+spaceship clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
+spaceship clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
+spaceship clips-solo 1 # before the theme refactor (phase 0 baseline)
+spaceship clips-tracks 5 # before the theme refactor (phase 0 baseline)
+spaceship clips-tracks-end 3 # before the theme refactor (phase 0 baseline)
+spaceship looper-free-stopped 1 # before the theme refactor (phase 0 baseline)
+spaceship pads-edit-layers 1 # before the theme refactor (phase 0 baseline)
+spaceship pads-edit-levels 1 # before the theme refactor (phase 0 baseline)
+spaceship pads-edit-links 1 # before the theme refactor (phase 0 baseline)
+spaceship play-16-levels 16 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 spaceship play-rec-list 1 # before the theme refactor (phase 0 baseline)
-spaceship play-rec-pad 12 # before the theme refactor (phase 0 baseline)
-spaceship play-rec-ready 12 # before the theme refactor (phase 0 baseline)
-spaceship play-rec-tracks 13 # before the theme refactor (phase 0 baseline); 4e.5b: one more faint label on the page (Spaceship's faint text is under 3:1 on its background), now that the sample has no Loop track
-spaceship play-synth 13 # before the theme refactor (phase 0 baseline)
-spaceship play-synth-chords 14 # before the theme refactor (phase 0 baseline)
-spaceship play-synth-in-key 11 # before the theme refactor (phase 0 baseline)
-spaceship play-xy-full 3 # before the theme refactor (phase 0 baseline)
-spaceship play-xy-full-yours 3 # the Play frame's master scale and the pad's faint labels, as play-xy-full and play-xy-list
-spaceship sample 4 # before the theme refactor (phase 0 baseline)
-spaceship sample-auto 8 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-audio 14 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-keys 9 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-live 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-new-kit 14 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-on 6 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-one-pad 8 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-phrase 8 # before the theme refactor (phase 0 baseline)
-spaceship sample-chop-pitch 7 # before the theme refactor (phase 0 baseline)
-spaceship sample-grain 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-grain-filter 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-grain-mod 7 # new screen (sampler step 17c): the faint labels the other sample-grain screens have, and route 4's faint name and Off while it is off
-spaceship sample-grain-original 5 # new screen (sampler step 21): the faint labels the other sample-grain screens have; none of Original's, whose words use ink_on and the note readable
-spaceship sample-grain-movement 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-grain-presets 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-grain-shape 5 # before the theme refactor (phase 0 baseline)
-spaceship sample-layer-chips 6 # new screen (sampler step 15e's follow-up): the faint labels every Sample page screen has (REC, the recall card, the ruler, Off)
-spaceship sample-memory 6 # new screen (sampler step 22c-3b): the faint labels every Sample page screen has (REC, the Keep card, the ruler, Off); none of the Memory stepper's
-spaceship sample-recall 1 # before the theme refactor (phase 0 baseline)
-spaceship sample-recording 23 # before the theme refactor (phase 0 baseline)
-spaceship sample-warp 8 # before the theme refactor (phase 0 baseline)
-spaceship sample-zoomed 5 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-empty-clip 16 # new screen (composing tools S2.6): the roll's faint key names and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-gear-lane-lfo 3 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-gear-lanes 2 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-lock-lanes 9 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-notes 15 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-notes-chords 15 # the roll's faint key names and beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-continue 15 # the roll's faint key names and the transport's, as sequencer-notes, and the Tries' faint › (spaceship's text_faint on bg)
-spaceship sequencer-notes-continue-aim 15 # the same runs as sequencer-notes-continue; none of the Try again menu's (composing S5, aimed tries)
-spaceship sequencer-notes-continue-character 15 # the same runs as sequencer-notes-continue; none of the Character row's (composing S5)
-spaceship sequencer-notes-continue-lane 14 # the roll's faint key names and the transport's, as sequencer-notes; none of Continue's lane's (composing S3, board B)
-spaceship sequencer-notes-continue-picks 15 # the roll's faint key names and the transport's, as sequencer-notes, and the Tries' faint › (spaceship's text_faint on bg)
-spaceship sequencer-notes-continue-sound 15 # the same runs as sequencer-notes-continue; none of the Sound row's (composing S3, board A)
-spaceship sequencer-notes-drums 4 # the roll's faint beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-ghosts 21 # the roll's faint key names and beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-list 1 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-notes-locks 14 # the roll's faint key names and beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-pads 15 # the roll's faint key names and beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-pressure 15 # the roll's faint key names and beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-scale 7 # the roll's faint beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-scales 7 # the roll's faint beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-show 21 # the roll's faint key names and beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-tool 26 # the roll's faint key names and beat numbers, the transport's, the free Q-Link cards' and the takes panel's, as sequencer-notes (spaceship's text_faint on bg)
-spaceship sequencer-notes-tracker 70 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-silent-locks 2 # the same runs as sequencer-steps-synth (the root tag on the picked row, a picked step's badge, Spaceship's meter and Throws labels) and a lock lane's outline as on sequencer-steps; none of its own
-spaceship sequencer-step-ratchet 9 # the same runs as sequencer-steps (the Steps page under it, phase 0 baseline), none of its own
-spaceship sequencer-steps 9 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-steps-continue 4 # new screen (composing tools step 4, Continue on Steps): the master meter's scale, as sequencer-steps, and the bar strip's and panel's faint helper words (tap one: page to it, wheel or arrows, the last 8: spaceship's text_faint)
-spaceship sequencer-steps-continue-bar 4 # as sequencer-steps-continue (the same page paged to bar 2)
-spaceship sequencer-steps-synth 3 # before the theme refactor (phase 0 baseline)
-spaceship sequencer-value-lanes 9 # the same runs as sequencer-steps (the Steps page under it, phase 0 baseline), none of its own
-spaceship status-red-hint 12 # the Play page's own runs, as on play (System status phase 2)
-spaceship synth 2 # before the theme refactor (phase 0 baseline)
-spaceship synth-filter 4 # before the theme refactor (phase 0 baseline)
-spaceship synth-lfo-2 1 # before the theme refactor (phase 0 baseline)
+spaceship sequencer-gear-lanes 1 # before the theme refactor (phase 0 baseline)
+spaceship sequencer-notes 3 # before the theme refactor (phase 0 baseline)
+spaceship sequencer-notes-scale 3 # the roll's faint beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
+spaceship sequencer-notes-scales 3 # the roll's faint beat numbers and the transport's, as sequencer-notes (spaceship's text_faint on bg)
+spaceship sequencer-notes-tool 1 # the roll's faint key names and beat numbers, the transport's, the free Q-Link cards' and the takes panel's, as sequencer-notes (spaceship's text_faint on bg)
+spaceship sequencer-silent-locks 1 # the same runs as sequencer-steps-synth (the root tag on the picked row, a picked step's badge, Spaceship's meter and Throws labels) and a lock lane's outline as on sequencer-steps; none of its own
+spaceship synth 1 # before the theme refactor (phase 0 baseline)
 spaceship synth-on-kit 1 # before the theme refactor (phase 0 baseline)
 spaceship synth-pads-preview 1 # before the theme refactor (phase 0 baseline)
-spaceship synth-routes 1 # before the theme refactor (phase 0 baseline)
-spaceship synth-table 4 # before the theme refactor (phase 0 baseline)
-spaceship synth-track 1 # before the theme refactor (phase 0 baseline)
-spaceship synth-voice 4 # before the theme refactor (phase 0 baseline)
-spaceship synth-xy 4 # as synth-filter (the same page and runs; the XY marks add none)
-spaceship undo-history 4 # before the theme refactor (phase 0 baseline)
+spaceship synth-table 3 # before the theme refactor (phase 0 baseline)
+spaceship synth-voice 2 # before the theme refactor (phase 0 baseline)
 spaceship xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
-synthwave arrange-clips-loop-card 8 # the Clips grid's runs, as clips-loops (5d.4c: each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the loop cell's card's own
-synthwave arrange-clips-loop-print 8 # the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell); none of the Print row's or its line's
-synthwave arrange-instruments 1 # before the theme refactor (phase 0 baseline)
+stage arrange-clips-loop-card 8 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
+stage arrange-instruments 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips 11 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-add-part 8 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-add-part-new-track 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-add-part-phrase 8 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card-continue 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card-convert 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card-direction 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card-mutate 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card-phrase 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-card-style 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-chord-picker 8 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-chords 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-loops 9 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-make-phrase 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-make-style 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-mutes 5 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-pad-window 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-perform 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-perform-open 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-perform-song 4 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-scene-card 7 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-solo 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-tracks 5 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage clips-tracks-end 3 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage looper-free-stopped 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage mixer 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage mixer-effects 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage play-16-levels 17 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage sequencer-gear-lanes 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage sequencer-silent-locks 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+synthwave arrange-clips-audio-made-at 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+synthwave arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
+synthwave arrange-instruments 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave arrange-list-scene-card 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave browser 2 # before the theme refactor (phase 0 baseline)
 synthwave browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
 synthwave browser-samples 6 # before the theme refactor (phase 0 baseline)
@@ -814,42 +524,53 @@ synthwave browser-save-as-card 2 # the stars of the Projects rows under the Save
 synthwave browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 synthwave chain 1 # before the theme refactor (phase 0 baseline)
 synthwave chain-xy 1 # as chain (the same page and runs; the XY marks add none)
-synthwave clips 10 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
+synthwave clips 11 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave clips-add-part 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 synthwave clips-add-part-new-track 7 # new screen (composing tools S2.6b): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 synthwave clips-add-part-phrase 8 # new screen (composing tools P2, board H): as clips-add-part, the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-synthwave clips-card 1 # before the theme refactor (phase 0 baseline)
-synthwave clips-card-style 1 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's
-synthwave clips-card-continue 1 # the clip card's own runs, as clips-card (baseline before the theme refactor)
-synthwave clips-card-phrase 1 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row)
-synthwave clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
-synthwave clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
-synthwave clips-card-convert 1 # the Clips grid's runs, as clips-card-mutate; none of the preview's own
-synthwave clips-card-direction 1 # before the theme refactor (phase 0 baseline)
-synthwave clips-card-mutate 1 # before the theme refactor (phase 0 baseline)
+synthwave clips-card 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-card-continue 2 # the clip card's own runs, as clips-card (baseline before the theme refactor); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-card-convert 2 # the Clips grid's runs, as clips-card-mutate; none of the preview's own; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-card-direction 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-card-mutate 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-card-phrase 2 # the clip card's own runs, as clips-card-continue (the card scrolled to its Phrase row); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-card-style 2 # the clip card's own runs, as clips-card (the card scrolled to its Style row, composing step 6); none of the Style row's; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave clips-chord-picker 8 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 synthwave clips-chords 7 # new screen (composing tools S2.6): the playing rings' tracks, as clips; 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 synthwave clips-loops 8 # before the theme refactor (phase 0 baseline); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
-synthwave clips-mutes 1 # before the theme refactor (phase 0 baseline)
+synthwave clips-make-phrase 1 # the Clips grid's runs (row 1's progress ring), as clips-card; none of the Make a phrase sheet's own
+synthwave clips-make-style 1 # the Clips grid's runs, as clips-make-phrase; none of the Make a style sheet's own
+synthwave clips-mutes 5 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 synthwave clips-perform 7 # before the theme refactor (phase 0 baseline)
 synthwave clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 synthwave clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
-synthwave clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
-synthwave clips-solo 1 # before the theme refactor (phase 0 baseline)
+synthwave clips-scene-card 9 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave clips-solo 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave clips-tracks 5 # before the theme refactor (phase 0 baseline)
 synthwave clips-tracks-end 3 # before the theme refactor (phase 0 baseline)
-synthwave looper-empty 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-free 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-free-empty 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-free-own-time 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-listening 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-master-refused 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-sources 1 # before the theme refactor (phase 0 baseline)
-synthwave looper-window 1 # before the theme refactor (phase 0 baseline)
+synthwave looper-free-stopped 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-effects 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-io-learn 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-io-learn-clips 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-io-learn-looper 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-io-learn-play 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-io-learn-show 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave mixer-io-monitor 7 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave pads-edit-layers 1 # before the theme refactor (phase 0 baseline)
 synthwave pads-edit-levels 1 # before the theme refactor (phase 0 baseline)
 synthwave pads-edit-links 1 # before the theme refactor (phase 0 baseline)
+synthwave play-16-levels 17 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave play-rec-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-empty-clip 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-gear-lanes 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-notes 6 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-notes-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-notes-scale 6 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-notes-scales 6 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-notes-tool 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
+synthwave sequencer-silent-locks 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave synth 1 # before the theme refactor (phase 0 baseline)
 synthwave synth-on-kit 1 # before the theme refactor (phase 0 baseline)
 synthwave synth-pads-preview 1 # before the theme refactor (phase 0 baseline)

@@ -11,6 +11,7 @@
 //! [`MASTER`], [`STRIP`] + i), dim or not, and the app picks it or says
 //! why it can't. A tap anywhere else on the list does nothing.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::RefCell;
 
 use mpfree_audiotracks::Input;
@@ -286,10 +287,10 @@ impl Widget for InputList {
         let l = self.layout(r);
         let upper = c.name.to_uppercase();
         let note = "latency made up per input";
-        let note_w = cx.measure(FontId::Sans, 12.0, note);
+        let note_w = cx.measure(FontId::Sans, SIZE_FLOOR, note);
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             l.title,
             Align::Right,
             t.text_faint,
@@ -298,7 +299,7 @@ impl Widget for InputList {
         let title = Rect::new(l.title.x, l.title.y, l.title.w - note_w - 12, l.title.h);
         cx.text(
             FontId::Bold,
-            13.0,
+            SIZE_FLOOR,
             title,
             Align::Left,
             t.text_dim,
@@ -311,7 +312,7 @@ impl Widget for InputList {
             format!("MIX \u{203a} MASTER, BEFORE ITS EFFECTS: ALL YOU HEAR BUT {upper}"),
         ];
         for (g, label) in l.groups.iter().zip(&labels) {
-            cx.text(FontId::Bold, 12.0, *g, Align::Left, t.text_dim, label);
+            cx.text(FontId::Bold, SIZE_FLOOR, *g, Align::Left, t.text_dim, label);
         }
         for &(k, b) in &l.hits {
             let picked = self.picked(k);
@@ -342,7 +343,7 @@ impl Widget for InputList {
                         format!("\u{b7} with its clips: a clip playing on {of} is recorded too");
                     let rest = Rect::new(inner.x + name_w + 6, b.y, inner.w - name_w - 6, b.h);
                     let sub_ink = if picked { ink } else { t.text_dim };
-                    cx.text(FontId::Sans, 13.0, rest, Align::Left, sub_ink, &sub);
+                    cx.text(FontId::Sans, SIZE_FLOOR, rest, Align::Left, sub_ink, &sub);
                 }
                 continue;
             }
@@ -364,16 +365,16 @@ impl Widget for InputList {
             whys.push(&c.strips_why);
         }
         for (w, text) in l.whys.iter().zip(&whys) {
-            cx.text(FontId::Sans, 12.0, *w, Align::Left, t.warn, text);
+            cx.text(FontId::Sans, SIZE_FLOOR, *w, Align::Left, t.warn, text);
         }
         // Beside Master: why it is dim, in two lines at most.
         if let Some(w) = l.whys.last().filter(|_| !c.master_why.is_empty()) {
-            let lines = wrap(cx, &c.master_why, 12.0, w.w);
+            let lines = wrap(cx, &c.master_why, SIZE_FLOOR, w.w);
             let n = lines.len().min(2) as i32;
             let top = w.y + (w.h - n * 16) / 2;
             for (i, line) in lines.iter().take(2).enumerate() {
                 let at = Rect::new(w.x, top + i as i32 * 16, w.w, 16);
-                cx.text(FontId::Sans, 12.0, at, Align::Left, t.warn, line);
+                cx.text(FontId::Sans, SIZE_FLOOR, at, Align::Left, t.warn, line);
             }
         }
         *self.hits.borrow_mut() = l.hits;

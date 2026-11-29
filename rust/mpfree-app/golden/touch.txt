@@ -168,14 +168,14 @@ gap patch-edit/zone-high patch-edit/zone-low 6 8 # before the touch audit (25 No
 gap play-loop/arm play-loop/loop 5 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/capture play-loop/loop 4 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/group-knob play-loop/group-switch 6 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
-gap play-loop/layer-mute play-loop/loop 4 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
+gap play-loop/layer-mute play-loop/loop 5 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/loop play-loop/loop-mute 2 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/loop play-loop/pads-keys 4 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/loop play-loop/ring 2 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/loop-mute play-loop/loop-solo 6 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/loop-mute play-loop/ring 6 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap play-loop/loop-solo play-loop/ring 6 8 # Play's loop row, which the touch design set's tab 3 keeps as it is; until its own redraw
-gap play-transport/rec play-transport/tempo 3 8 # Play's transport bar, which the touch design set's tab 3 keeps as it is; until its own redraw
+gap play-transport/rec play-transport/tempo 7 8 # Play's transport bar, which the touch design set's tab 3 keeps as it is; until its own redraw
 gap prf-list/row prf-list/row-less 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap qlinks/knob-card xy-banner/cancel 6 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap qlinks/knob-card xy-banner/done 6 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
@@ -210,6 +210,7 @@ gap song-list/scene-more song-list/scene-mutes-now 0 8 # before the touch audit 
 gap song-list/scene-more song-list/scene-tempo-now 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap song-list/times-less song-list/times-more 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap song/arm song/audio-header 0 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+gap song/audio-header song/region-button 20 24 # touch A9 step 1: the track names' column grew 12 px for names at 14 px, so the last lane's header now sits over Erase, 20 px above it; until the Song view's touch layout is redone
 gap song/block song/block-end 4 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap song/block song/block-start 4 8 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 gap song/block song/button 22 24 # before the touch audit (25 Nov 2026 baseline); until its screen is redone
@@ -821,7 +822,7 @@ size song/add-kind 52 normal # new on main while the audit waited (26 Nov 2026 r
 size song/add-track 24 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size song/arm 22 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size song/audio-header 32 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
-size song/block 21 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
+size song/block 20 normal # before the touch audit (25 Nov 2026 baseline), and touch A9 step 1's 12 px wider names column narrows the lanes (21 to 20 px at the widest zoom); until its screen is redone
 size song/block-end 28 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size song/block-start 28 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size song/button 48 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone

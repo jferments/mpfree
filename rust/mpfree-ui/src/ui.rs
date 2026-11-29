@@ -20,6 +20,7 @@ pub struct PaintCx<'a> {
 
 impl PaintCx<'_> {
     /// One line of text in `r` (see [`Fonts::draw_in`]).
+    #[track_caller]
     pub fn text(
         &mut self,
         font: FontId,
@@ -37,9 +38,15 @@ impl PaintCx<'_> {
         self.fonts.measure(font, px, s)
     }
 
+    /// `s` in lines no wider than `w` ([`Fonts::wrap`]).
+    pub fn wrap(&mut self, font: FontId, px: f32, s: &str, w: i32) -> Vec<String> {
+        self.fonts.wrap(font, px, s, w)
+    }
+
     /// One line turned a quarter clockwise in the tall `r`, reading down
     /// ([`Fonts::draw_down_in`]): a folded column's name.
     #[allow(clippy::too_many_arguments)]
+    #[track_caller]
     pub fn text_down(
         &mut self,
         font: FontId,

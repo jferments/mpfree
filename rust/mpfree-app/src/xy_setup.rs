@@ -26,6 +26,7 @@
 //! Each drag shows at once; the sound loop's answer replaces the view.
 
 use mpfree_mod::MapCurve;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Theme, Touch, Widget};
 
 use mpfree_xy::GLIDE_MAX_MS;
@@ -520,7 +521,7 @@ fn segments(
         } else {
             t.faded(t.text_dim, t.bg)
         };
-        cx.text(FontId::Bold, 13.0, r, Align::Center, ink, n);
+        cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Center, ink, n);
     }
 }
 
@@ -533,7 +534,14 @@ impl Widget for XySetup {
         let v = &self.view;
         // The head.
         let label = Rect::new(r.x + 16, g.name.y, 60, g.name.h);
-        cx.text(FontId::Bold, 13.0, label, Align::Left, t.text_dim, "SETUP");
+        cx.text(
+            FontId::Bold,
+            SIZE_FLOOR,
+            label,
+            Align::Left,
+            t.text_dim,
+            "SETUP",
+        );
         cx.canvas.fill_round_rect(g.name, t.round(8), t.bg);
         cx.text(
             FontId::Bold,
@@ -545,7 +553,7 @@ impl Widget for XySetup {
         );
         cx.text(
             FontId::Sans,
-            11.0,
+            SIZE_FLOOR,
             g.name.inset_xy(10, 0),
             Align::Right,
             t.text_dim,
@@ -610,7 +618,7 @@ impl Widget for XySetup {
                     );
                     let count = format!("{} of 8", v.count(up));
                     let c = Rect::new(name.right() + 14, ir.y, 80, ir.h);
-                    cx.text(FontId::Sans, 13.0, c, Align::Left, t.text_dim, &count);
+                    cx.text(FontId::Sans, SIZE_FLOOR, c, Align::Left, t.text_dim, &count);
                     let full = v.count(up) >= 8;
                     cx.canvas.fill_round_rect(plus, t.round(10), t.raised);
                     let what = if up { "+ up" } else { "+ across" };
@@ -709,7 +717,7 @@ impl Widget for XySetup {
         let faint = t.text_dim;
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             l1,
             Align::Left,
             faint,
@@ -717,7 +725,7 @@ impl Widget for XySetup {
         );
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             l2,
             Align::Left,
             faint,
@@ -1010,7 +1018,7 @@ impl XySetup {
                 .fill_rect(Rect::new(top.x, mid, w.max(8), 2), t.text_dim);
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 bottom,
                 Align::Left,
                 t.text_dim,
@@ -1023,10 +1031,10 @@ impl XySetup {
                 ir.h - 8,
             );
             let (w1, w2) = words.take_top(words.h / 2);
-            cx.text(FontId::Sans, 13.0, w1, Align::Left, t.warn, why);
+            cx.text(FontId::Sans, SIZE_FLOOR, w1, Align::Left, t.warn, why);
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 w2,
                 Align::Left,
                 t.text_dim,
@@ -1047,7 +1055,7 @@ impl XySetup {
         cx.text(FontId::Bold, 15.0, top, Align::Left, t.text, &row.name);
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             bottom,
             Align::Left,
             t.text_dim,
@@ -1055,13 +1063,20 @@ impl XySetup {
         );
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             p.from,
             Align::Right,
             t.text,
             &row.from_text,
         );
-        cx.text(FontId::Sans, 13.0, p.to, Align::Left, t.text, &row.to_text);
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            p.to,
+            Align::Left,
+            t.text,
+            &row.to_text,
+        );
         // The range bar.
         let (a, b) = XySetup::track(p.bar);
         let cy = p.bar.y + p.bar.h / 2 - if row.backwards() { 4 } else { 0 };
@@ -1086,7 +1101,7 @@ impl XySetup {
             let under = Rect::new(p.bar.x, cy + 6, p.bar.w, 14);
             cx.text(
                 FontId::Sans,
-                11.0,
+                SIZE_FLOOR,
                 under,
                 Align::Center,
                 t.text_dim,
@@ -1097,7 +1112,7 @@ impl XySetup {
         cx.canvas.fill_round_rect(p.curve, t.round(8), t.bg);
         cx.text(
             FontId::Bold,
-            13.0,
+            SIZE_FLOOR,
             p.curve.inset_xy(12, 0),
             Align::Left,
             t.text,
@@ -1105,7 +1120,7 @@ impl XySetup {
         );
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             p.curve.inset_xy(10, 0),
             Align::Right,
             t.text_dim,

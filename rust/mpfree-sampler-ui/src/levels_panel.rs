@@ -27,6 +27,7 @@
 //! the app changes the kit (`PadsPlay::Levels`) and hands the model back.
 
 use mpfree_sampler::model::Levels;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
 
 /// The panel's widget name.
@@ -384,14 +385,7 @@ impl Widget for LevelsPanel {
             };
             if let Some(home) = home.filter(|_| Levels::semitones(k) == 0) {
                 let (note, _) = rest.take_top(16);
-                cx.text(
-                    FontId::Sans,
-                    t.size_small - 1.0,
-                    note,
-                    Align::Left,
-                    sub,
-                    home,
-                );
+                cx.text(FontId::Sans, SIZE_FLOOR, note, Align::Left, sub, home);
             }
             let value = match &m.transpose {
                 Some(v) => transpose_text(k, v.key.is_some()),

@@ -5,6 +5,7 @@
 //! page fills them from `TimeState::row_chords` and its own picks
 //! ([`crate::add_view`]).
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::text::{Align, FontId};
 use mpfree_ui::{Color, PaintCx, Rect};
 
@@ -208,10 +209,10 @@ pub fn paint_picker(cx: &mut PaintCx, g: &PickerGeo, v: &PickerView) {
     }
     let head = Rect::new(p.x + PICKER_PAD, p.y + 8, p.w - 2 * PICKER_PAD - 44, 26);
     let bar = format!("BAR {}", v.bar);
-    let bar_w = cx.measure(FontId::Bold, t.size_small - 1.0, &bar);
+    let bar_w = cx.measure(FontId::Bold, SIZE_FLOOR, &bar);
     cx.text(
         FontId::Bold,
-        t.size_small - 1.0,
+        SIZE_FLOOR,
         head,
         Align::Left,
         t.text_dim,
@@ -223,7 +224,7 @@ pub fn paint_picker(cx: &mut PaintCx, g: &PickerGeo, v: &PickerView) {
     } else {
         format!("heard {}", v.heard)
     };
-    let px = t.size_small - 1.0;
+    let px = SIZE_FLOOR;
     x += cx.text(
         FontId::Sans,
         px,
@@ -266,14 +267,7 @@ pub fn paint_picker(cx: &mut PaintCx, g: &PickerGeo, v: &PickerView) {
         let fill = if lit { t.accent } else { t.surface };
         cx.canvas.fill_round_rect(*r, t.round(8), fill);
         let ink = if lit { t.ink_on(t.accent) } else { t.text };
-        cx.text(
-            FontId::Bold,
-            t.size_small - 1.0,
-            *r,
-            Align::Center,
-            ink,
-            ROOTS[i],
-        );
+        cx.text(FontId::Bold, SIZE_FLOOR, *r, Align::Center, ink, ROOTS[i]);
     }
     for (i, r) in g.kinds.iter().enumerate() {
         let lit = v.kind == Some(i);
@@ -289,14 +283,7 @@ pub fn paint_picker(cx: &mut PaintCx, g: &PickerGeo, v: &PickerView) {
         } else {
             t.text
         };
-        cx.text(
-            FontId::Bold,
-            t.size_small - 1.0,
-            *r,
-            Align::Center,
-            ink,
-            KINDS[i],
-        );
+        cx.text(FontId::Bold, SIZE_FLOOR, *r, Align::Center, ink, KINDS[i]);
     }
     for (k, ((name, live), r)) in picker_buttons(v).iter().zip(g.buttons).enumerate() {
         let use_it = k == 3;
@@ -307,14 +294,7 @@ pub fn paint_picker(cx: &mut PaintCx, g: &PickerGeo, v: &PickerView) {
             (_, true) => t.text,
             (_, false) => t.text_faint,
         };
-        cx.text(
-            FontId::Bold,
-            t.size_small - 1.0,
-            r,
-            Align::Center,
-            ink,
-            name,
-        );
+        cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Center, ink, name);
     }
 }
 
@@ -367,7 +347,7 @@ pub fn paint_strip(cx: &mut PaintCx, label: Rect, bars: Rect, s: &ChordStrip) {
     cx.canvas.fill_round_rect(label, t.round(9), t.bg);
     cx.text(
         FontId::Sans,
-        t.size_small - 3.0,
+        SIZE_FLOOR,
         label,
         Align::Center,
         t.text_dim,
@@ -375,7 +355,7 @@ pub fn paint_strip(cx: &mut PaintCx, label: Rect, bars: Rect, s: &ChordStrip) {
     );
     cx.canvas.fill_round_rect(bars, t.round(9), t.bg);
     let n = s.bars.max(1);
-    let px = t.size_small - 5.0;
+    let px = SIZE_FLOOR;
     for b in 0..n {
         let x = bars.x + (b as i64 * bars.w as i64 / i64::from(n)) as i32;
         let next = bars.x + ((b + 1) as i64 * bars.w as i64 / i64::from(n)) as i32;
@@ -397,7 +377,7 @@ pub fn paint_strip(cx: &mut PaintCx, label: Rect, bars: Rect, s: &ChordStrip) {
     if s.chips.is_empty() {
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(bars.x + 10, bars.y + 14, bars.w - 20, bars.h - 16),
             Align::Left,
             t.text_faint,
@@ -439,14 +419,14 @@ fn paint_chip(cx: &mut PaintCx, r: Rect, c: &StripChip, open: bool) {
     let words = Rect::new(r.x + 8, r.y, (r.w - 10).max(0), r.h);
     let w = cx.text(
         FontId::Bold,
-        t.size_small - 1.0,
+        SIZE_FLOOR,
         words,
         Align::Left,
         t.readable(ink, under),
         &c.name,
     );
     if !c.word.is_empty() {
-        let px = t.size_small - 3.0;
+        let px = SIZE_FLOOR;
         let room = words.w - w - 6;
         if cx.measure(FontId::Sans, px, &c.word) <= room {
             cx.text(

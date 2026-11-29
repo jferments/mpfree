@@ -19,6 +19,7 @@
 use crate::maker::MakerRow;
 use crate::phrase_tab::Sketch;
 use mpfree_arp::Phrase;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::text::FontId;
 use mpfree_ui::{Align, EventKind, PaintCx, Rect, Target, Touch, Widget};
 
@@ -208,7 +209,7 @@ impl Widget for MakeSheet {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             g.from,
             Align::Left,
             t.text_dim,
@@ -220,7 +221,7 @@ impl Widget for MakeSheet {
         }
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             g.heard,
             Align::Left,
             t.text_dim,
@@ -270,7 +271,7 @@ impl Widget for MakeSheet {
             }
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(x + 2, y, r.w - 2 * PAD - 2, LINE_H),
                 Align::Left,
                 t.text_dim,
@@ -285,7 +286,7 @@ impl Widget for MakeSheet {
         };
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             g.status,
             Align::Left,
             ink,
@@ -293,7 +294,7 @@ impl Widget for MakeSheet {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             g.keep_line,
             Align::Left,
             t.text_dim,

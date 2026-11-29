@@ -79,6 +79,7 @@ use mpfree_audiotracks::copying::CopyState;
 use mpfree_audiotracks::host::TakeWave;
 use mpfree_audiotracks::{FollowTempo, Input, Monitor, Region, TakeInfo};
 use mpfree_transport::time::{TempoMap, Tick};
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::touch::{Class, Fingers, Press};
 use mpfree_ui::widgets::NoteTone;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
@@ -732,8 +733,9 @@ pub struct AudioBlock {
 }
 
 /// A button on a region's Edit card ([`CardButton`]): `name`, and under
-/// it its line; faint when it can't run (and isn't running); a line
-/// filling along its foot while it runs.
+/// it its line in up to two rows (touch A9: 14 px, so a long line
+/// wraps); faint when it can't run (and isn't running); a line filling
+/// along its foot while it runs.
 fn paint_card_button(cx: &mut PaintCx, b: Rect, name: &str, k: &CardButton) {
     let t = cx.theme.clone();
     cx.canvas.fill_round_rect(b, t.round(8), t.raised);
@@ -745,22 +747,25 @@ fn paint_card_button(cx: &mut PaintCx, b: Rect, name: &str, k: &CardButton) {
     };
     cx.text(
         FontId::Bold,
-        t.size_small - 1.0,
-        Rect::new(b.x + 12, b.y + 9, b.w - 24, 22),
+        SIZE_FLOOR,
+        Rect::new(b.x + 12, b.y + 8, b.w - 24, 20),
         Align::Left,
         ink,
         name,
     );
-    cx.text(
-        FontId::Sans,
-        t.size_small - 3.0,
-        Rect::new(b.x + 12, b.y + 34, b.w - 24, 20),
-        Align::Left,
-        words,
-        &k.line,
-    );
+    let rows = crate::clip_tools::wrap(cx, &k.line, SIZE_FLOOR, b.w - 24);
+    for (i, row) in rows.iter().take(2).enumerate() {
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            Rect::new(b.x + 12, b.y + 30 + i as i32 * 18, b.w - 24, 18),
+            Align::Left,
+            words,
+            row,
+        );
+    }
     if let Some(done) = k.progress {
-        let bar = Rect::new(b.x + 12, b.bottom() - 10, b.w - 24, 3);
+        let bar = Rect::new(b.x + 12, b.bottom() - 7, b.w - 24, 3);
         cx.canvas.fill_rect(bar, t.surface);
         let w = (bar.w as f32 * done.clamp(0.0, 1.0)).round() as i32;
         cx.canvas
@@ -1093,7 +1098,9 @@ impl Grip {
     }
 }
 
-pub const NAME_W: i32 = 96;
+/// The track names' column: room for a name at the size floor beside its
+/// input ("Guitar  ST").
+pub const NAME_W: i32 = 108;
 /// The least lane height that shows what a track plays under its name.
 const SOUND_LANE_H: i32 = 34;
 const RULER_H: i32 = 26;
@@ -1351,7 +1358,7 @@ pub fn paint_chooser(cx: &mut PaintCx, rows: &[Rect; KINDS]) {
     cx.canvas.stroke_round_rect(card, t.round(12), 1, t.outline);
     cx.text(
         FontId::Bold,
-        t.size_small - 2.0,
+        SIZE_FLOOR,
         Rect::new(
             card.x + CHOOSER_PAD,
             card.y + CHOOSER_PAD,
@@ -1377,7 +1384,7 @@ pub fn paint_chooser(cx: &mut PaintCx, rows: &[Rect; KINDS]) {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             about,
             Align::Left,
             t.text_dim,
@@ -1633,7 +1640,7 @@ impl SongLanes {
             let Some(span) = self.span_rect(g, k, o.from, end) else {
                 continue;
             };
-            let px = t.size_small - 2.0;
+            let px = SIZE_FLOOR;
             if o.waiting {
                 dashed_outline(cx, span, t.warn);
                 if span.w > 40 {
@@ -2178,7 +2185,7 @@ impl SongLanes {
             .stroke_round_rect(p.card, t.round(12), 1, t.outline);
         cx.text(
             FontId::Bold,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             p.title,
             Align::Left,
             t.text_dim,
@@ -2206,7 +2213,7 @@ impl SongLanes {
             }
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(row.x + 12, row.y, v.x - row.x - 16, row.h),
                 Align::Left,
                 t.text,
@@ -2232,7 +2239,7 @@ impl SongLanes {
             let faint = matches!(tone, NoteTone::Dim);
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(v.x + 20, v.y, v.w - 40, v.h),
                 Align::Center,
                 if faint {
@@ -2245,7 +2252,7 @@ impl SongLanes {
         }
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             p.line,
             Align::Left,
             ink(c.tone, fill),
@@ -2265,7 +2272,7 @@ impl SongLanes {
                 .stroke_round_rect(p.from, t.round(8), 1, t.outline);
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 p.from,
                 Align::Center,
                 if c.from_ok {
@@ -2544,14 +2551,7 @@ impl SongLanes {
             cx.canvas
                 .fill_round_rect(b, t.round(8), if on { tone } else { t.raised });
             let ink = if on { t.ink_on(tone) } else { t.text };
-            cx.text(
-                FontId::Bold,
-                t.size_small - 1.0,
-                b,
-                Align::Center,
-                ink,
-                word,
-            );
+            cx.text(FontId::Bold, SIZE_FLOOR, b, Align::Center, ink, word);
         };
         button(cx, p.close, "Close", false, t.accent);
         button(
@@ -2565,14 +2565,7 @@ impl SongLanes {
         button(cx, p.solo, "Solo", lane.solo, t.good);
         button(cx, p.takes, "Takes", false, t.accent);
         let label = |cx: &mut PaintCx, b: Rect, word: &str| {
-            cx.text(
-                FontId::Sans,
-                t.size_small - 1.0,
-                b,
-                Align::Left,
-                t.text_dim,
-                word,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, b, Align::Left, t.text_dim, word);
         };
         let lab = |b: Rect| Rect::new(inner.x, b.y, PANEL_LABEL - 8, b.h);
         label(cx, lab(p.inputs[0]), "Input");
@@ -2595,7 +2588,7 @@ impl SongLanes {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 said,
                 Align::Left,
                 t.text_dim,
@@ -2607,7 +2600,7 @@ impl SongLanes {
             cx.canvas.fill_round_rect(from[1], 8, t.surface);
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 from[1].inset_xy(6, 0),
                 Align::Center,
                 t.text,
@@ -2659,7 +2652,7 @@ impl SongLanes {
         button(cx, p.strip, "Its strip in Mix ›", false, t.accent);
         cx.text(
             FontId::Sans,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             p.note,
             Align::Left,
             t.text_dim,
@@ -3284,7 +3277,7 @@ impl SongLanes {
         let g = &self.geo(r);
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(g.chords.x, g.chords.y, NAME_W - 8, g.chords.h),
             Align::Left,
             t.text_dim,
@@ -3307,7 +3300,7 @@ impl SongLanes {
             };
             cx.text(
                 FontId::Sans,
-                t.size_small - 3.0,
+                SIZE_FLOOR,
                 lane.inset_xy(8, 0),
                 Align::Left,
                 t.readable(t.text_dim, fill),
@@ -3315,7 +3308,7 @@ impl SongLanes {
             );
             return;
         }
-        let size = t.size_small - 3.0;
+        let size = SIZE_FLOOR;
         for (k, c) in chips {
             let chip = &self.chords.chips[k];
             let (fill, ink) = match chip.look {
@@ -3405,7 +3398,7 @@ impl SongLanes {
         let t = cx.theme.clone();
         let line = t.warn.mix(t.surface, 0.45);
         let ink = t.readable(t.warn.mix(t.surface, 0.25), t.surface);
-        let size = t.size_small - 2.0;
+        let size = SIZE_FLOOR;
         let (top, bottom) = (g.ruler.y + 14, g.lanes.bottom());
         for (k, (at, name)) in self.markers.iter().enumerate() {
             let Some((n, pass)) = self.passes.get(k).copied().flatten() else {
@@ -3457,7 +3450,7 @@ impl SongLanes {
         let t = cx.theme.clone();
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(g.tempo.x, g.tempo.y, NAME_W - 8, g.tempo.h),
             Align::Left,
             t.text_dim,
@@ -3517,12 +3510,12 @@ impl SongLanes {
                 ring.draw(cx.canvas, t.accent);
             }
             let label = format!("{}", (bpm * 10.0).round() / 10.0);
-            let w = cx.measure(FontId::Bold, t.size_small - 4.0, &label) + 4;
+            let w = cx.measure(FontId::Bold, SIZE_FLOOR, &label) + 4;
             let above = y > (lane.y + lane.h / 2) as f32;
             let ly = if above { lane.y } else { lane.bottom() - 13 };
             cx.text(
                 FontId::Bold,
-                t.size_small - 4.0,
+                SIZE_FLOOR,
                 Rect::new(x + 7, ly, w, 13),
                 Align::Left,
                 t.text_dim,
@@ -3546,12 +3539,12 @@ impl SongLanes {
     /// A tag over `at`: where a dragged thing starts, or how long it is.
     fn paint_tag(&self, cx: &mut PaintCx, x: i32, y: i32, text: &str) {
         let t = cx.theme.clone();
-        let w = cx.measure(FontId::Bold, t.size_small - 2.0, text) + 14;
+        let w = cx.measure(FontId::Bold, SIZE_FLOOR, text) + 14;
         let tag = Rect::new(x, y, w, 20);
         cx.canvas.fill_round_rect(tag, 10, t.accent);
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             tag,
             Align::Center,
             t.ink_on(t.accent),
@@ -3614,7 +3607,7 @@ impl SongLanes {
                         if card.w > 30 {
                             cx.text(
                                 FontId::Sans,
-                                t.size_small - 1.0,
+                                SIZE_FLOOR,
                                 card.inset_xy(6, 0),
                                 Align::Left,
                                 t.text,
@@ -3650,7 +3643,7 @@ impl SongLanes {
                 if card.w > 30 {
                     cx.text(
                         FontId::Sans,
-                        t.size_small - 1.0,
+                        SIZE_FLOOR,
                         card.inset_xy(6, 0),
                         Align::Left,
                         t.text,
@@ -3683,7 +3676,7 @@ impl SongLanes {
                     if l.w > 30 {
                         cx.text(
                             FontId::Sans,
-                            t.size_small - 1.0,
+                            SIZE_FLOOR,
                             l.inset_xy(6, 0),
                             Align::Left,
                             t.text,
@@ -3707,7 +3700,7 @@ impl SongLanes {
                     if l.w > 30 {
                         cx.text(
                             FontId::Sans,
-                            t.size_small - 1.0,
+                            SIZE_FLOOR,
                             l.inset_xy(16, 0),
                             Align::Left,
                             t.text,
@@ -3800,7 +3793,7 @@ impl SongLanes {
                 // line.
                 let name = &self.markers[k].1;
                 let text = format!("{name} · {}", self.bars_text(b - a));
-                let w = cx.measure(FontId::Bold, t.size_small - 1.0, &text) + 20;
+                let w = cx.measure(FontId::Bold, SIZE_FLOOR, &text) + 20;
                 let mut x = gr.at.0 - 16;
                 if let Some(e) = gap {
                     let line = self.x_of(g.lanes, e);
@@ -3816,14 +3809,7 @@ impl SongLanes {
                 let chip = Rect::new(x, y, w, 28);
                 cx.canvas.fill_round_rect(chip, t.round(8), t.raised);
                 cx.canvas.stroke_round_rect(chip, t.round(8), 2, t.accent);
-                cx.text(
-                    FontId::Bold,
-                    t.size_small - 1.0,
-                    chip,
-                    Align::Center,
-                    t.text,
-                    &text,
-                );
+                cx.text(FontId::Bold, SIZE_FLOOR, chip, Align::Center, t.text, &text);
             }
         }
     }
@@ -3988,15 +3974,15 @@ impl SongLanes {
                 at = at.take_left(size + 4).1;
                 room -= size + 4;
             }
-            let size = t.size_small - 3.0;
+            let size = SIZE_FLOOR;
             match from {
                 Some(f) if strip_h > 0 => {
                     let w = cx.measure(FontId::Bold, size, &name).min(room);
-                    let chip_w = cx.measure(FontId::Bold, size - 1.0, &f) + 10;
+                    let chip_w = cx.measure(FontId::Bold, size, &f) + 10;
                     if w + 6 + chip_w <= room {
                         let chip = Rect::new(at.x + w + 6, at.y + 1, chip_w, strip_h - 2);
                         cx.canvas.fill_round_rect(chip, 3, t.ink_on(color));
-                        cx.text(FontId::Bold, size - 1.0, chip, Align::Center, color, &f);
+                        cx.text(FontId::Bold, size, chip, Align::Center, color, &f);
                     }
                 }
                 Some(f) => name = format!("{name} · {f}"),
@@ -4017,14 +4003,15 @@ impl SongLanes {
         picked: bool,
     ) {
         let t = cx.theme.clone();
-        cx.canvas
-            .fill_round_rect(br, t.round(6), t.raised.mix(lane.color, 0.42));
+        let block = t.raised.mix(lane.color, 0.42);
+        cx.canvas.fill_round_rect(br, t.round(6), block);
         // The block's full stretch on screen, unclipped, so the waveform
         // and the fades line up when it runs off an edge.
         let x0 = self.x_of(g.lanes, b.start);
         let x1 = self.x_of(g.lanes, b.end).max(x0 + 1);
         let per_px = b.frames / f64::from(x1 - x0);
-        // The waveform fills the block; the name sits over its top.
+        // The waveform fills the block; the name sits over its top, on a
+        // plate of the block's colour so the wave never runs under a word.
         let label_h = if br.h >= 26 { 14 } else { 0 };
         let wave = br.inset_xy(0, 2);
         let ink = lane.color.mix(t.text, 0.6);
@@ -4086,12 +4073,19 @@ impl SongLanes {
             } else {
                 format!("{} · {}", lane.name, b.tag)
             };
+            let at = Rect::new(br.x + 6, br.y + 1, br.w - 8, label_h);
+            let w = cx.measure(FontId::Sans, SIZE_FLOOR, &name).min(at.w);
+            cx.canvas.fill_round_rect(
+                Rect::new(at.x - 4, at.y, w + 8, label_h + 2),
+                t.round(4),
+                block,
+            );
             cx.text(
                 FontId::Sans,
-                t.size_small - 3.0,
-                Rect::new(br.x + 6, br.y + 1, br.w - 8, label_h),
+                SIZE_FLOOR,
+                at,
                 Align::Left,
-                t.text,
+                t.readable(t.text, block),
                 &name,
             );
             // Following the tempo (phase 5c.3, board 4): a small tag after
@@ -4102,8 +4096,8 @@ impl SongLanes {
                 FollowTempo::Stretch => Some("Stretch"),
             };
             if let Some(tag) = tag {
-                let size = t.size_small - 4.0;
-                let x = br.x + 6 + cx.measure(FontId::Sans, t.size_small - 3.0, &name) + 6;
+                let size = SIZE_FLOOR;
+                let x = br.x + 6 + cx.measure(FontId::Sans, SIZE_FLOOR, &name) + 6;
                 let w = cx.measure(FontId::Bold, size, tag) + 8;
                 let pill = Rect::new(x, br.y + 2, w, label_h);
                 if pill.right() <= br.right() - 2 {
@@ -4138,12 +4132,12 @@ impl SongLanes {
         } else {
             input_chip(lane.input)
         };
-        let chip_w = cx.measure(FontId::Bold, t.size_small - 3.0, word) + 10;
+        let chip_w = cx.measure(FontId::Bold, SIZE_FLOOR, word) + 10;
         let chip = Rect::new(h.right() - chip_w, h.y + h.h / 2 - 9, chip_w, 18);
         cx.canvas.fill_round_rect(chip, 5, t.raised);
         cx.text(
             FontId::Bold,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             chip,
             Align::Center,
             t.text_dim,
@@ -4156,8 +4150,8 @@ impl SongLanes {
         }
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
-            Rect::new(h.x + 20, h.y, (chip.x - h.x - 24).max(0), h.h),
+            SIZE_FLOOR,
+            Rect::new(h.x + 18, h.y, (chip.x - h.x - 20).max(0), h.h),
             Align::Left,
             t.readable(lane.color.mix(t.text, 0.25), t.surface),
             &lane.name,
@@ -4195,7 +4189,7 @@ impl Widget for SongLanes {
             cx.canvas.fill_round_rect(zoom, t.round(10), t.raised);
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(zoom.x + 10, zoom.y, ZOOM_LABEL_W - 10, zoom.h),
                 Align::Left,
                 t.text_dim,
@@ -4273,7 +4267,7 @@ impl Widget for SongLanes {
             if k < self.bars {
                 cx.text(
                     FontId::Sans,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     Rect::new(x + 3, g.ruler.y, 40, 16),
                     Align::Left,
                     t.text_faint,
@@ -4301,7 +4295,7 @@ impl Widget for SongLanes {
                 // Picked, for the wheel: the name on a pill, and its grip
                 // (two short bars) left of the marker, which moves the
                 // marker alone (Arrange 3.3).
-                let w = cx.measure(FontId::Bold, t.size_small - 2.0, name) + 10;
+                let w = cx.measure(FontId::Bold, SIZE_FLOOR, name) + 10;
                 cx.canvas
                     .fill_round_rect(Rect::new(x, g.ruler.y + 11, w, 16), 8, t.warn);
                 ink = t.ink_on(t.warn);
@@ -4327,7 +4321,7 @@ impl Widget for SongLanes {
                 .max(0);
             cx.text(
                 FontId::Bold,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(x + 4, g.ruler.y + 12, room, 14),
                 Align::Left,
                 ink,
@@ -4375,7 +4369,7 @@ impl Widget for SongLanes {
                     if let Some(s) = sound {
                         cx.text(
                             FontId::Sans,
-                            t.size_small - 2.0,
+                            SIZE_FLOOR,
                             Rect::new(row.x, row.y + row.h / 2, NAME_W - 8, 16),
                             Align::Left,
                             t.text_dim,
@@ -4393,7 +4387,7 @@ impl Widget for SongLanes {
                     let used = !take.used.is_empty();
                     cx.text(
                         FontId::Sans,
-                        t.size_small - 3.0,
+                        SIZE_FLOOR,
                         Rect::new(row.x + 20, row.y, NAME_W - 28, row.h),
                         Align::Left,
                         if used {
@@ -4418,7 +4412,7 @@ impl Widget for SongLanes {
                         cx.canvas.stroke_round_rect(b, t.round(8), 1, t.outline);
                         cx.text(
                             FontId::Bold,
-                            t.size_small - 1.0,
+                            SIZE_FLOOR,
                             b,
                             Align::Center,
                             t.text_dim,
@@ -4489,14 +4483,8 @@ impl Widget for SongLanes {
                     6
                 };
                 let name = Rect::new(br.x + left, br.y, (br.w - left - 6).max(0), br.h);
-                cx.text(
-                    FontId::Sans,
-                    t.size_small - 1.0,
-                    name,
-                    Align::Left,
-                    t.text,
-                    &b.name,
-                );
+                let ink = t.readable(t.text, t.raised.mix(color, 0.42));
+                cx.text(FontId::Sans, SIZE_FLOOR, name, Align::Left, ink, &b.name);
             }
         }
         self.paint_over(cx, &g);
@@ -4542,7 +4530,7 @@ impl Widget for SongLanes {
                     if br.w > 34 && br.h >= 30 {
                         cx.text(
                             FontId::Bold,
-                            t.size_small - 3.0,
+                            SIZE_FLOOR,
                             Rect::new(br.x + 6, br.y + 1, br.w - 8, 14),
                             Align::Left,
                             t.text,

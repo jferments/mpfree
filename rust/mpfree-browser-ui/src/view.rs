@@ -450,7 +450,7 @@ fn paint_save_to(cx: &mut PaintCx, d: &Drives, to: &crate::state::SaveTo) {
         cx.text(FontId::Bold, t.size_body, name_r, Align::Left, t.text, name);
         cx.text(
             FontId::Sans,
-            t.size_small * 0.86,
+            t.size_small,
             words_r.inset_xy(4, 0),
             Align::Right,
             t.text_dim,
@@ -459,7 +459,7 @@ fn paint_save_to(cx: &mut PaintCx, d: &Drives, to: &crate::state::SaveTo) {
     }
     cx.text(
         FontId::Sans,
-        t.size_small * 0.86,
+        t.size_small,
         d.note,
         Align::Left,
         t.text_dim,

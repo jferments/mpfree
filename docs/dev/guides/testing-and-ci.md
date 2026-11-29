@@ -349,8 +349,13 @@ when an effect's mode switch moved the controls a Q-Link had learned.
   --test cli` (references are x86-64; the ARMv7 run under qemu checks only
   that the pictures are valid).
 - **Themes keep every screen readable.** `mpfree-app`'s `theme_contrast` test
-  measures every run of text on every sample screen in every built-in theme,
-  and `mpfree-ui`'s `fixed_colours` test counts hex colours in drawing code.
+  measures every run of text on every sample screen in every built-in theme
+  by its faintest part (4.5:1 for words on the performance pages, 3:1
+  elsewhere) and checks that the performance pages' controls with no words
+  in them stand out 3:1 (`golden/control-edges.txt`), and `mpfree-ui`'s
+  `fixed_colours` test counts hex colours in drawing code. State pairs (a
+  clip cell's states, a button picked and not) must read apart for each kind
+  of colour blindness and in grey (`mpfree_ui::vision`).
   Both hold counts that may go down but not up; a meant change writes the
   list with `MPFREE_LINT_BLESS=1` (`-p mpfree-app --test theme_contrast` or
   `-p mpfree-ui --test fixed_colours`) and gives its line a reason
@@ -372,6 +377,16 @@ when an effect's mode switch moved the controls a Q-Link had learned.
   declares it commits; today's breaks are in `golden/touch-acts.txt`, and
   `MPFREE_TOUCH_BLESS=1 cargo test -p mpfree-app --bin mpfree touch_probe`
   writes it.
+- **No screen gains small text.** `mpfree-app`'s `text_sizes` test runs
+  `mpfree --text-sizes DIR` and counts each sample page's lines of text
+  under the 14 px floor (`mpfree_ui::sizes::SIZE_FLOOR`, layout spec 1a).
+  Play, the Sequencer, the Looper, Arrange and the mixer may have none;
+  every other page no more than `golden/text-small.txt` lists for it (a
+  page not listed: none). A failure names each small line's size, the
+  source line that drew it and its words. Raise the text and fit the
+  layout to it; a count that goes up on a screen not yet redone is
+  written with `MPFREE_TEXT_BLESS=1 cargo test -p mpfree-app --test
+  text_sizes`, with a reason in the pull request.
 - **Audio-thread code doesn't allocate or block.** Each engine proves this
   with a counting allocator (`tests/no_alloc.rs`), CI runs
   `mpfree-bench --check-allocs` over the profiled engines, and
