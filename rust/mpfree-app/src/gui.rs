@@ -14720,6 +14720,9 @@ impl Player {
         match mpfree_library::Library::at(dir) {
             Ok(lib) => {
                 let root = lib.root().display().to_string();
+                // Each drive's room, for Save as's Save to (statvfs; the
+                // library's worker asks, never the screen).
+                lib.set_room_probe(|p| crate::sys::drive_room(p).map(|(_, free, _)| free));
                 self.set_browser(mpfree_browser_ui::Browser::new(lib), lists);
                 self.say(format!("browser: the library is {root}"));
                 self.recover_audio_files();
@@ -18230,6 +18233,10 @@ impl Player {
         if v != View::Browser {
             self.leave_preset_picker();
             self.leave_xy_browse();
+            // BROWSE cancels Save as (its hint line says so).
+            if let Some(b) = self.browser.as_mut() {
+                b.closed();
+            }
         }
         if v != View::Synth && self.synth_pick.is_some() {
             // The app closed it too (another page keeps the pick).
@@ -25060,11 +25067,14 @@ enum CardShot {
     Saving,
     /// Projects with the card's beside the stick's (screen 5a).
     Projects,
+    /// Save as with Save to, the card picked (screen 4a).
+    SaveAs,
 }
 
 fn browser_sd_card(fonts: Fonts, shot: CardShot) -> Result<Player, String> {
     use mpfree_browser_ui::sample::{
-        fill, fill_card, fill_card_folder, into, save_card_project, select, source,
+        fill, fill_card, fill_card_folder, into, sample_room, save_card_project, select, source,
+        type_over,
     };
     let saving = shot != CardShot::ReadOnly;
     let nanos = std::time::SystemTime::now()
@@ -25093,7 +25103,13 @@ fn browser_sd_card(fonts: Fonts, shot: CardShot) -> Result<Player, String> {
             about: "exFAT, 63.9 GB".into(),
             dirty: false,
         });
-        if shot == CardShot::Projects {
+        if shot == CardShot::SaveAs {
+            // Save as over Projects, Save to with each drive's room.
+            b.library().set_room_probe(sample_room);
+            b.go_source(source("Projects"));
+            b.save_as(1_794_431_040);
+            type_over(b, "Night drive 2");
+        } else if shot == CardShot::Projects {
             // Tape loops saved on the card, then Projects (screen 5a).
             save_card_project(b.library()).map_err(|e| format!("Tape loops: {e}"))?;
             b.go_source(source("Projects"));
@@ -29217,6 +29233,11 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     match browser_sd_card(fonts(), CardShot::Projects) {
         Ok(card) => out.push(("browser-projects-card", card)),
         Err(e) => eprintln!("browser-projects-card: not drawn ({e})"),
+    }
+    // Save as with the card open for saving: Save to, the card picked.
+    match browser_sd_card(fonts(), CardShot::SaveAs) {
+        Ok(card) => out.push(("browser-save-as-card", card)),
+        Err(e) => eprintln!("browser-save-as-card: not drawn ({e})"),
     }
     // A MIDI file on the SD card picked (step 3 of the phrases, board F):
     // Make a phrase beside Load and Copy; then its sheet over the Selected

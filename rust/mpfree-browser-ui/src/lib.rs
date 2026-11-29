@@ -99,6 +99,10 @@ pub const CARD_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up /
 /// the stick's (screen 5a): a save goes where the project came from.
 pub const CARD_PROJECTS_HINT: &str = "Dial: move  ·  push: open  ·  BROWSE closes  ·  SHIFT + BROWSE: save project (where it came from)";
 
+/// The hint line while Save as asks for a name with Save to (the SD card
+/// open for saving: the SD card plan's screen 4a).
+pub const SAVE_TO_HINT: &str = "Type the name  ·  Save to: tap a drive  ·  BROWSE: Cancel";
+
 /// The hint line while the Export panel shows.
 pub const EXPORT_HINT: &str = "Dial: bars  ·  push: Start (when done, Close)  ·  -: close  ·  BROWSE hides it (an export keeps running)";
 

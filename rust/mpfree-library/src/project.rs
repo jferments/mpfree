@@ -585,21 +585,23 @@ impl Library {
     pub fn new_project_name(&self, now_utc: u64) -> String {
         let (y, mo, d, h, mi) = civil(now_utc);
         let base = format!("Project {y:04}-{mo:02}-{d:02} {h:02}.{mi:02}");
-        crate::unique_folder_name(&base, |n| {
-            Loc::top(Place::Projects)
-                .join(n)
-                .is_ok_and(|l| self.exists(&l))
-        })
+        crate::unique_folder_name(&base, |n| self.project_name_taken(n))
     }
 
     /// A name for a new project beside project `name`, kept as it was:
     /// `Night drive 2`, or ` 3` ... if taken.
     pub fn copy_project_name(&self, name: &str) -> String {
-        crate::unique_folder_name(name, |n| {
-            Loc::top(Place::Projects)
-                .join(n)
-                .is_ok_and(|l| self.exists(&l))
-        })
+        crate::unique_folder_name(name, |n| self.project_name_taken(n))
+    }
+
+    /// Whether a project folder called `name` is in the stick's Projects
+    /// or, while the card is in, the card's MPFree / Projects: Projects
+    /// lists both (the SD card plan's screen 5a), so a new name is free on
+    /// both.
+    fn project_name_taken(&self, name: &str) -> bool {
+        [Loc::top(Place::Projects), Library::card_projects()]
+            .iter()
+            .any(|top| top.join(name).is_ok_and(|l| self.exists(&l)))
     }
 
     /// The project autosave writes to: `Projects/Autosave` when it is not

@@ -33,6 +33,9 @@ pub enum Job {
     /// place to list beside the stick's (the SD card plan's B3, screen
     /// 5a): none when the card isn't open or has no such folder.
     CardProjects,
+    /// Bytes free on the stick and the SD card ([`Library::rooms`]), for
+    /// Save as's Save to (screen 4a).
+    Rooms,
     Info(Loc),
     /// A quick (min, max) picture of a WAV, this many columns wide.
     Overview(Loc, usize),
@@ -159,6 +162,8 @@ pub enum Outcome {
     Listed(Loc, Vec<Entry>),
     /// The SD card's projects ([`Job::CardProjects`]).
     CardProjects(Vec<Entry>),
+    /// Each drive's free bytes ([`Job::Rooms`]).
+    Rooms(crate::Rooms),
     /// (name, bytes, modified) for each entry of the folder.
     Sizes(Loc, Vec<(String, u64, u64)>),
     /// A kit saved, here.
@@ -321,6 +326,7 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
                 .filter(|e| e.kind == crate::Kind::Project)
                 .collect(),
         ),
+        Job::Rooms => Outcome::Rooms(lib.rooms()),
         Job::Info(l) => Outcome::Info(l.clone(), lib.audio_info(&l)?),
         Job::Overview(l, cols) => Outcome::Overview(l.clone(), lib.overview(&l, cols)?),
         Job::NewFolder { parent, name } => Outcome::At(lib.new_folder(&parent, &name)?),

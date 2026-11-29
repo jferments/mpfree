@@ -62,12 +62,12 @@ The **Level** (the master volume) is never taken from a project: it stays where 
 
 ### Saving
 
-Press **SHIFT + BROWSE** on any page to save. The loops and the audio tracks keep playing while they are saved; if a loop or an audio track is recording, the save waits until it stops. The first save needs no typing: the project is named after the date and time (Project 2026-11-13 21.04), and you can rename it in the browser later. After that, SHIFT + BROWSE saves over the same project, unless the project opened with something left out (see [Opening a project](#opening-a-project)). Right after you open a project, a save waits until its kits, loops and audio tracks have come in.
+Press **SHIFT + BROWSE** on any page to save. The loops and the audio tracks keep playing while they are saved; if a loop or an audio track is recording, the save waits until it stops. The first save needs no typing: the project is named after the date and time (Project 2026-11-13 21.04), and you can rename it in the browser later. With an SD card in that MPFree can save to, it goes on the card ([Projects on the card](#projects-on-the-card)). After that, SHIFT + BROWSE saves over the same project, unless the project opened with something left out (see [Opening a project](#opening-a-project)). Right after you open a project, a save waits until its kits, loops and audio tracks have come in.
 
 In the browser's **Projects** place you also have:
 
 - **Save**, the same as SHIFT + BROWSE;
-- **Save as**, which asks for a name and saves the work as a new project;
+- **Save as**, which asks for a name and saves the work as a new project (with the SD card in, it asks which drive too: see [Projects on the card](#projects-on-the-card));
 - **Export**, which makes a mixdown, stems and a MIDI file of the song (see [Exporting your music](exporting.md)).
 
 Each project also carries a hidden id that stays with it when you rename it, so a set list will find the song wherever it is. **Save as** gives the new project an id of its own. If you copy a project's folder on a computer, the copy still carries the original's id at first; the first time you save the copy, MPFree tells them apart and says so: *Saved Night drive copy. It was a copy of Night drive, so from now on it counts as a song of its own*. The original keeps its id.
@@ -150,6 +150,10 @@ With no card in the slot, the place says so: put one in and tap **SD card** agai
 
 #### Projects on the card
 
+With an SD card in that MPFree can save to, projects go to the card: the first save of a new project (**SHIFT + BROWSE**) puts it in the card's **MPFree / Projects**, and the status line says **Saved … on the SD card**. **Save as** asks where under the name, with each drive's free room: **Save to** the **SD card** (picked first) or the **USB stick**. The whole project goes to the drive you pick, its sounds and takes too, so that drive alone can open it, and the last key says where (**Save on the SD card**). Press **BROWSE** to cancel.
+
+{{shot: browser-save-as-card | Save as with the SD card in: the name, then Save to, the SD card picked over the USB stick, each with its room, and Save on the SD card.}}
+
 While the card is in, **Projects** lists the projects on it beside the stick's: they are in the card's **MPFree / Projects** folder, each says **SD card** beside it, and the stick's say **USB stick**. A line under the list says so. Push the data wheel on one and it opens as a project on the stick does; **SHIFT + BROWSE** then saves it back where it came from, whole on the card, with its sounds, its takes and its last ten saves.
 
 {{shot: browser-projects-card | Projects with the SD card in: the stick's projects and Tape loops from the card, with the line under the list saying where the card's projects are.}}
@@ -158,7 +162,7 @@ A project on the card has **Earlier saves**, **Rename**, **Copy to the stick** (
 
 #### Recording on the card
 
-With an exFAT card in the slot that checks clean, audio track takes record on the card instead of on the stick, so a long session has the card's room. MPFree opens the card for this by itself a few seconds after it starts (or when you open **SD card** in the browser), and keeps it open while takes are on it. It writes only inside the card's own **MPFree** folder: each take goes into `MPFree/.work/audiotracks` as you record, and takes left there by a run that was cut off (the power went off) are put in the card's `MPFree/Recordings` the next time. Saving the project still saves to the stick, with every take. A FAT32 card, or one that wasn't safely removed last time, stays read-only, and takes record on the stick as before. **System status** > **Storage** says where takes record now, and how long you can record at the tracks armed.
+With an exFAT card in the slot that checks clean, audio track takes record on the card instead of on the stick, so a long session has the card's room. MPFree opens the card for this by itself a few seconds after it starts (or when you open **SD card** in the browser), and keeps it open while takes are on it. It writes only inside the card's own **MPFree** folder: each take goes into `MPFree/.work/audiotracks` as you record, and takes left there by a run that was cut off (the power went off) are put in the card's `MPFree/Recordings` the next time. A project keeps its own copy of every take, on the drive it is saved to: a new project saves to the card too (see [Projects on the card](#projects-on-the-card)), and a project on the stick saves there with its takes copied in. A FAT32 card, or one that wasn't safely removed last time, stays read-only, and takes record on the stick as before. **System status** > **Storage** says where takes record now, and how long you can record at the tracks armed.
 
 If the card comes out while a take records on it, the take carries on recording on the USB stick, and System status says **The SD card came out**. What the take recorded before is still on the card, and plays as silence until the card is back. Put the same card back in and MPFree joins the take's two parts into one take on the USB stick, without writing anything to the card; then save the project to keep it whole. The card's copy of the first part isn't needed after that, so MPFree removes it from the card's hidden work folder once the card is open for recording again (a card that came out while it was in use opens read only until it is checked, and nothing on it changes meanwhile). It never shows up in the card's **Recordings** as a second, cut-off take. To take the card out on purpose, use **Eject card**.
 

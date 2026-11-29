@@ -435,6 +435,8 @@ pub enum Input {
     },
     /// The pad map's arrows: the bank before (-1) or after (1).
     MapBank(i32),
+    /// Save as's Save to: the SD card (true) or the USB stick picked.
+    SaveTo(bool),
 }
 
 /// The order of a list.
@@ -754,13 +756,25 @@ pub struct OpenAsk {
     pub left_out: Vec<String>,
 }
 
+/// Save as's Save to (the SD card plan's screen 4a): which drive the
+/// project goes to, whole, and how much room each has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaveTo {
+    /// The SD card is picked (its MPFree / Projects); else the USB stick.
+    pub card: bool,
+    /// Bytes free on each, once the worker has looked ([`Job::Rooms`]).
+    pub rooms: mpfree_library::Rooms,
+}
+
 /// What the keyboard is typing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Purpose {
     Rename(Loc),
     NewFolder(Loc),
-    /// A name for the project being saved.
-    SaveAs,
+    /// A name for the project being saved, and where it goes: the drive
+    /// picked when the SD card is open for saving (Save to, the SD card
+    /// plan's screen 4a), else None (the USB stick, as before).
+    SaveAs(Option<SaveTo>),
     /// Text to look for.
     Search,
     /// Text to look for among the plugins.
@@ -1429,6 +1443,15 @@ impl Browser {
                     }
                 }
             }
+            Ok(Outcome::Rooms(rooms)) => {
+                if let Modal::Keyboard {
+                    purpose: Purpose::SaveAs(Some(to)),
+                    ..
+                } = &mut self.modal
+                {
+                    to.rooms = rooms;
+                }
+            }
             Ok(Outcome::CardProjects(entries)) => {
                 self.card_projects = entries;
                 if self.lists_card_projects() {
@@ -1650,13 +1673,19 @@ impl Browser {
             Ok(Outcome::Saved(loc, saved)) => {
                 // A folder copied outside mpfree carried its original's
                 // id; it has its own now, so a set list tells them apart.
+                // Which drive, when it is the SD card (screen 4a).
+                let on = if loc.place == Place::Card {
+                    " on the SD card"
+                } else {
+                    ""
+                };
                 let line = match (self.saving_beside.take(), &saved.copy_of) {
-                    (Some((name, why)), _) => format!("Saved as {name}: {why}"),
+                    (Some((name, why)), _) => format!("Saved as {name}{on}: {why}"),
                     (None, Some(of)) => format!(
-                        "Saved {}. It was a copy of {of}, so from now on it counts as a song of its own",
+                        "Saved {}{on}. It was a copy of {of}, so from now on it counts as a song of its own",
                         loc.name()
                     ),
-                    (None, None) => format!("Saved {}", loc.name()),
+                    (None, None) => format!("Saved {}{on}", loc.name()),
                 };
                 // Takes no kept save names went to the Trash: where to get
                 // one back, or the room.
@@ -2308,8 +2337,19 @@ impl Browser {
     /// ([`crate::CARD_PROJECTS_HINT`]): ERASE deletes for good inside the card's MPFree folder open
     /// for saving ([`crate::CARD_SAVES_HINT`], the SD card plan's screen
     /// 3a), and does nothing anywhere else on the card
-    /// ([`crate::CARD_HINT`], screen 3b). None elsewhere.
+    /// ([`crate::CARD_HINT`], screen 3b). Save as with Save to has its own
+    /// ([`crate::SAVE_TO_HINT`], screen 4a). None elsewhere.
     pub fn card_hint(&self) -> Option<&'static str> {
+        if matches!(
+            self.modal,
+            Modal::Keyboard {
+                purpose: Purpose::SaveAs(Some(_)),
+                ..
+            }
+        ) {
+            // Save as with Save to (screen 4a).
+            return Some(crate::SAVE_TO_HINT);
+        }
         if self.has_list_note() {
             // Projects with the card's beside the stick's (screen 5a).
             return Some(crate::CARD_PROJECTS_HINT);
@@ -2888,7 +2928,10 @@ impl Browser {
             (false, _) => {}
         }
         if !matches!(self.modal, Modal::None)
-            && !matches!(i, Input::Key(_) | Input::ConfirmYes | Input::ConfirmNo)
+            && !matches!(
+                i,
+                Input::Key(_) | Input::ConfirmYes | Input::ConfirmNo | Input::SaveTo(_)
+            )
         {
             return;
         }
@@ -2921,6 +2964,15 @@ impl Browser {
             }
             Input::Button(b) => self.button(b),
             Input::Key(k) => self.key(k),
+            Input::SaveTo(card) => {
+                if let Modal::Keyboard {
+                    purpose: Purpose::SaveAs(Some(to)),
+                    ..
+                } = &mut self.modal
+                {
+                    to.card = card;
+                }
+            }
             Input::ConfirmYes => self.confirm(true),
             Input::ConfirmNo => self.confirm(false),
             Input::Search => {
@@ -3562,8 +3614,14 @@ impl Browser {
                         }
                     }
                     Purpose::NewFolder(parent) => self.send(Job::NewFolder { parent, name }),
-                    Purpose::SaveAs => {
-                        if let Ok(loc) = Loc::top(Place::Projects).join(&name) {
+                    Purpose::SaveAs(to) => {
+                        // The drive picked: the card's MPFree / Projects,
+                        // or the stick's Projects.
+                        let top = match to {
+                            Some(SaveTo { card: true, .. }) => Library::card_projects(),
+                            _ => Loc::top(Place::Projects),
+                        };
+                        if let Ok(loc) = top.join(&name) {
                             // The name typed is the musician's choice, even
                             // the project's own after an open that left
                             // things out (the name ready to keep was the
@@ -3669,7 +3727,12 @@ impl Browser {
         let loc = match &self.project {
             Some(l) if !self.left_out.is_empty() => {
                 let name = self.library().copy_project_name(l.name());
-                match Loc::top(Place::Projects).join(&name) {
+                // Beside it, on its drive.
+                let top = match l.place {
+                    Place::Card => Library::card_projects(),
+                    _ => Loc::top(Place::Projects),
+                };
+                match top.join(&name) {
                     Ok(beside) => {
                         let why = format!(
                             "{} opened without {}, so it stays as it was",
@@ -3689,7 +3752,15 @@ impl Browser {
             Some(l) => l.clone(),
             None => {
                 let name = self.library().new_project_name(now);
-                match Loc::top(Place::Projects).join(&name) {
+                // The first save goes to the card while it is open for
+                // saving (the S2b plan: saves go to the card when one is
+                // in, the stick the fallback); Save as picks the drive.
+                let top = if self.library().card_saves() {
+                    Library::card_projects()
+                } else {
+                    Loc::top(Place::Projects)
+                };
+                match top.join(&name) {
                     Ok(l) => l,
                     Err(e) => {
                         self.status = Some((e.to_string(), true));
@@ -3782,12 +3853,37 @@ impl Browser {
             Some(l) => l.name().to_string(),
             None => self.library().new_project_name(now),
         };
+        // Save to (screen 4a) while the card is open for saving: the card
+        // first, as the S2b plan has it (saves go to the card when one is
+        // in, the stick the fallback).
+        let to = self.library().card_saves().then(|| SaveTo {
+            card: true,
+            rooms: Default::default(),
+        });
         self.modal = Modal::Keyboard {
-            purpose: Purpose::SaveAs,
+            purpose: Purpose::SaveAs(to),
             title: "Save the project as".into(),
             text,
             shift: false,
         };
+        if to.is_some() {
+            // Each drive's room, from the worker (it may wait on a drive).
+            self.send(Job::Rooms);
+        }
+    }
+
+    /// The browser closed (BROWSE): Save as, if it was asking for a name,
+    /// is cancelled, as its hint line says ("BROWSE: Cancel", screen 4a).
+    pub fn closed(&mut self) {
+        if matches!(
+            self.modal,
+            Modal::Keyboard {
+                purpose: Purpose::SaveAs(_),
+                ..
+            }
+        ) {
+            self.modal = Modal::None;
+        }
     }
 
     /// Forgets the current project (a new, empty one is being made).

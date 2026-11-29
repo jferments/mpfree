@@ -405,6 +405,22 @@ pub struct Library {
     /// writable (open for saving).
     card: Arc<RwLock<Option<PathBuf>>>,
     card_saves: Arc<std::sync::atomic::AtomicBool>,
+    /// How the app looks at a drive's free space ([`Library::set_room_probe`]),
+    /// shared by every clone.
+    room_probe: Arc<RwLock<Option<RoomProbe>>>,
+}
+
+/// Bytes free for MPFree on the drive holding a folder (the app's
+/// `statvfs`; the library itself has no unsafe code): None when the drive
+/// doesn't answer. It may wait on a failing drive, so only the library's
+/// worker calls it ([`crate::worker::Job::Rooms`]).
+pub type RoomProbe = fn(&Path) -> Option<u64>;
+
+/// Bytes free on each drive a project can be saved to ([`Library::rooms`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rooms {
+    pub stick: Option<u64>,
+    pub card: Option<u64>,
 }
 
 /// Folders the computers a card has been in leave at its top, never the
@@ -428,6 +444,7 @@ impl Library {
             root,
             card: Arc::default(),
             card_saves: Arc::default(),
+            room_probe: Arc::default(),
         };
         for p in Place::ALL.into_iter().chain([Place::Trash]) {
             Self::ensure_dir(&lib.root.join(p.folder()))?;
@@ -478,6 +495,30 @@ impl Library {
     /// first, and whenever the card closes. Every clone sees it.
     pub fn set_card_saves(&self, on: bool) {
         self.card_saves.store(on, Ordering::Release);
+    }
+
+    /// How to look at a drive's free space (the app's `statvfs`): set once
+    /// at start; until then [`Library::rooms`] knows none.
+    pub fn set_room_probe(&self, probe: RoomProbe) {
+        *self.room_probe.write().unwrap_or_else(|e| e.into_inner()) = Some(probe);
+    }
+
+    /// Bytes free on the USB stick (the library's drive) and on the SD card
+    /// (when it is open for saving), for Save as's Save to (the SD card
+    /// plan's screen 4a). Each is None when it isn't known: no probe, no
+    /// card open for saving, or a drive that doesn't answer. It may wait
+    /// on a failing drive: call it from the worker.
+    pub fn rooms(&self) -> Rooms {
+        let Some(probe) = *self.room_probe.read().unwrap_or_else(|e| e.into_inner()) else {
+            return Rooms::default();
+        };
+        Rooms {
+            stick: probe(&self.root),
+            card: self
+                .card()
+                .filter(|_| self.card_saves())
+                .and_then(|c| probe(&c)),
+        }
     }
 
     /// The card is open for saving ([`Library::set_card_saves`]).

@@ -301,14 +301,45 @@ struct Keys {
     field: Rect,
     title: Rect,
     keys: Vec<(Key, Rect)>,
+    /// Save as's Save to, when it shows (the SD card plan's screen 4a).
+    drives: Option<Drives>,
 }
 
-fn keyboard_geo(r: Rect) -> Keys {
+/// Save to's row under the name: its label, a button for each drive, and
+/// the line under them.
+struct Drives {
+    label: Rect,
+    card: Rect,
+    stick: Rect,
+    note: Rect,
+}
+
+/// The keyboard over the browser; with `save_to`, Save as's Save to row
+/// and its line between the name and the keys, which are that much
+/// shorter.
+fn keyboard_geo(r: Rect, save_to: bool) -> Keys {
     let card = Rect::new(r.x + 40, r.y + 30, r.w - 80, r.h - 60);
     let inner = card.inset(20);
     let (title, rest) = inner.take_top(30);
     let (field, rest) = rest.take_top(64);
-    let (_, kb) = rest.take_top(16);
+    let (drives, rest) = if save_to {
+        let (_, rest) = rest.take_top(10);
+        let (row, rest) = rest.take_top(54);
+        let (_, rest) = rest.take_top(6);
+        let (note, rest) = rest.take_top(22);
+        let (label, buttons) = row.take_left(102);
+        let w = (buttons.w - 12) / 2;
+        let d = Drives {
+            label,
+            card: Rect::new(buttons.x, buttons.y, w, buttons.h),
+            stick: Rect::new(buttons.right() - w, buttons.y, w, buttons.h),
+            note: Rect::new(buttons.x, note.y, buttons.w, note.h),
+        };
+        (Some(d), rest.take_top(10).1)
+    } else {
+        (None, rest.take_top(16).1)
+    };
+    let kb = rest;
     let rows = 5;
     let kh = (kb.h - (rows - 1) * 8) / rows;
     let kw = (kb.w - 11 * 8) / 12;
@@ -342,7 +373,96 @@ fn keyboard_geo(r: Rect) -> Keys {
         field,
         title,
         keys,
+        drives,
     }
+}
+
+/// Whether the keyboard asks Save as's Save to (screen 4a).
+fn save_to_of(m: &Modal) -> Option<&crate::state::SaveTo> {
+    match m {
+        Modal::Keyboard {
+            purpose: crate::state::Purpose::SaveAs(Some(to)),
+            ..
+        } => Some(to),
+        _ => None,
+    }
+}
+
+/// "41.2 GB free", "650 MB free"; nothing until the worker has looked.
+fn free_words(bytes: Option<u64>) -> Option<String> {
+    let b = bytes? as f64;
+    Some(if b >= 1e9 {
+        format!("{:.1} GB free", b / 1e9)
+    } else {
+        format!("{:.0} MB free", b / 1e6)
+    })
+}
+
+/// Save as's Save to (the SD card plan's screen 4a): "Save to", the SD
+/// card's button (its MPFree / Projects and room) and the USB stick's,
+/// the one picked outlined in the accent, and the line under them.
+fn paint_save_to(cx: &mut PaintCx, d: &Drives, to: &crate::state::SaveTo) {
+    let t = cx.theme.clone();
+    cx.text(
+        FontId::Sans,
+        t.size_small,
+        d.label,
+        Align::Left,
+        t.text_dim,
+        "Save to",
+    );
+    let card_words = match free_words(to.rooms.card) {
+        Some(f) => format!("MPFree / Projects \u{b7} {f}"),
+        None => "MPFree / Projects".to_string(),
+    };
+    let stick_words = free_words(to.rooms.stick).unwrap_or_default();
+    for (r, name, words, picked, card) in [
+        (d.card, "SD card", card_words, to.card, true),
+        (d.stick, "USB stick", stick_words, !to.card, false),
+    ] {
+        cx.canvas.fill_round_rect(r, t.round(10), t.raised);
+        if picked {
+            cx.canvas.stroke_round_rect(r, t.round(10), 2, t.accent);
+        } else {
+            cx.canvas.stroke_round_rect(r, t.round(10), 1, t.outline);
+        }
+        let ink = if picked { t.accent } else { t.text_dim };
+        let (icon, rest) = r.inset_xy(14, 0).take_left(30);
+        if card {
+            source_icon(cx, icon, Source::Place(Place::Card), ink);
+        } else {
+            stick_icon(cx, icon, ink);
+        }
+        let (name_r, words_r) = rest.inset_xy(8, 0).take_left(150);
+        cx.text(FontId::Bold, t.size_body, name_r, Align::Left, t.text, name);
+        cx.text(
+            FontId::Sans,
+            t.size_small * 0.86,
+            words_r.inset_xy(4, 0),
+            Align::Right,
+            t.text_dim,
+            &words,
+        );
+    }
+    cx.text(
+        FontId::Sans,
+        t.size_small * 0.86,
+        d.note,
+        Align::Left,
+        t.text_dim,
+        "The whole project goes to the drive you pick: its sounds and its takes too, so that drive alone can open it.",
+    );
+}
+
+/// A USB stick: its body and, on top, its plug with two contacts.
+fn stick_icon(cx: &mut PaintCx, r: Rect, c: Color) {
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    cx.canvas
+        .stroke_round_rect(Rect::new(x - 7, y - 3, 14, 15), 3, 2, c);
+    cx.canvas
+        .stroke_round_rect(Rect::new(x - 5, y - 11, 10, 9), 1, 2, c);
+    cx.canvas.fill_rect(Rect::new(x - 3, y - 8, 2, 2), c);
+    cx.canvas.fill_rect(Rect::new(x + 1, y - 8, 2, 2), c);
 }
 
 fn key_label(k: Key, shift: bool) -> String {
@@ -945,7 +1065,15 @@ impl BrowserView {
         }
         match &s.modal {
             Modal::Keyboard { .. } => {
-                let k = keyboard_geo(r);
+                let k = keyboard_geo(r, save_to_of(&s.modal).is_some());
+                if let Some(d) = &k.drives {
+                    if d.card.contains(x, y) {
+                        return Some(Input::SaveTo(true));
+                    }
+                    if d.stick.contains(x, y) {
+                        return Some(Input::SaveTo(false));
+                    }
+                }
                 return k
                     .keys
                     .iter()
@@ -1080,12 +1208,24 @@ impl Widget for BrowserView {
         }
         match &s.modal {
             Modal::Keyboard { .. } => {
-                return keyboard_geo(r)
-                    .keys
+                let k = keyboard_geo(r, save_to_of(&s.modal).is_some());
+                let mut out: Vec<Target> = k
+                    .drives
                     .iter()
-                    .enumerate()
-                    .map(|(i, (key, kr))| Target::tap("key", i, format!("{key:?}"), *kr))
+                    .flat_map(|d| {
+                        [
+                            Target::tap("save-to", 0, "SD card", d.card),
+                            Target::tap("save-to", 1, "USB stick", d.stick),
+                        ]
+                    })
                     .collect();
+                out.extend(
+                    k.keys
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (key, kr))| Target::tap("key", i, format!("{key:?}"), *kr)),
+                );
+                return out;
             }
             Modal::Confirm { what, .. } => {
                 let a = confirm_geo(r, what);
@@ -1919,7 +2059,8 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
             purpose,
         } => {
             cx.canvas.fill_rect(r, t.bg.with_alpha(200));
-            let k = keyboard_geo(r);
+            let to = save_to_of(&s.modal);
+            let k = keyboard_geo(r, to.is_some());
             cx.canvas.fill_round_rect(k.card, t.radius, t.surface);
             cx.canvas.stroke_round_rect(k.card, t.radius, 1, t.outline);
             cx.text(
@@ -1981,9 +2122,18 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                     t.accent,
                 );
             }
+            if let (Some(d), Some(to)) = (&k.drives, to) {
+                paint_save_to(cx, d, to);
+            }
             for (key, kr) in &k.keys {
                 let lit = *key == Key::Shift && *shift || *key == Key::Done;
-                button(cx, *kr, &key_label(*key, *shift), lit, false);
+                let label = match (key, to) {
+                    // Save as with Save to says where it saves.
+                    (Key::Done, Some(to)) if to.card => "Save on the SD card".to_string(),
+                    (Key::Done, Some(_)) => "Save on the USB stick".to_string(),
+                    _ => key_label(*key, *shift),
+                };
+                button(cx, *kr, &label, lit, false);
             }
         }
         Modal::Confirm { text, what } => {

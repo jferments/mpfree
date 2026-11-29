@@ -2607,3 +2607,113 @@ fn the_sound_picker_offers_the_sd_card() {
     assert!(b.screen().detail.buttons.contains(&Button::Load));
     assert!(!b.screen().detail.buttons.contains(&Button::Copy));
 }
+
+/// The SD card plan's screen 4a: while the card is open for saving, Save
+/// as asks where, the card first, with each drive's room; the project goes
+/// whole to the drive picked. The first save (no typing) goes to the card
+/// then too. With no card open for saving, Save as is as it was.
+#[test]
+fn save_as_saves_to_the_drive_picked_and_the_first_save_goes_to_the_card() {
+    use mpfree_browser_ui::state::{Purpose, SaveTo};
+    let (mut b, lib) = browser();
+    let snap = |bpm: f64| Snapshot {
+        meta: Meta {
+            tempo: bpm,
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), format!("bpm = {bpm}\n"))],
+    };
+    let t = 1_794_431_040; // 2026-11-11 21:04 UTC
+    fn room(p: &std::path::Path) -> Option<u64> {
+        Some(if p.ends_with("card") {
+            41_200_000_000
+        } else {
+            12_400_000_000
+        })
+    }
+    lib.set_room_probe(room);
+    // No card: no Save to, and Done says Done.
+    b.save_as(t);
+    match &b.screen().modal {
+        Modal::Keyboard { purpose, .. } => assert_eq!(*purpose, Purpose::SaveAs(None)),
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(b.card_hint(), None);
+    b.input(Input::Key(Key::Cancel));
+    // The card open for saving.
+    let card = card_beside(&lib);
+    std::fs::create_dir_all(card.join("MPFree")).unwrap();
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+    });
+    // The first save: on the card, named for the time, and said so.
+    b.save(snap(90.0), t);
+    let first = Library::card_projects()
+        .join("Project 2026-11-11 21.04")
+        .unwrap();
+    assert!(b
+        .take_actions()
+        .contains(&BrowseAction::ProjectSaved { loc: first.clone() }));
+    assert_eq!(b.project(), Some(&first));
+    assert!(card
+        .join("MPFree/Projects/Project 2026-11-11 21.04/project.txt")
+        .is_file());
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Saved Project 2026-11-11 21.04 on the SD card"
+    );
+    // Save as: Save to, the card picked, each drive's room.
+    b.save_as(t + 60);
+    let to = |b: &Browser| match &b.screen().modal {
+        Modal::Keyboard {
+            purpose: Purpose::SaveAs(Some(to)),
+            ..
+        } => *to,
+        m => panic!("{m:?}"),
+    };
+    assert_eq!(
+        to(&b),
+        SaveTo {
+            card: true,
+            rooms: mpfree_library::Rooms {
+                stick: Some(12_400_000_000),
+                card: Some(41_200_000_000),
+            },
+        }
+    );
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::SAVE_TO_HINT));
+    // A new name is free on both drives: the stick's Night drive is taken.
+    mpfree_browser_ui::sample::type_over(&mut b, "Night drive");
+    b.input(Input::Key(Key::Done));
+    assert_eq!(
+        b.project(),
+        Some(&Library::card_projects().join("Night drive").unwrap())
+    );
+    assert_eq!(lib.copy_project_name("Night drive"), "Night drive 2");
+    assert_eq!(
+        lib.copy_project_name("Project 2026-11-11 21.04"),
+        "Project 2026-11-11 21.04 2",
+        "a name on the card is taken too"
+    );
+    // The USB stick picked: the stick's Projects.
+    b.save_as(t + 120);
+    b.input(Input::SaveTo(false));
+    assert!(!to(&b).card);
+    mpfree_browser_ui::sample::type_over(&mut b, "Tape loops");
+    b.input(Input::Key(Key::Done));
+    let on_stick = Loc::new(Place::Projects, &["Tape loops"]).unwrap();
+    assert_eq!(b.project(), Some(&on_stick));
+    b.save(snap(84.0), t + 180);
+    assert_eq!(
+        lib.open_project(&on_stick).unwrap().part("transport"),
+        Some("bpm = 84\n")
+    );
+    assert_eq!(b.screen().status.unwrap().0, "Saved Tape loops");
+    // Closing the browser (BROWSE) cancels Save as.
+    b.save_as(t + 240);
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+}

@@ -276,6 +276,8 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             crate::SET_EDIT_HINT
         } else if name.contains("sets") {
             crate::SETS_HINT
+        } else if name.contains("save-to") {
+            crate::SAVE_TO_HINT
         } else {
             BROWSER_HINT
         };
@@ -685,9 +687,49 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             select(b, "Tape loops");
         },
     )?;
+    // Save as with Save to (screen 4a): the card first, each drive's room.
+    lib.set_room_probe(sample_room);
+    shot(
+        "33-save-as-save-to",
+        "Save as while the SD card is open for saving: Save to, the SD card picked (its MPFree / Projects) or the USB stick, each with its room, and the button saying where it saves",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            b.save_as(1_794_431_040);
+            type_over(b, "Night drive 2");
+        },
+    )?;
     lib.set_card_saves(false);
     lib.set_card(None);
     Ok(out)
+}
+
+/// The samples' drives' room ([`Library::set_room_probe`]): 41.2 GB free
+/// on the stand-in SD card (a folder `sd-card-stand-in`, or the manual
+/// shots' `card`), 12.4 GB on the stick, as screen 4a has them.
+pub fn sample_room(p: &Path) -> Option<u64> {
+    let card = p
+        .components()
+        .any(|c| c.as_os_str() == "sd-card-stand-in" || c.as_os_str() == "card");
+    Some(if card { 41_200_000_000 } else { 12_400_000_000 })
+}
+
+/// Clears the keyboard's text and types `text` (Shift for a capital).
+pub fn type_over(b: &mut Browser, text: &str) {
+    for _ in 0..80 {
+        b.input(Input::Key(Key::Backspace));
+    }
+    for c in text.chars() {
+        if c == ' ' {
+            b.input(Input::Key(Key::Space));
+            continue;
+        }
+        if c.is_ascii_uppercase() {
+            b.input(Input::Key(Key::Shift));
+        }
+        b.input(Input::Key(Key::Char(c.to_ascii_lowercase())));
+    }
 }
 
 /// Saves Tape loops, the samples' project on the SD card (the SD card
