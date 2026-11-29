@@ -77,6 +77,48 @@ pub enum Device {
     Memory,
 }
 
+/// The fastest a sound is ever read, against its own rate (1 is as
+/// recorded), as a promise its engine keeps: the engine works it out from
+/// everything that moves the speed (for a pad: its keys, tune, bend range,
+/// pitch modulation and Warp), clamps its voices to it, and holds a new
+/// start ([`start_frames`]) before a change that raises it applies. Kept
+/// in thousandths, rounded up so the promise never falls short of what
+/// was asked, from a thousandth to [`MAX_SPEED`] (the most a cursor
+/// reads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TopSpeed(u16);
+
+impl TopSpeed {
+    /// As recorded.
+    pub const ONE: TopSpeed = TopSpeed(1000);
+    /// The most a cursor reads, [`MAX_SPEED`].
+    pub const MAX: TopSpeed = TopSpeed((MAX_SPEED * 1000.0) as u16);
+
+    /// `speed` times the sound's rate, rounded up to a thousandth and kept
+    /// within a thousandth and [`TopSpeed::MAX`]. Not a number is
+    /// [`TopSpeed::MAX`], the safe side.
+    pub fn new(speed: f64) -> TopSpeed {
+        if speed.is_nan() {
+            return TopSpeed::MAX;
+        }
+        let t = (speed * 1000.0)
+            .ceil()
+            .clamp(1.0, f64::from(TopSpeed::MAX.0));
+        TopSpeed(t as u16)
+    }
+
+    /// The speed, against the sound's rate.
+    pub fn get(self) -> f64 {
+        f64::from(self.0) / 1000.0
+    }
+}
+
+impl Default for TopSpeed {
+    fn default() -> TopSpeed {
+        TopSpeed::ONE
+    }
+}
+
 /// What a sound is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Kind {
@@ -84,6 +126,9 @@ pub struct Kind {
     pub access: Access,
     pub rule: Rule,
     pub device: Device,
+    /// The fastest it is read ([`TopSpeed`]): its start covers the refill
+    /// at that speed.
+    pub top: TopSpeed,
 }
 
 /// Where a sound plays from.
@@ -146,19 +191,16 @@ impl Refill {
 /// The frames of a streamed sound's start to keep in memory, for a file at
 /// `rate` frames a second. A sound that starts without warning keeps enough
 /// to play through the worst refill: a 100 ms start doesn't survive an
-/// 800 ms stall. One read at a changing speed keeps that much at the
-/// fastest a cursor reads ([`MAX_SPEED`]). A sound that starts at a known
-/// time keeps none: it is fetched before it starts, by its deadline.
+/// 800 ms stall. It keeps that much at its top speed ([`Kind::top`]): a
+/// keygroup sample read at most 1.2 times its rate keeps 1.2 times the
+/// refill, where the fastest a cursor reads ([`MAX_SPEED`]) would keep
+/// over three times as much. A sound that starts at a known time keeps
+/// none: it is fetched before it starts, by its deadline.
 pub fn start_frames(kind: &Kind, refill: &Refill, rate: u32) -> u64 {
     if !kind.class.starts_unannounced() {
         return 0;
     }
-    let speed = if kind.access == Access::VaryingSpeed {
-        MAX_SPEED
-    } else {
-        1.0
-    };
-    let frames = refill.total_s() * f64::from(rate) * speed;
+    let frames = refill.total_s() * f64::from(rate) * kind.top.get();
     if frames.is_finite() {
         frames.ceil() as u64
     } else {

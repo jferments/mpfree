@@ -13,21 +13,35 @@
 //! goes in and keeps a mirror of the cache: only its own messages change
 //! the cache, and they are applied in order, so the mirror is exact.
 
-/// Sources open at once, at most: each holds a file handle and its read
-/// state. The sampler's worst case opens 65 (its 64 voices and an
-/// audition, each on a sound of its own), beside 16 stems, takes and
-/// clips. Registered sounds, which cost only their details, have limits
-/// of their own ([`crate::policy::registry`]).
-pub const MAX_SOURCES: usize = 256;
+/// Source ids, split by engine: `0..256` are the audio tracks' takes, by
+/// their take id (`mpfree_audiotracks::MAX_TAKES`), and `256..512` the
+/// sampler's streamed sounds ([`SAMPLER_SOURCES`]; sampler plan step 22,
+/// one player shared by both). Each holds its read state, and a file
+/// handle only while open: the sampler's worst case opens 65 (its 64
+/// voices and an audition, each on a sound of its own), beside 16 stems,
+/// takes and clips. Registered sounds, which cost only their details,
+/// have limits of their own ([`crate::policy::registry`]).
+pub const MAX_SOURCES: usize = 512;
+
+/// The sampler's source ids ([`MAX_SOURCES`]): above the audio tracks'
+/// takes.
+pub const SAMPLER_SOURCES: std::ops::Range<usize> = 256..MAX_SOURCES;
 
 /// Cursors (voices reading a source) at once, at most; a cursor's id is
 /// below this. The sampler's worst case is 130: 64 voices and an
 /// audition, each with room for a release fade still sounding while a
-/// steal starts its next. Beside it: 16 stems, the audio tracks' lanes
-/// and the launcher's clips. A cursor past it is counted, never played
-/// silently ([`crate::player::Stats::over_limit`]). The sampler's numbers
-/// are the workstation's until the device round measures them.
+/// steal starts its next ([`SAMPLER_CURSORS`]). Beside it: 16 stems, the
+/// audio tracks' lanes (`0..16`, two a track) and the launcher's clips. A
+/// cursor past it is counted, never played silently
+/// ([`crate::player::Stats::over_limit`]). The sampler's numbers are the
+/// workstation's until the device round measures them.
 pub const MAX_CURSORS: usize = 256;
+
+/// The sampler's cursor ids ([`MAX_CURSORS`]): its 130 after the audio
+/// tracks' 16.
+pub const SAMPLER_CURSORS: std::ops::Range<usize> = 16..146;
+
+const _: () = assert!(SAMPLER_CURSORS.end <= MAX_CURSORS);
 
 use std::sync::Arc;
 

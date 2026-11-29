@@ -10908,6 +10908,10 @@ fn player_session(
     // The audio tracks on the Song view: their memory is set aside here too.
     let audio_memory = app.settings.audio_memory;
     let mut tracks = audiotracks::TrackHost::new(RATE, audio_memory.seconds());
+    // The stream player is the sound loop's, shared by the engines that
+    // play from the stick (sampler plan step 22): it begins and ends its
+    // period around theirs.
+    tracks.share_player(true);
     app.set_audio_memory_now(audio_memory);
     // System status's stick meter reads the drive's looks the audio
     // tracks take of the stick.
@@ -16353,6 +16357,9 @@ fn player_session(
             |n| looper.slot_out(n),
             |n| loop_group::reaches(&set, armed, looper.slot_track(n)),
         );
+        // The stream player's period (sampler plan step 22): what the
+        // stick brought comes in before any engine reads through it.
+        tracks.player_begin();
         // Each loop on a track into its track (phase 4b).
         tracks.period_with_loops(
             time.block(),
@@ -16367,6 +16374,9 @@ fn player_session(
                     .or_else(|| looper.track_loop(id))
             },
         );
+        // Every engine has read through the player and noted its cursors:
+        // its period ends.
+        tracks.player_end();
         // And its Delay on Send A of each track playing a loop.
         let plays: [Option<(usize, bool)>; mpfree_audiotracks::MAX_TRACKS] =
             std::array::from_fn(|s| {
