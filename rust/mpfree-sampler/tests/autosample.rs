@@ -31,6 +31,9 @@ struct Fake {
     release: f32,
     decay: Option<f32>,
     level: f32,
+    /// dB louder for each octave above C4 (an instrument whose high notes
+    /// are quieter has a negative tilt).
+    tilt: f32,
     seed: u32,
     now: u64,
     hits: u32,
@@ -46,6 +49,7 @@ impl Fake {
             release: 0.2,
             decay: None,
             level: 0.25,
+            tilt: 0.0,
             seed: 0x1234_5678,
             now: 0,
             hits: 0,
@@ -91,9 +95,10 @@ impl Fake {
                         let v = f32::from(velocity) / 127.0;
                         // Round robins differ a little in level and phase.
                         let wobble = 1.0 + 0.03 * (self.hits % 3) as f32;
+                        let tilt = 10f32.powf(self.tilt * (f32::from(note) - 60.0) / 12.0 / 20.0);
                         self.voices.push(Voice {
                             note,
-                            amp: self.level * v * v * wobble,
+                            amp: self.level * v * v * wobble * tilt,
                             phase: 0.1 * (self.hits % 5) as f32,
                             env: 0.0,
                             attack: 1.0 / (0.005 * RATE as f32),
@@ -573,11 +578,92 @@ fn normalizing_puts_the_loudest_take_at_minus_12_db_and_keeps_the_layers_apart()
     assert!((p.layers[0].level_db + 40.0 * v.log10()).abs() < 1e-4);
     assert_eq!(p.layers[1].level_db, 0.0);
     let off = Plan {
-        normalize: false,
+        normalize: Normalize::Off,
         ..small()
     };
     let rec = record(off, &mut Fake::new(100, 0), 256);
     assert_eq!(build(&rec).unwrap().gain_db, 0.0);
+}
+
+/// A pad layer's loudness as it plays: its take's, plus its gain.
+fn layer_lufs(inst: &Instrument, pad: usize, layer: usize, ch: usize) -> f64 {
+    let l = &inst.pads[pad].layers[layer];
+    let s = inst
+        .sources
+        .iter()
+        .find(|s| s.id() == l.region.source)
+        .unwrap();
+    mpfree_analysis::loudness::integrated(&s.data().to_vec(), ch, RATE)
+        + f64::from(l.region.gain_db)
+}
+
+#[test]
+fn each_note_even_matches_the_notes_and_keeps_the_layers_apart() {
+    // High notes 6 dB quieter an octave: C3, C4 and C5.
+    let mut synth = Fake::new(100, 0);
+    synth.tilt = -6.0;
+    let whole = build(&record(small(), &mut synth, 256)).unwrap();
+    let mut synth = Fake::new(100, 0);
+    synth.tilt = -6.0;
+    let plan = Plan {
+        normalize: Normalize::EachNote,
+        ..small()
+    };
+    let even = build(&record(plan, &mut synth, 256)).unwrap();
+    let ch = 2;
+    // Whole instrument keeps the slope; Each note even takes it out.
+    let hard = |i: &Instrument| (0..3).map(|p| layer_lufs(i, p, 1, ch)).collect::<Vec<_>>();
+    let (w, e) = (hard(&whole), hard(&even));
+    // (K-weighting hears the higher notes a little louder: 10 dB, not 12.)
+    assert!(w[0] - w[2] > 9.0, "whole: {w:?}");
+    assert!(e.iter().all(|l| (l - e[1]).abs() < 0.05), "even: {e:?}");
+    assert_eq!(whole.note_gains_db, vec![0.0; 3]);
+    // Each note moved to the middle one: by what it was off.
+    let g = &even.note_gains_db;
+    for i in 0..3 {
+        assert!(
+            (f64::from(g[i]) - (w[1] - w[i])).abs() < 0.05,
+            "{g:?} against {w:?}"
+        );
+    }
+    // A note's layers move together: the soft layer stays as far under
+    // the hard one as it was played.
+    for p in 0..3 {
+        let gap = |i: &Instrument| layer_lufs(i, p, 1, ch) - layer_lufs(i, p, 0, ch);
+        assert!((gap(&whole) - gap(&even)).abs() < 0.01, "pad {p}");
+        assert!(gap(&even) > 6.0);
+    }
+    // Then the loudest peak lands at -12 dB, as Whole instrument does.
+    let loudest = even
+        .pads
+        .iter()
+        .flat_map(|p| &p.layers)
+        .map(|l| {
+            let s = even
+                .sources
+                .iter()
+                .find(|s| s.id() == l.region.source)
+                .unwrap();
+            20.0 * peak(&s.data().to_vec()).log10() + l.region.gain_db
+        })
+        .fold(f32::MIN, f32::max);
+    assert!((loudest - NORMALIZE_TO_DB).abs() < 0.01, "{loudest}");
+}
+
+#[test]
+fn each_note_even_moves_a_note_12_db_at_most() {
+    // 18 dB an octave: C3 would need +18 dB and C5 -18 dB.
+    let mut synth = Fake::new(100, 0);
+    synth.tilt = -18.0;
+    let plan = Plan {
+        normalize: Normalize::EachNote,
+        ..small()
+    };
+    let inst = build(&record(plan, &mut synth, 256)).unwrap();
+    assert_eq!(
+        inst.note_gains_db,
+        vec![-NOTE_GAIN_MAX_DB, 0.0, NOTE_GAIN_MAX_DB]
+    );
 }
 
 #[test]

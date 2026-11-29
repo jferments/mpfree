@@ -42,8 +42,8 @@ use std::sync::Arc;
 
 use mpfree_analysis::{nearest_zero_crossing, next_zero_crossing, previous_zero_crossing, Samples};
 use mpfree_sampler::model::{
-    ChannelPick, ChopMode, Fade, Loop, LoopMode, ModelError, PlayMode, Project, Region, SourceId,
-    WARP_BPM,
+    ChannelPick, ChopMode, Fade, GrainSprayShape, Loop, LoopMode, ModelError, PlayMode, Project,
+    Region, SourceId, WARP_BPM,
 };
 use mpfree_ui::layout;
 use mpfree_ui::numpad::NumberAsk;
@@ -167,6 +167,10 @@ impl Tool {
 /// The hint line with the Grain tool.
 pub const GRAIN_HINT: &str = "Drag GRAIN to move where grains start, SIZE for their length · tap the wave: \
                               grains start there · hit the pad to hear the cloud · SHIFT + Q-Link 1 / 4: the sprays";
+
+/// The hint line while the Grain tool's Original plays (step 21).
+pub const ORIGINAL_HINT: &str = "Original: the pad plays its sound without grains, as Gate does · \
+                                 tap Original, or turn a grain setting, for the grains · hit the pad to hear it";
 
 /// The hint line with the Grain tool's Mod part open (step 17c).
 pub const MOD_HINT: &str =
@@ -739,6 +743,9 @@ pub struct WaveTab {
     /// The Slice tool's chop: its method, cuts, slice picked and where
     /// the slices go.
     slice: SliceTool,
+    /// The pad and layer the Grain tool's Original plays without grains
+    /// (step 21), while it does ([`WaveTab::original`]).
+    original: Option<(usize, usize)>,
 }
 
 impl WaveTab {
@@ -791,6 +798,7 @@ impl WaveTab {
             warp: WarpTool::default(),
             bend: Vec::new(),
             slice: SliceTool::default(),
+            original: None,
         };
         tab.update(ui, st);
         Ok(tab)
@@ -826,6 +834,30 @@ impl WaveTab {
     /// The Grain tool's part open.
     pub fn grain_part(&self) -> GrainPart {
         self.grain_part
+    }
+
+    /// The pad (or [`TAKE`]) and layer that play without grains while the
+    /// Grain tool's Original is on (step 21): the app builds the kit's
+    /// engine view with that layer played as Gate. Never saved, never an
+    /// undo step; it ends on a second tap, a grain setting turned, another
+    /// pad or layer, or another tool.
+    pub fn original(&self) -> Option<(usize, usize)> {
+        self.original
+    }
+
+    /// Original tapped: the layer plays without grains, or with them again.
+    fn toggle_original(&mut self, ui: &mut Ui, st: &WaveState) -> Option<WaveAction> {
+        if st.region.mode != PlayMode::Granular {
+            return Some(WaveAction::Say(grain_tool::ORIGINAL_WHY.to_string()));
+        }
+        self.original = match self.original {
+            Some(_) => None,
+            None => Some((st.pad, st.layer)),
+        };
+        self.gesture = None;
+        self.show_wave(ui, st);
+        self.show_list(ui, st);
+        None
     }
 
     /// The Warp tool's settings and pin picked.
@@ -957,6 +989,9 @@ impl WaveTab {
 
     /// The hint line for the tool in use.
     pub fn hint(&self) -> &'static str {
+        if self.tool == Tool::Grain && self.original.is_some() {
+            return ORIGINAL_HINT;
+        }
         if self.tool == Tool::Grain && self.grain_part == GrainPart::Mod {
             return MOD_HINT;
         }
@@ -1150,6 +1185,14 @@ impl WaveTab {
     /// Shows `st`.
     pub fn update(&mut self, ui: &mut Ui, st: &WaveState) {
         self.sound.layer = st.layer;
+        // Original ends with another pad or layer, another tool, or a
+        // sound no longer played as grains.
+        if self.original != Some((st.pad, st.layer))
+            || self.tool != Tool::Grain
+            || st.region.mode != PlayMode::Granular
+        {
+            self.original = None;
+        }
         let r = &st.region;
         let src = &st.source;
         if st.region.sustain_loop.is_none() && self.focus.is_loop() {
@@ -1269,12 +1312,14 @@ impl WaveTab {
         let bend = &self.bend;
         let drawn = |f: u64| warp_tool::played(bend, f).round().max(0.0) as u64;
         let grains = self.tool == Tool::Grain || r.mode == PlayMode::Granular;
+        let original = self.original.is_some();
         let span = grains
             .then(|| grain_tool::span(r, st.rate, st.bpm, self.cloud.0.state.map(|c| c.spray)))
             .map(|s| GrainSpan {
                 at: drawn(s.at),
                 ..s
-            });
+            })
+            .map(|s| if original { grain_tool::faded(s) } else { s });
         let mut all = markers(r);
         if self.tool != Tool::Trim {
             all = all
@@ -1337,8 +1382,9 @@ impl WaveTab {
         } else {
             st.beats()
         };
-        // The grains playing, with the Grain tool open.
-        let grain_marks: Vec<(u64, f32)> = if self.tool == Tool::Grain {
+        // The grains playing, with the Grain tool open (none while
+        // Original plays the sound without them).
+        let grain_marks: Vec<(u64, f32)> = if self.tool == Tool::Grain && !original {
             let len = r.frames() as f64;
             self.grain_marks
                 .iter()
@@ -1652,9 +1698,11 @@ impl WaveTab {
         if self.tool == Tool::Grain {
             let (rows, controls, panel) = grain_tool::section(
                 &st.region,
+                st.channels,
                 self.grain_part,
                 &self.grain_note(st),
                 self.grain_route,
+                self.original.is_some(),
             );
             let n = rows.len();
             if let Some(list) = ui.get_mut::<SettingList>(REGION) {
@@ -1945,6 +1993,24 @@ impl WaveTab {
             }
             (REGION, EventKind::Step { index, delta }) if self.tool == Tool::Grain => {
                 self.grain_step(ui, st, *index, *delta)
+            }
+            (REGION, EventKind::Tab(index))
+                if self.tool == Tool::Grain
+                    && *index == grain_tool::original_row(&st.region, self.grain_part) =>
+            {
+                self.toggle_original(ui, st)
+            }
+            // Spray shape's button: a tap flips it, Even or Peaked.
+            (REGION, EventKind::Tab(index)) if self.tool == Tool::Grain => {
+                let row = *self
+                    .grain_part
+                    .rows(&st.region)
+                    .get(index.checked_sub(1)?)?;
+                if row != grain_tab::Row::SprayShape {
+                    return None;
+                }
+                let even = st.region.grain.spray_shape == GrainSprayShape::Even;
+                self.grain_step(ui, st, *index, if even { 1 } else { -1 })
             }
             (REGION, EventKind::Select(index)) if self.tool == Tool::Grain => {
                 // A touch on a route's knob outlines it (step 17c).
@@ -2344,6 +2410,9 @@ impl WaveTab {
         }
         let row = *self.grain_part.rows(&st.region).get(index - 1)?;
         let r = &st.region;
+        if row == G::Width && st.channels < 2 {
+            return Some(WaveAction::Say(grain_tool::MONO_WIDTH.to_string()));
+        }
         if let Some(k) = row.route() {
             self.grain_route = k;
         }
@@ -2456,6 +2525,11 @@ impl WaveTab {
     fn edit(&mut self, st: &WaveState, key: Key, r: Region) -> Option<WaveAction> {
         if r == st.region {
             return None;
+        }
+        // A grain setting turned: the grains again, so what changes is
+        // heard (the app's update after the edit redraws it).
+        if matches!(key, Key::Grain(_)) {
+            self.original = None;
         }
         let gesture = match self.gesture {
             Some((k, g)) if k == key => g,

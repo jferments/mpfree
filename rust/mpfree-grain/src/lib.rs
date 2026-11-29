@@ -46,6 +46,7 @@ pub use quality::Quality;
 pub use rng::Rng;
 pub use voice::{
     quantise, Budget, GrainView, GrainVoice, Params, SprayShape, Stats, TempoSync, MAX_GRAINS,
+    MAX_WIDTH,
 };
 pub use window::{Window, WindowTable};
 

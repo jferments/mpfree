@@ -144,6 +144,7 @@ fn busy_kit() -> Project {
         window: GrainWindow::Tukey { taper: 0.35 },
         reverse: 0.5,
         spread: 0.8,
+        width: 1.4,
         gain: 0.9,
         scan_tempo: None,
         sync: Some(TempoSync {
