@@ -3067,14 +3067,21 @@ impl Widget for StepGrid {
                 } else {
                     (Rect::new(inner.right(), inner.y, 0, 0), inner)
                 };
-                cx.text(FontId::Sans, 15.0, name_r, Align::Left, t.text, &lane.name);
+                cx.text(
+                    FontId::Sans,
+                    15.0,
+                    name_r,
+                    Align::Left,
+                    t.readable(t.text, fill),
+                    &lane.name,
+                );
                 if lane.root {
                     cx.text(
                         FontId::Sans,
                         SIZE_FLOOR,
                         tag,
                         Align::Right,
-                        t.text_dim,
+                        t.readable(t.text_dim, fill),
                         "root",
                     );
                 }

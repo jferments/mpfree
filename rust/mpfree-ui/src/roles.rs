@@ -719,15 +719,33 @@ impl Theme {
     /// The ink for text on `fill`: `text` or `text_inverse`, whichever has
     /// more contrast on it (`text` on a tie). Use it for any label on a
     /// coloured fill, in place of `bg` or `on_accent` (which is only for
-    /// the accent).
+    /// the accent). On a mid-tone fill, where neither reaches 4.5:1, the
+    /// better one goes on towards white (a light ink) or black (a dark
+    /// one) just far enough, else the other one does: white or black
+    /// always reads at 4.5:1 (touch A9, every word at 4.5:1).
     pub fn ink_on(&self, fill: Color) -> Color {
         let fill = over(fill, self.panel());
         let (a, b) = (self.text, self.role(Role::TextInverse));
-        if contrast(over(b, fill), fill) > contrast(over(a, fill), fill) {
-            b
+        let (ink, other) = if contrast(over(b, fill), fill) > contrast(over(a, fill), fill) {
+            (b, a)
         } else {
-            a
+            (a, b)
+        };
+        if contrast(over(ink, fill), fill) >= 4.5 {
+            return ink;
         }
+        let end = |c: Color| {
+            if luminance(over(c, fill)) > luminance(fill) {
+                Color::rgb(0xFFFFFF)
+            } else {
+                Color::rgb(0x000000)
+            }
+        };
+        [ink, other]
+            .into_iter()
+            .map(|c| reach(c, end(c), fill, 4.5))
+            .find(|&c| contrast(c, fill) >= 4.5)
+            .unwrap_or_else(|| reach(ink, end(ink), fill, 4.5))
     }
 
     /// `ink` half see-through, for the text of a control that does nothing
@@ -881,6 +899,20 @@ mod tests {
         assert_eq!(t.ink_on(t.accent), t.bg);
         assert_eq!(t.ink_on(Color::rgb(0xFFC145)), t.bg);
         assert_eq!(t.ink_on(Color::rgb(0x223344)), t.text);
+    }
+
+    #[test]
+    fn ink_on_a_mid_tone_fill_still_reads() {
+        // Neither the default's text nor its inverse reaches 4.5:1 on a
+        // mid pink or a mid blue; the ink goes on towards white or black.
+        for theme in crate::theme::BUILTIN {
+            let t = Theme::builtin(theme).unwrap();
+            for fill in [0xAB547D, 0x5177B3, 0x8D7451, 0x777777, 0x2E8B57] {
+                let fill = Color::rgb(fill);
+                let ink = t.ink_on(fill);
+                assert!(contrast(ink, fill) >= 4.5, "{theme} on {fill:?}: {ink:?}");
+            }
+        }
     }
 
     #[test]

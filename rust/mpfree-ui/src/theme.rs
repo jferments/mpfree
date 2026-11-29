@@ -173,8 +173,8 @@ impl Theme {
             raised: Color::rgb(0x222838),
             outline: Color::rgb(0x2B3245),
             text: Color::rgb(0xE9ECF2),
-            text_dim: Color::rgb(0x98A1B3),
-            text_faint: Color::rgb(0x5F687B),
+            text_dim: Color::rgb(0xABB3C2),
+            text_faint: Color::rgb(0x8A91A0),
             accent: Color::rgb(0x6EA8FE),
             accent2: Color::rgb(0xD46CFF),
             on_accent: Color::rgb(0x0B0D12),
@@ -214,26 +214,27 @@ impl Theme {
 
     /// Slate: the owner's slate palette (#313B47, #4B5B6C, #6D8196,
     /// #8FA8C1, #C2CDDC) at mid light, between the default's near black
-    /// and Light's pale grey: #6D8196 is the page, panels and buttons are
-    /// lighter, words are near black, and the accent, status and track
-    /// colours are deep enough to read on the grey (owner, 22 Nov).
+    /// and Light's pale grey: the page (#6D8196 lightened toward the
+    /// panels, #778DA3, so dim words on it reach 4.5:1: touch A9), panels
+    /// and buttons lighter, words near black, and the accent, status and
+    /// track colours deep enough to read on the grey (owner, 22 Nov).
     pub fn slate() -> Theme {
         Theme {
             name: "Slate".into(),
-            bg: Color::rgb(0x6D8196),
+            bg: Color::rgb(0x778DA3),
             surface: Color::rgb(0x8FA8C1),
             raised: Color::rgb(0xC2CDDC),
             outline: Color::rgb(0x4B5B6C),
             text: Color::rgb(0x070A0E),
-            text_dim: Color::rgb(0x1B232D),
-            text_faint: Color::rgb(0x2B3746),
+            text_dim: Color::rgb(0x12181F),
+            text_faint: Color::rgb(0x1B232D),
             accent: Color::rgb(0x0F2F57),
             accent2: Color::rgb(0x5B2A86),
             on_accent: Color::rgb(0xFFFFFF),
-            good: Color::rgb(0x0B4F2C),
+            good: Color::rgb(0x0A4327),
             // Dark enough that a warning on the hint line reads on `bg` (3.3:1).
             warn: Color::rgb(0x452B00),
-            bad: Color::rgb(0x7A1414),
+            bad: Color::rgb(0x741414),
             track: [
                 0x17437A, 0x12512F, 0x5A3B00, 0x4E2A85, 0x7E2F14, 0x08505C, 0x7A2350, 0x314A08,
             ]
@@ -273,18 +274,18 @@ impl Theme {
     pub fn abletown() -> Theme {
         Theme {
             name: "AbleTown".into(),
-            bg: Color::rgb(0x8F8F8F),
+            bg: Color::rgb(0x929292),
             surface: Color::rgb(0xA5A5A5),
             raised: Color::rgb(0xC2C2C2),
             outline: Color::rgb(0x6E6E6E),
             text: Color::rgb(0x0E0E0E),
-            text_dim: Color::rgb(0x2A2A2A),
-            text_faint: Color::rgb(0x3A3A3A),
+            text_dim: Color::rgb(0x1F1F1F),
+            text_faint: Color::rgb(0x2A2A2A),
             accent: Color::rgb(0x1E1E1E),
             accent2: Color::rgb(0xFFAD19),
             on_accent: Color::rgb(0xFFFFFF),
-            good: Color::rgb(0x1A5501),
-            warn: Color::rgb(0x5E3600),
+            good: Color::rgb(0x174304),
+            warn: Color::rgb(0x563201),
             bad: Color::rgb(0xAB0000),
             track: [
                 0xFF9F1A, 0xFFF034, 0x25FFA8, 0x18E9FF, 0x8BC5FF, 0xD86CE4, 0xFF94A6, 0xBAD074,
@@ -346,8 +347,8 @@ impl Theme {
             raised: Color::rgb(0xDCE1E8),
             outline: Color::rgb(0xBFC6D1),
             text: Color::rgb(0x161A21),
-            text_dim: Color::rgb(0x474F5E),
-            text_faint: Color::rgb(0x5E6777),
+            text_dim: Color::rgb(0x414856),
+            text_faint: Color::rgb(0x5A6373),
             accent: Color::rgb(0x2A63D4),
             accent2: Color::rgb(0x8B3CC6),
             on_accent: Color::rgb(0xFFFFFF),
@@ -393,8 +394,8 @@ impl Theme {
             raised: Color::rgb(0x0C2A14),
             outline: Color::rgb(0x1A5C2C),
             text: Color::rgb(0x9CFFB0),
-            text_dim: Color::rgb(0x3FC066),
-            text_faint: Color::rgb(0x217A3C),
+            text_dim: Color::rgb(0x46C56C),
+            text_faint: Color::rgb(0x429E5B),
             accent: Color::rgb(0x39FF6A),
             accent2: Color::rgb(0xB8FF3C),
             on_accent: Color::rgb(0x021006),
@@ -444,7 +445,7 @@ impl Theme {
             outline: Color::rgb(0x6B3FA0),
             text: Color::rgb(0xFCE7FF),
             text_dim: Color::rgb(0xC9A6E8),
-            text_faint: Color::rgb(0x9D7CC6),
+            text_faint: Color::rgb(0xA382C9),
             accent: Color::rgb(0xFF2E97),
             accent2: Color::rgb(0x2DE2E6),
             on_accent: Color::rgb(0x12052A),
@@ -496,8 +497,8 @@ impl Theme {
             raised: Color::rgb(0x2A1F4A),
             outline: Color::rgb(0x3D2F6B),
             text: Color::rgb(0xF2EEFF),
-            text_dim: Color::rgb(0xA99CD6),
-            text_faint: Color::rgb(0x5E5385),
+            text_dim: Color::rgb(0xB5A9DD),
+            text_faint: Color::rgb(0x9289B0),
             accent: Color::rgb(0xA78BFA),
             accent2: Color::rgb(0xFFFFFF),
             on_accent: Color::rgb(0x07060C),
@@ -1125,8 +1126,9 @@ impl Theme {
     }
 
     /// Readability problems: text that is too close to what it sits on
-    /// (WCAG contrast below 4.5:1 for text, 3:1 for dim text and accents).
-    /// A user theme can still be used; the picker shows these as warnings.
+    /// (WCAG contrast below 4.5:1 for text, dim and faint text, 3:1 for
+    /// accents). A user theme can still be used; the picker shows these as
+    /// warnings.
     pub fn check(&self) -> Vec<String> {
         let mut out = Vec::new();
         let on = |c: Color, under: Color| {
@@ -1137,9 +1139,12 @@ impl Theme {
             }
         };
         let surface = on(self.surface, self.bg);
+        // Every word anyone reads is 4.5:1 at least, faint ones too (units,
+        // counts, hints: touch A9, contrast by meaning).
         for (what, fg, min) in [
             ("text", self.text, 4.5),
-            ("text_dim", self.text_dim, 3.0),
+            ("text_dim", self.text_dim, 4.5),
+            ("text_faint", self.text_faint, 4.5),
             ("accent", self.accent, 3.0),
         ] {
             for (bgname, bg) in [("bg", self.bg), ("surface", surface)] {
@@ -1153,8 +1158,12 @@ impl Theme {
         }
         // Button labels sit on `raised`: both inks a label may use need
         // 4.5:1 there (Jay after live test 3: "light gray on a medium
-        // gray button is no bueno"). `text_faint` is not for labels.
-        for (what, fg) in [("text", self.text), ("text_dim", self.text_dim)] {
+        // gray button is no bueno"), and faint words sit on buttons too.
+        for (what, fg) in [
+            ("text", self.text),
+            ("text_dim", self.text_dim),
+            ("text_faint", self.text_faint),
+        ] {
             let r = contrast(fg, self.raised);
             if r < 4.5 {
                 out.push(format!(

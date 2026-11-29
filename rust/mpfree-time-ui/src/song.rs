@@ -3999,14 +3999,15 @@ impl SongLanes {
         picked: bool,
     ) {
         let t = cx.theme.clone();
-        cx.canvas
-            .fill_round_rect(br, t.round(6), t.raised.mix(lane.color, 0.42));
+        let block = t.raised.mix(lane.color, 0.42);
+        cx.canvas.fill_round_rect(br, t.round(6), block);
         // The block's full stretch on screen, unclipped, so the waveform
         // and the fades line up when it runs off an edge.
         let x0 = self.x_of(g.lanes, b.start);
         let x1 = self.x_of(g.lanes, b.end).max(x0 + 1);
         let per_px = b.frames / f64::from(x1 - x0);
-        // The waveform fills the block; the name sits over its top.
+        // The waveform fills the block; the name sits over its top, on a
+        // plate of the block's colour so the wave never runs under a word.
         let label_h = if br.h >= 26 { 14 } else { 0 };
         let wave = br.inset_xy(0, 2);
         let ink = lane.color.mix(t.text, 0.6);
@@ -4068,12 +4069,19 @@ impl SongLanes {
             } else {
                 format!("{} · {}", lane.name, b.tag)
             };
+            let at = Rect::new(br.x + 6, br.y + 1, br.w - 8, label_h);
+            let w = cx.measure(FontId::Sans, SIZE_FLOOR, &name).min(at.w);
+            cx.canvas.fill_round_rect(
+                Rect::new(at.x - 4, at.y, w + 8, label_h + 2),
+                t.round(4),
+                block,
+            );
             cx.text(
                 FontId::Sans,
                 SIZE_FLOOR,
-                Rect::new(br.x + 6, br.y + 1, br.w - 8, label_h),
+                at,
                 Align::Left,
-                t.text,
+                t.readable(t.text, block),
                 &name,
             );
             // Following the tempo (phase 5c.3, board 4): a small tag after
@@ -4471,7 +4479,8 @@ impl Widget for SongLanes {
                     6
                 };
                 let name = Rect::new(br.x + left, br.y, (br.w - left - 6).max(0), br.h);
-                cx.text(FontId::Sans, SIZE_FLOOR, name, Align::Left, t.text, &b.name);
+                let ink = t.readable(t.text, t.raised.mix(color, 0.42));
+                cx.text(FontId::Sans, SIZE_FLOOR, name, Align::Left, ink, &b.name);
             }
         }
         self.paint_over(cx, &g);

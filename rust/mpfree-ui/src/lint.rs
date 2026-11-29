@@ -2,9 +2,13 @@
 //!
 //! [`text_runs`] plays a frame's display list ([`crate::record`]) back and,
 //! for every glyph as it is drawn, measures its ink against the pixels it
-//! lands on (the average under its solid part, before the glyph). Glyphs
+//! lands on (each pixel under its solid part, before the glyph). Glyphs
 //! of one ink on one line, close together, make a run: a label or a value.
-//! A run's contrast is its ink against everything under all its glyphs.
+//! A run's contrast is its faintest part: the 10th percentile of its ink
+//! against each pixel under its glyphs where they cover half or more
+//! (touch A9, contrast by meaning). Half a word over a meter or a gradient
+//! counts even when the average under it passes, and a word's smoothed
+//! edges never do.
 //!
 //! The app's test (`mpfree-app/tests/theme_contrast.rs`) runs it over every
 //! sample screen in every built-in theme. It knows nothing about widgets,
@@ -15,7 +19,6 @@ use crate::color::Color;
 use crate::geom::Rect;
 use crate::record::{replay, Frame, Op, Store};
 use crate::roles::over;
-use crate::theme::contrast;
 use crate::SoftCanvas;
 
 /// Masks taller than this are strokes or pictures, not text.
@@ -24,6 +27,15 @@ pub const TEXT_MAX_H: usize = 40;
 /// Under this a run is unreadable (WCAG's floor for large text and for
 /// lines and controls).
 pub const FLOOR: f32 = 3.0;
+
+/// The floor for words anyone reads (WCAG's for normal text): labels,
+/// names, values and the faint units and counts beside them. Text drawn
+/// see-through ([`Run::faded`]: a control that does nothing as set) keeps
+/// [`FLOOR`] (touch A9, contrast by meaning).
+pub const WORDS: f32 = 4.5;
+
+/// Which share of a run's pixels may read less than its contrast.
+pub const FAINTEST: f32 = 0.10;
 
 /// One run of text as drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,8 +48,48 @@ pub struct Run {
     pub ink: Color,
     /// The average colour under its glyphs.
     pub under: Color,
-    /// Contrast of the ink (blended as drawn) on `under`.
+    /// Contrast of its faintest part: the ink (blended as drawn) on each
+    /// pixel under its glyphs, the [`FAINTEST`] percentile.
     pub ratio: f32,
+}
+
+impl Run {
+    /// Drawn see-through: the text of a control that does nothing as set
+    /// (`Theme::faded`), held to [`FLOOR`] rather than [`WORDS`].
+    pub fn faded(&self) -> bool {
+        self.ink.a < 255
+    }
+
+    /// The floor this run is held to.
+    pub fn floor(&self) -> f32 {
+        if self.faded() {
+            FLOOR
+        } else {
+            WORDS
+        }
+    }
+}
+
+/// Relative luminance (WCAG), from a table of the 256 channel values.
+fn luminance(c: Color) -> f32 {
+    static LIN: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let lin = LIN.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let v = i as f32 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    });
+    0.2126 * lin[c.r as usize] + 0.7152 * lin[c.g as usize] + 0.0722 * lin[c.b as usize]
+}
+
+/// The [`FAINTEST`] percentile of some contrasts (sorts them).
+fn faintest(ratios: &mut [f32]) -> f32 {
+    ratios.sort_by(f32::total_cmp);
+    ratios[((ratios.len() - 1) as f32 * FAINTEST) as usize]
 }
 
 /// The runs of text in a frame that holds everything it draws (the first
@@ -52,8 +104,10 @@ pub fn text_runs(frame: &Frame) -> Vec<Run> {
     let screen = Rect::new(0, 0, frame.w, frame.h);
     let mut clip = screen;
     let mut runs: Vec<Run> = Vec::new();
-    // The open run: its glyph-pixel sums, and where the next glyph may be.
+    // The open run: its glyph-pixel sums and each pixel's contrast, and
+    // where the next glyph may be.
     let mut sums = [0f64; 4];
+    let mut ratios: Vec<f32> = Vec::new();
     let mut next_x = i32::MIN;
     // A glyph already measured (before its glow was drawn).
     let mut measured = false;
@@ -94,6 +148,7 @@ pub fn text_runs(frame: &Frame) -> Vec<Run> {
                 if let Some((x, y, m)) = target {
                     measured = glow_of.is_some();
                     let mut s = [0f64; 4];
+                    let mut rs: Vec<f32> = Vec::new();
                     for yy in 0..m.h {
                         for xx in 0..m.w {
                             if m.data[yy * m.w + xx] < 128 {
@@ -108,6 +163,8 @@ pub fn text_runs(frame: &Frame) -> Vec<Run> {
                             s[1] += p.g as f64;
                             s[2] += p.b as f64;
                             s[3] += 1.0;
+                            let (a, b) = (luminance(over(ink, p)), luminance(p));
+                            rs.push((a.max(b) + 0.05) / (a.min(b) + 0.05));
                         }
                     }
                     if s[3] > 0.0 {
@@ -118,8 +175,10 @@ pub fn text_runs(frame: &Frame) -> Vec<Run> {
                             for i in 0..4 {
                                 sums[i] += s[i];
                             }
+                            ratios.extend(rs);
                         } else {
                             sums = s;
+                            ratios = rs;
                             runs.push(Run {
                                 x,
                                 y,
@@ -139,7 +198,7 @@ pub fn text_runs(frame: &Frame) -> Vec<Run> {
                             b: (sums[2] / sums[3]) as u8,
                             a: 255,
                         };
-                        r.ratio = contrast(over(ink, r.under), r.under);
+                        r.ratio = faintest(&mut ratios);
                         next_x = x + m.w as i32 + 40;
                     }
                 }
@@ -156,6 +215,7 @@ mod tests {
     use super::*;
     use crate::record::Recorder;
     use crate::text::{Align, FontId, Fonts};
+    use crate::theme::contrast;
     use crate::Canvas;
     use crate::Theme;
 
@@ -223,6 +283,43 @@ mod tests {
         // there), not the glow.
         let u = runs[0].under;
         assert!(u.r <= 4 && u.g <= 10 && u.b <= 5, "{u:?}");
+    }
+
+    #[test]
+    fn a_word_half_on_a_light_fill_counts_though_the_average_passes() {
+        let f = frame(|rec, fonts| {
+            rec.fill_rect(Rect::new(0, 0, 400, 200), Color::rgb(0x000000));
+            rec.fill_rect(Rect::new(140, 0, 260, 200), Color::rgb(0xE0E0E0));
+            label(
+                rec,
+                fonts,
+                10,
+                Color::rgb(0xFFFFFF),
+                "Readable here, not there",
+            );
+        });
+        let runs = text_runs(&f);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let r = runs[0];
+        // The average under it is dark, and white reads on it...
+        assert!(contrast(r.ink, r.under) > WORDS, "{r:?}");
+        // ...but the faintest tenth is white on light grey.
+        assert!(r.ratio < 1.5, "{r:?}");
+    }
+
+    #[test]
+    fn see_through_text_is_held_to_the_lower_floor() {
+        let t = Theme::dark();
+        let f = frame(|rec, fonts| {
+            rec.fill_rect(Rect::new(0, 0, 400, 200), t.raised);
+            label(rec, fonts, 10, t.text, "Usable");
+            label(rec, fonts, 60, t.faded(t.text, t.raised), "Off");
+        });
+        let runs = text_runs(&f);
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert_eq!(runs[0].floor(), WORDS);
+        assert!(runs[1].faded() && runs[1].floor() == FLOOR, "{:?}", runs[1]);
+        assert!(runs[1].ratio >= FLOOR, "{:?}", runs[1]);
     }
 
     #[test]

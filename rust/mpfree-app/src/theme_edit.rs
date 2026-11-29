@@ -342,7 +342,9 @@ pub fn turn(t: &mut Theme, light: bool) {
             text = reach(text, extreme, f, 7.0);
         }
         put(t, "text", text.with_alpha(t.text.a));
-        for (key, target) in [("text_dim", 4.5), ("text_faint", 3.0)] {
+        // Faint words are read too (units, counts, hints): 4.5:1 like dim
+        // ones (touch A9, contrast by meaning).
+        for (key, target) in [("text_dim", 4.5), ("text_faint", 4.5)] {
             let mut c = grey(t, key);
             let a = c.a;
             for f in fills {
@@ -610,6 +612,9 @@ mod tests {
             turn(&mut t, !light);
             assert_eq!(t.is_light(), !light, "{name}");
             assert!(t.unusable().is_none(), "{name}: {:?}", t.unusable());
+            for (ink, what) in [(t.text_dim, "text_dim"), (t.text_faint, "text_faint")] {
+                assert!(contrast(ink, t.bg) >= 4.49, "{name}: {what} on bg");
+            }
             turn(&mut t, light);
             assert_eq!(t.is_light(), light, "{name}");
             assert!(t.unusable().is_none(), "{name}");

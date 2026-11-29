@@ -2028,7 +2028,11 @@ impl Widget for ClipGrid {
                 // and under the rows before it a line across the grid.
                 let k = slot / mpfree_seq::SLOTS;
                 let letter = BANK_LETTERS.get(k).copied().unwrap_or("?");
-                let ink = if playing { ink } else { t.accent };
+                let ink = if playing {
+                    ink
+                } else {
+                    t.readable(t.accent, fill)
+                };
                 cx.text(
                     FontId::Bold,
                     t.size_small,
@@ -2173,7 +2177,10 @@ impl Widget for ClipGrid {
                 cx.text(FontId::Bold, px, line, Align::Left, ink, &w);
             } else if two {
                 let mut sound = Rect::new(head.x + 10, head.y + 22, sound_w, 18);
-                let dim = if track.mute { t.text_faint } else { t.text_dim };
+                let dim = t.readable(
+                    if track.mute { t.text_faint } else { t.text_dim },
+                    head_fill,
+                );
                 if track.audio {
                     // An audio track's mark: a little wave before its
                     // input.
@@ -2194,7 +2201,7 @@ impl Widget for ClipGrid {
                 );
             }
             let ink = if track.mute {
-                t.text_faint
+                t.readable(t.text_faint, head_fill)
             } else {
                 t.readable(base.mix(t.text, 0.25), head_fill)
             };
@@ -3101,7 +3108,7 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
         _ if cell.alert == CellAlert::Info => t.readable(t.accent, fill),
         CellState::Queued => t.readable(t.warn, fill),
         CellState::Recording => t.readable(t.bad.mix(t.text, 0.2), fill),
-        _ => t.text_faint,
+        _ => t.readable(t.text_faint, fill),
     };
     let foot_face = if cell.alert == CellAlert::None {
         FontId::Sans

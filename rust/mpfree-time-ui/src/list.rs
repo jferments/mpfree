@@ -463,7 +463,7 @@ impl Widget for SongListView {
                 t.size_body,
                 mid(24, 20),
                 Align::Left,
-                t.text_dim,
+                t.readable(t.text_dim, fill),
                 &(k + 1).to_string(),
             );
             if let Some(scene) = row.scene {
@@ -500,7 +500,11 @@ impl Widget for SongListView {
                     more,
                 );
                 // The Song row's are faint: it is the song's own bars.
-                let ink = if row.lead { t.text_faint } else { t.text };
+                let ink = if row.lead {
+                    t.readable(t.text_faint, fill)
+                } else {
+                    t.text
+                };
                 cx.text(FontId::Bold, t.size_body, m, Align::Center, ink, word);
             }
             cx.text(
@@ -508,7 +512,7 @@ impl Widget for SongListView {
                 t.size_body,
                 mid(BARS_X, 70),
                 Align::Left,
-                t.text_dim,
+                t.readable(t.text_dim, fill),
                 &row.bars.to_string(),
             );
             cx.text(
@@ -516,7 +520,7 @@ impl Widget for SongListView {
                 t.size_small,
                 mid(STARTS_X, 100),
                 Align::Left,
-                t.text_dim,
+                t.readable(t.text_dim, fill),
                 &format!("bar {}", row.starts),
             );
             let tail = Rect::new(line.x + PASS_X, line.y, line.w - PASS_X - 14, line.h);

@@ -20,26 +20,16 @@
 //! the list's diff, so say why in the pull request (a new page on a screen
 //! not yet redone).
 
+mod common;
+
+use common::done;
 use mpfree_ui::sizes::SIZE_FLOOR;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The pages that are done: a page named one of these, or starting with
-/// one and a dash, has no text under the floor.
-const DONE: &[&str] = &["play", "sequencer", "looper", "arrange", "clips", "mixer"];
-
 fn baseline_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("golden/text-small.txt")
-}
-
-fn done(page: &str) -> bool {
-    DONE.iter().any(|d| {
-        page == *d
-            || page
-                .strip_prefix(d)
-                .is_some_and(|rest| rest.starts_with('-'))
-    })
 }
 
 /// A line of text drawn under the floor: its size, the source line that
@@ -223,17 +213,6 @@ fn no_sample_screen_gains_text_under_the_floor() {
         dir.display(),
         problems.join("\n")
     );
-}
-
-#[test]
-fn the_done_pages_are_named_by_their_screen() {
-    assert!(done("play"));
-    assert!(done("play-loops"));
-    assert!(done("clips-scene-card"));
-    assert!(done("mixer-perform"));
-    assert!(!done("playlist"));
-    assert!(!done("sample-chop"));
-    assert!(!done("synth"));
 }
 
 #[test]

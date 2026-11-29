@@ -50,7 +50,7 @@ A colour is `#RRGGBB`, as on the web, or `#RRGGBBAA` to make it see-through (`#1
 | `outline` | The lines round panels and buttons. |
 | `text` | Words. |
 | `text_dim` | Labels, and words that matter less. Button labels use it when the button does nothing right now. |
-| `text_faint` | Hints, and the faintest words. |
+| `text_faint` | Hints, units and counts: the faintest words, which still have to be read. |
 | `accent` | The main highlight: words, lines and rings that stand out, a slider's fill, and what is picked unless you set `picked`. |
 | `accent2` | A second highlight, used sparingly. |
 | `on_accent` | Words on the accent. |
@@ -139,4 +139,4 @@ themes: fog.theme left out: nothing could be read: text on panels (surface) 1.0:
 
 If that was the theme you had picked, MPFree starts in the Default theme instead and the log says so. The Dev tab's **CPU by engine** page counts all of this: the theme lines that used the base's value, the theme files left out, and the starts that showed Default in place of the theme you picked.
 
-Good contrast is higher than that: 4.5:1 for words and 3:1 for lines and dim labels is a good aim. The built-in themes all reach it. A website contrast checker will tell you the contrast between two colours.
+Good contrast is higher than that: 4.5:1 for every word, `text_dim` and `text_faint` included, and 3:1 for lines and the accent. The built-in themes all reach it, and the **In use** card warns about colours that don't. A website contrast checker will tell you the contrast between two colours.

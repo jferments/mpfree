@@ -2188,8 +2188,9 @@ fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
 }
 
 /// A knob: the 270-degree track, the value's arc and its pointer, the
-/// value in the middle.
-fn knob(cx: &mut PaintCx, centre: (i32, i32), d: i32, v: f32, lit: Color, value: &str) {
+/// value in the middle and its unit in the gap under it (both at the size
+/// floor: "100 %" on one line would run over the arc).
+fn knob(cx: &mut PaintCx, centre: (i32, i32), d: i32, v: f32, lit: Color, value: &str, unit: &str) {
     use std::f32::consts::PI;
     let t = cx.theme.clone();
     let (x, y) = (centre.0 as f32, centre.1 as f32);
@@ -2211,10 +2212,18 @@ fn knob(cx: &mut PaintCx, centre: (i32, i32), d: i32, v: f32, lit: Color, value:
     cx.text(
         FontId::Bold,
         SIZE_FLOOR,
-        Rect::new(centre.0 - d / 2, centre.1 - 9, d, 18),
+        Rect::new(centre.0 - d / 2, centre.1 - 12, d, 18),
         Align::Center,
         t.text,
         value,
+    );
+    cx.text(
+        FontId::Bold,
+        SIZE_FLOOR,
+        Rect::new(centre.0 - d / 2, centre.1 + 5, d, 18),
+        Align::Center,
+        t.text_dim,
+        unit,
     );
 }
 
@@ -2315,10 +2324,11 @@ impl LoopEditor {
             button(cx, p.song, "Make song", b != SongButton::Faint, lit, 14.0);
         }
         button(cx, p.send, "Send", self.has_sound, self.send_open, 14.0);
+        // Nothing to clear: faded, never under 3:1 (`faded`).
         let ink = if self.has_sound {
-            t.bad
+            t.readable(t.bad, t.panel())
         } else {
-            t.bad.mix(t.surface, 0.55)
+            t.faded(t.readable(t.bad, t.panel()), t.panel())
         };
         cx.canvas.stroke_round_rect(p.clear, t.round(10), 2, ink);
         cx.text(FontId::Bold, 14.0, p.clear, Align::Center, ink, "Clear");
@@ -2570,7 +2580,7 @@ impl LoopEditor {
             16.0,
             Rect::new(p.head.x + 40, top, name_w, 22),
             Align::Left,
-            if l.heard { t.text } else { t.text_dim },
+            t.readable(if l.heard { t.text } else { t.text_dim }, hb),
             &l.name,
         );
         cx.text(
@@ -2578,7 +2588,7 @@ impl LoopEditor {
             SIZE_FLOOR,
             Rect::new(p.head.x + 14, top + 26, p.listen.x - p.head.x - 18, 18),
             Align::Left,
-            if l.recording { t.warn } else { t.text_dim },
+            t.readable(if l.recording { t.warn } else { t.text_dim }, hb),
             &l.tag,
         );
         // ▶: this layer alone while the music is stopped (lit while it
@@ -2984,7 +2994,8 @@ impl LoopEditor {
                         d,
                         v,
                         lit,
-                        &format!("{:.0} %", 100.0 * feedback),
+                        &format!("{:.0}", 100.0 * feedback),
+                        "%",
                     );
                     if self.feedback.is_some() {
                         cx.canvas.stroke_round_rect(k, t.round(10), 2, t.accent);
