@@ -67,6 +67,19 @@ const STATUS_EVENTS: usize = 40;
 /// the timing (every 250 ms), a minute's worth.
 const HISTORY: usize = 240;
 
+/// Pads playing from the stick, for the Performance page (sampler plan
+/// step 22c): voices on it now, seconds they played as silence because the
+/// stick was late, voices the limit took, hits on a sound neither in memory
+/// nor on the stick, and voices read faster than their promise.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PadStickNumbers {
+    pub voices: usize,
+    pub silent_s: f64,
+    pub steals: u64,
+    pub not_loaded_hits: u64,
+    pub past_promise: u64,
+}
+
 /// The audio loop's numbers for the Performance page (from `Timing`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AudioNumbers {
@@ -96,6 +109,9 @@ pub struct AudioNumbers {
     /// Audio track takes played from their files (Dev's "Audio tracks
     /// from their files"); None while they play from memory.
     pub track_files: Option<crate::audiotracks::StreamNumbers>,
+    /// Pads playing from the stick (Dev's "Pads from the stick", sampler
+    /// plan step 22c); None while it is off.
+    pub pad_stick: Option<PadStickNumbers>,
     /// Grains faded out early to keep room for new hits, and times a cloud
     /// got no share of a crowded grain budget (sampler plan step 9).
     pub faded_grains: u64,
@@ -591,6 +607,42 @@ impl DebugPages {
                 } else {
                     Tone::Bad
                 },
+            ));
+        }
+        if let Some(p) = a.pad_stick {
+            let warn = |n: u64| if n == 0 { Tone::Normal } else { Tone::Warn };
+            rows.push((
+                "Pad voices from the stick".to_string(),
+                format!("{} of {}", p.voices, crate::sampler::STREAM_VOICES),
+                Tone::Normal,
+            ));
+            rows.push((
+                "Pads silent, the stick late".to_string(),
+                format!("{:.2} s", p.silent_s),
+                if p.silent_s == 0.0 {
+                    Tone::Good
+                } else {
+                    Tone::Bad
+                },
+            ));
+            rows.push((
+                "Pad voices the stick's limit took".to_string(),
+                p.steals.to_string(),
+                warn(p.steals),
+            ));
+            rows.push((
+                "Pad hits with no sound to play".to_string(),
+                p.not_loaded_hits.to_string(),
+                if p.not_loaded_hits == 0 {
+                    Tone::Normal
+                } else {
+                    Tone::Bad
+                },
+            ));
+            rows.push((
+                "Pad voices past their promised speed".to_string(),
+                p.past_promise.to_string(),
+                warn(p.past_promise),
             ));
         }
         if let Some(s) = ui.get_mut::<StatList>("audio") {

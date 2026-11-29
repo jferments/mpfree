@@ -696,6 +696,9 @@ fn copy(g: &[f32], ch: usize, lead: usize, out: &mut [f32]) {
 /// sum two at once ([`near_sum2`]), so a voice reading from the stick
 /// plays bit for bit what it plays from memory (sampler plan step 22b).
 fn near(g: &[f32], ch: usize, lead: usize, frac: f64, speed: f64, out: &mut [f32]) {
+    // A source is mono or stereo: the coordinator, the formats and the
+    // recorder refuse anything else.
+    debug_assert!(ch <= 2, "{ch} channels");
     let k = near_kernel();
     for (j, o) in out.chunks_exact_mut(2).enumerate() {
         // The same sum as `last` in play, so it never reads past it.

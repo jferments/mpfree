@@ -257,6 +257,8 @@ fn assert_same(a: &Project, b: &Project) {
             .collect::<Vec<_>>()
     };
     assert_eq!(names(a), names(b));
+    let rules = |p: &Project| p.sources().iter().map(|s| s.memory).collect::<Vec<_>>();
+    assert_eq!(rules(a), rules(b));
 }
 
 #[test]
@@ -486,6 +488,76 @@ fn every_slope_and_the_peak_save_and_open() {
             "pad {i}"
         );
     }
+}
+
+/// A sound's rule for memory (sampler plan step 22c): saved when it isn't
+/// Automatic, opened as saved, one undo step each, and a kit saved before
+/// it opens on Automatic.
+#[test]
+fn a_sounds_rule_for_memory_saves_and_opens_and_undoes() {
+    let (a, b, c) = (pcm(1_000, "A"), pcm(1_200, "B"), pcm(1_400, "C"));
+    let mut p = Project::new();
+    for (i, s) in [&a, &b, &c].into_iter().enumerate() {
+        p.put_source(i, s.clone()).unwrap();
+    }
+    p.set_memory(b.id(), MemoryRule::Keep).unwrap();
+    p.set_memory(c.id(), MemoryRule::Stream).unwrap();
+    let rule = |p: &Project, s: &Source| p.source(s.id()).unwrap().memory;
+    assert_eq!(rule(&p, &a), MemoryRule::Automatic);
+    assert_eq!(rule(&p, &b), MemoryRule::Keep);
+    assert_eq!(rule(&p, &c), MemoryRule::Stream);
+    // The same rule again is no step.
+    let steps = p.history().0.len();
+    p.set_memory(c.id(), MemoryRule::Stream).unwrap();
+    assert_eq!(p.history().0.len(), steps);
+    assert!(p.history().0.last().is_some_and(|i| i.memory));
+    assert_eq!(
+        p.set_memory(SourceId(7), MemoryRule::Keep),
+        Err(ModelError::UnknownSource)
+    );
+
+    let (text, files) = save(&[("Long", &p)], 0);
+    assert!(text.contains("kit.0.source.1.memory = keep"), "{text}");
+    assert!(text.contains("kit.0.source.2.memory = stream"), "{text}");
+    let written = text.matches(".memory").count();
+    assert_eq!(written, 2, "Automatic isn't written");
+    let opened = from_text(&text, &mut |f| wav::read("x", &files[f])).unwrap();
+    assert_same(&opened.kits[0].1, &p);
+    // The reader is told each sound's rule before it reads (step 22c), so
+    // it can leave one on the stick; each source keeps its kit's rule.
+    let mut told = Vec::new();
+    let opened = mpfree_sampler::save::from_text_with(&text, &mut |f, rule| {
+        told.push(rule);
+        wav::read("x", &files[f])
+    })
+    .unwrap();
+    assert_eq!(
+        told,
+        [MemoryRule::Automatic, MemoryRule::Keep, MemoryRule::Stream]
+    );
+    assert_same(&opened.kits[0].1, &p);
+
+    // A kit saved before step 22: every sound Automatic.
+    let old: String = text
+        .lines()
+        .filter(|l| !l.contains(".memory"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let opened = from_text(&old, &mut |f| wav::read("x", &files[f])).unwrap();
+    let rules: Vec<MemoryRule> = opened.kits[0]
+        .1
+        .sources()
+        .iter()
+        .map(|s| s.memory)
+        .collect();
+    assert_eq!(rules, [MemoryRule::Automatic; 3]);
+
+    // Undo puts each back, redo again.
+    p.undo();
+    assert_eq!(rule(&p, &c), MemoryRule::Automatic);
+    assert_eq!(rule(&p, &b), MemoryRule::Keep);
+    p.redo();
+    assert_eq!(rule(&p, &c), MemoryRule::Stream);
 }
 
 #[test]

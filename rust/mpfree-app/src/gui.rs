@@ -1699,6 +1699,9 @@ pub enum ToUi {
     /// The audio thread swapped in a kit view: the box holds the old one,
     /// to free here.
     SampleViewBack(Box<ViewSwap>),
+    /// The stream thread's answer about a kit's sound left on the stick
+    /// (sampler plan step 22c).
+    PadStick(mpfree_audiotracks::streaming::SamplerAnswer),
     /// On the Sample page: a Q-Link (0-3) turned by this many detents.
     SampleQLink(usize, i32),
     /// On the Looper tab: a Q-Link (0-3) turned by this many detents.
@@ -2234,6 +2237,9 @@ pub enum FromUi {
     /// A kit's engine view, built again after an edit on the Sample page,
     /// for the audio thread to swap in (it sends the old one back).
     SampleView(Box<ViewSwap>),
+    /// What a kit's sound left on the stick asks the audio tracks' stream
+    /// thread (sampler plan step 22c).
+    PadStick(mpfree_audiotracks::streaming::SamplerAsk),
     /// The Grain tab asks for a pad's grains: the audio thread fills the box
     /// and sends it back.
     SampleGrains(Box<Cloud>),
@@ -10691,6 +10697,8 @@ impl Player {
     }
 
     fn set_settings(&mut self, s: Settings) {
+        // Dev's "Pads from the stick", once streams have started.
+        self.sample.set_stick(s.pad_streams);
         let resumed = self.settings.console_paused && !s.console_paused;
         let retab = self.settings.debug_mode != s.debug_mode;
         // Prefs > Appearance picked a theme: switch to it now. (A theme file
@@ -13809,6 +13817,7 @@ impl Player {
                 self.sample_changed();
             }
             ToUi::SampleViewBack(swap) => self.sample.view_back(swap),
+            ToUi::PadStick(a) => self.sample.stick_answer(a),
             // The Perform view's Q-Links: the picked throw's settings.
             ToUi::SampleQLink(k, ticks) if self.perform_showing() => self.perform_qlink(k, ticks),
             ToUi::SampleQLink(k, ticks) => {
@@ -16288,16 +16297,21 @@ impl Player {
         };
         match self.sample.kit_file() {
             Some((name, text, sounds)) => {
+                let sample = &self.sample;
                 let sounds = sounds
                     .into_iter()
-                    .map(|(file, s)| {
-                        mpfree_library::NewSample::new(
-                            file,
-                            std::sync::Arc::new(move |w: &mut dyn io::Write| {
-                                mpfree_sampler::wav::write(&s, w)
-                            }),
-                        )
-                    })
+                    .map(
+                        |(file, s)| match sample.stick_path(s.id()).filter(|_| !s.loaded()) {
+                            // Left on the stick: its file is copied.
+                            Some(path) => mpfree_library::NewSample::file(file, path),
+                            None => mpfree_library::NewSample::new(
+                                file,
+                                std::sync::Arc::new(move |w: &mut dyn io::Write| {
+                                    mpfree_sampler::wav::write(&s, w)
+                                }),
+                            ),
+                        },
+                    )
                     .collect();
                 b.save_kit(&name, text, sounds);
                 self.say(format!("browser: saving the kit {name}"));
@@ -16471,6 +16485,18 @@ impl Player {
     /// Start on the Export panel: the plan, the job and its files, and
     /// the pass to the audio loop.
     fn start_export(&mut self, c: mpfree_browser_ui::ExportChoice) {
+        // A sound left on the stick could fall behind a render faster than
+        // the song plays: it loads whole first (sampler plan step 22c).
+        if let Some(n) = self.sample.load_stick_sounds() {
+            let s = if n == 1 { "" } else { "s" };
+            self.say(format!(
+                "export: waits for {n} sound{s} left on the stick to load into memory; export again once they have"
+            ));
+            self.tell(&format!(
+                "Loading {n} sound{s} from the stick first: export again in a moment"
+            ));
+            return;
+        }
         let (Some(b), Some(f)) = (self.browser.as_mut(), self.export_facts.as_ref()) else {
             return;
         };
@@ -16754,15 +16780,22 @@ impl Player {
         if !self.patches.list.is_empty() {
             extra.push((crate::project::PATCHES.to_string(), self.patches.to_text()));
         }
+        let sample = &self.sample;
         let mut samples: Vec<_> = sounds
             .into_iter()
             .map(|(file, src)| {
-                mpfree_library::NewSample::new(
-                    file,
-                    std::sync::Arc::new(move |w: &mut dyn std::io::Write| {
-                        mpfree_sampler::wav::write(&src, w)
-                    }),
-                )
+                match sample.stick_path(src.id()).filter(|_| !src.loaded()) {
+                    // A sound left on the stick (sampler plan step 22c) has
+                    // no samples to write: a save into another folder copies
+                    // its file (the same folder keeps it, as any sound).
+                    Some(path) => mpfree_library::NewSample::file(file, path),
+                    None => mpfree_library::NewSample::new(
+                        file,
+                        std::sync::Arc::new(move |w: &mut dyn std::io::Write| {
+                            mpfree_sampler::wav::write(&src, w)
+                        }),
+                    ),
+                }
             })
             .collect();
         // Beside each sound, its analysis as far as it is worked out, so
@@ -16929,13 +16962,15 @@ impl Player {
         let lib = self.browser.as_ref().map(|b| b.library().clone());
         if let (Some(text), Some(lib)) = (snap.part(crate::project::SAMPLER), lib) {
             let (loc, reads) = (loc.clone(), clock.reads());
-            self.sample.open_part(
+            let (at, lib_at) = (loc.clone(), lib.clone());
+            self.sample.open_part_at(
                 text.to_string(),
                 Box::new(move |f| {
                     lib.sample_path(&loc, f)
                         .and_then(|p| reads.read(&p))
                         .map_err(|e| e.to_string())
                 }),
+                Some(Box::new(move |f| lib_at.sample_path(&at, f).ok())),
             );
             clock.wait_for(crate::open_clock::Part::Kits);
         }
@@ -18783,6 +18818,8 @@ impl Player {
         if let Some(a) = self.sample.take_view() {
             self.outbox.push(a);
         }
+        let asks = self.sample.take_stick_asks();
+        self.outbox.extend(asks);
         if let Some(a) = self.sample.take_input() {
             self.outbox.push(a);
         }
@@ -22900,6 +22937,7 @@ pub fn sample_player(fonts: Fonts) -> Player {
             peak_grains: 0,
             window_waits: 0,
             track_files: None,
+            pad_stick: None,
             faded_grains: 0,
             held_back_clouds: 0,
             crowded_s: 0.0,
@@ -27545,6 +27583,7 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
                 peak_grains: 48,
                 window_waits: 0,
                 track_files: None,
+                pad_stick: None,
                 faded_grains: 0,
                 held_back_clouds: 0,
                 crowded_s: 0.0,
@@ -42103,6 +42142,139 @@ mod tests {
         p.sample.load_file(path, false);
         tick_until(&mut p, |p| name(p).as_deref() == Some("Clap 3"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Sampler plan step 22c: with Dev's "Pads from the stick" on, a kit's
+    /// sound set to Prefer streaming opens left on the stick (none of its
+    /// samples read); the stream thread is asked to open it, its pads play
+    /// from the stick once its starts are held, a save into another folder
+    /// copies its file, and shown on the Sample page it loads whole first.
+    #[test]
+    fn a_sound_set_to_stream_opens_on_the_stick_plays_from_there_and_loads_whole_to_edit() {
+        use mpfree_audiotracks::streaming::{SamplerAnswer, SamplerAsk};
+        use mpfree_sampler::model::{Layer, MemoryRule, Pad, Region};
+        use mpfree_sampler::wav;
+        let dir = std::env::temp_dir().join(format!("mpfree-pad-stick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        let id = p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+            .region
+            .source;
+        // The pad plays the whole sound once, straight through (a sliced
+        // pad's hits start anywhere, so it plays from memory).
+        let whole = Region::whole(p.sample.project(0).unwrap().source(id).unwrap());
+        let kit = p.sample.project_mut(0).unwrap();
+        kit.set_pad(pad, Some(Pad::new("long", Layer::new(whole))), None)
+            .unwrap();
+        kit.set_memory(id, MemoryRule::Stream).unwrap();
+        let (text, sounds) = p.sample.save_part();
+        for (f, s) in &sounds {
+            std::fs::write(dir.join(f), wav::bytes(s)).unwrap();
+        }
+        // On another page, so nothing shows the sound.
+        p.apply(ToUi::Show(View::Play));
+        p.take_actions();
+        p.apply(ToUi::Settings(Settings {
+            pad_streams: true,
+            ..p.settings.clone()
+        }));
+        let (from, at) = (dir.clone(), dir.clone());
+        p.sample.open_part_at(
+            text,
+            Box::new(move |f| std::fs::read(from.join(f)).map_err(|e| e.to_string())),
+            Some(Box::new(move |f| Some(at.join(f)))),
+        );
+        tick_until(&mut p, |p| {
+            events_log(p)
+                .iter()
+                .any(|l| l == "sample: 1 sound left on the stick (Dev, MENU: Pads from the stick)")
+        });
+        assert!(!p.sample.project(0).unwrap().source(id).unwrap().loaded());
+        // The kit's view: not from the stick yet, and the stream thread is
+        // asked to open it.
+        let mut asked = None;
+        for _ in 0..20 {
+            let (vs, rest) = views(p.take_actions());
+            for v in vs {
+                if v.kit == 0 {
+                    let layer = v.view.as_ref().unwrap().layer(pad, 0).unwrap();
+                    assert!(layer.stream().is_none() && !layer.in_memory());
+                }
+                p.apply(ToUi::SampleViewBack(v));
+            }
+            for a in rest {
+                if let FromUi::PadStick(SamplerAsk::Open {
+                    ask, source, path, ..
+                }) = a
+                {
+                    assert_eq!(
+                        path,
+                        dir.join(wav::file_name(
+                            &p.sample.project(0).unwrap().source(id).unwrap().clone()
+                        ))
+                    );
+                    asked = Some((ask, source));
+                }
+            }
+            if asked.is_some() {
+                break;
+            }
+            p.tick(0.01);
+        }
+        let (ask, source) = asked.expect("asked to open");
+        // Held: the next view plays it from the stick.
+        p.apply(ToUi::PadStick(SamplerAnswer::Open {
+            ask,
+            source,
+            gen: 1,
+            held: true,
+        }));
+        let mut streams = false;
+        for _ in 0..20 {
+            let (vs, _) = views(p.take_actions());
+            for v in vs {
+                if v.kit == 0 {
+                    let layer = v.view.as_ref().unwrap().layer(pad, 0).unwrap();
+                    streams = layer.stream().is_some_and(|s| s.source == source);
+                }
+                p.apply(ToUi::SampleViewBack(v));
+            }
+            if streams {
+                break;
+            }
+            p.tick(0.01);
+        }
+        assert!(streams, "plays from the stick");
+        // A save elsewhere copies its file: it has no samples to write.
+        assert_eq!(p.sample.stick_path(id), Some(dir.join(format!("{id}.wav"))));
+        // Shown on the Sample page, it loads whole first, and closes on the
+        // stick.
+        p.apply(ToUi::Show(View::Sample));
+        tick_until(&mut p, |p| {
+            p.sample.project(0).unwrap().source(id).unwrap().loaded()
+        });
+        assert!(events_log(&p)
+            .iter()
+            .any(|l| l.ends_with(" is in memory now, from the stick")));
+        let mut closed = false;
+        for _ in 0..20 {
+            let (vs, rest) = views(p.take_actions());
+            for v in vs {
+                p.apply(ToUi::SampleViewBack(v));
+            }
+            closed |= rest.iter().any(|a| {
+                matches!(a, FromUi::PadStick(SamplerAsk::Close { source: s, gen: 1 }) if *s == source)
+            });
+            if closed {
+                break;
+            }
+            p.tick(0.01);
+        }
+        assert!(closed);
+        assert_eq!(p.sample.stick_path(id), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Sampler plan step 7g: a Load runs on the job service's file lane,

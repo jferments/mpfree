@@ -100,8 +100,17 @@ pub fn old_id_name(file: &str) -> bool {
     })
 }
 
-/// Writes `s` as a WAV file (see the module docs), in chunks.
+/// Writes `s` as a WAV file (see the module docs), in chunks. A sound
+/// that isn't in memory ([`Source::loaded`]) is refused, writing nothing:
+/// its file is on the stick already, and its empty samples would write an
+/// empty file over it.
 pub fn write(s: &Source, out: &mut dyn Write) -> io::Result<()> {
+    if !s.loaded() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "its sound isn't in memory",
+        ));
+    }
     let enc = encoding(s);
     let ch = u16::from(s.channels());
     let rate = s.rate();
@@ -174,7 +183,7 @@ pub fn write(s: &Source, out: &mut dyn Write) -> io::Result<()> {
     Ok(())
 }
 
-/// [`write`] into memory.
+/// [`write`] into memory, for a sound in memory (one that isn't panics).
 pub fn bytes(s: &Source) -> Vec<u8> {
     let mut v = Vec::with_capacity(64 + s.data().len() * encoding(s).bytes());
     write(s, &mut v).expect("writing to memory");

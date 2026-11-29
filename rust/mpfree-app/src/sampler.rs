@@ -224,6 +224,16 @@ pub struct Counters {
     /// the part). Both 0 unsplit.
     pub lane_parts: u64,
     pub lane_late: u64,
+    /// Pads from the stick (sampler plan step 22c), all 0 while it is off:
+    /// voices playing from the stick now, frames they played as silence
+    /// because the stick was late, voices the limit took
+    /// ([`STREAM_VOICES`]), hits on a sound neither in memory nor on the
+    /// stick, and voices read faster than their promise.
+    pub stream_voices: usize,
+    pub stream_missed: u64,
+    pub stream_steals: u64,
+    pub not_loaded_hits: u64,
+    pub past_promise: u64,
 }
 
 pub struct Player {
@@ -680,6 +690,20 @@ pub const POOL_VOICES: usize = 64;
 /// until sounds go on it; the slots are fixed, so the kits' places (and
 /// the synth's after them) never move while MPFree runs.
 pub const USER_KITS: usize = 8;
+
+/// Voices that play from the stick at once, at most, while Dev's "Pads
+/// from the stick" is on (sampler plan step 22, Jay's pick on 29 Nov): a
+/// hit past it takes a releasing one, then the oldest
+/// ([`Counters::stream_steals`]).
+pub const STREAM_VOICES: usize = 24;
+
+/// Seconds of stereo added to the stream layer's cache for the starts of
+/// the kits' sounds left on the stick, and the most their starts take of
+/// it (sampler plan step 22c): about 20 sounds read at their own speed,
+/// each holding the stick's 2.5 s stall and half a second more. A sound
+/// whose starts don't fit loads whole. The stick round (step 22d) sizes
+/// it on the MPC.
+pub const PAD_STARTS_S: u32 = 60;
 
 fn kit_pad(name: &str, region: Region) -> Pad {
     kit_pad_with(name, Layer::new(region))
@@ -1513,7 +1537,21 @@ impl Player {
             crowded_ms: s.crowded_frames * 1000 / u64::from(self.engine.rate().max(1)),
             lane_parts: s.lane_parts,
             lane_late: s.lane_late,
+            stream_voices: self.engine.streamed_voices(),
+            stream_missed: s.stream_missed,
+            stream_steals: s.stream_steals,
+            not_loaded_hits: s.not_loaded_hits,
+            past_promise: s.past_promise,
         }
+    }
+
+    /// Pads may play from the stick from now on (Dev's "Pads from the
+    /// stick", at start): each voice slot gets its cursor, at most
+    /// [`STREAM_VOICES`] at once. Off the sound thread, before the loop
+    /// renders: it allocates.
+    pub fn enable_streams(&mut self) {
+        self.engine.enable_streams();
+        self.engine.set_stream_limit(STREAM_VOICES);
     }
 
     /// Renders the next period into `left` and `right`, scaled by `master`.
