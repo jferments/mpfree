@@ -2024,6 +2024,9 @@ pub enum FromUi {
     /// A project save finished into this folder (the project's
     /// `samples/`): the audio tracks keep their takes' files from there.
     AudioSavedInto(std::path::PathBuf),
+    /// A project opened from this folder (its `samples/`): its loops'
+    /// layer files are there, for UNDO of a Print (audio tracks phase 5e).
+    LayerDir(std::path::PathBuf),
     /// The Pads tab's Browse for: open the browser, whose Load puts a
     /// sound on the pad picked.
     PadsBrowse,
@@ -16277,9 +16280,11 @@ impl Player {
             snap.part(crate::project::LOOPER),
             self.browser.as_ref().map(|b| b.library().clone()),
         ) {
-            // Its layers' files stay there for later saves to copy (4c.4).
+            // Its layers' files stay there for later saves to copy (4c.4),
+            // and for UNDO of a Print to read a loop back from (5e).
             if let Ok(dir) = lib.samples_dir(loc) {
-                self.keep_layer_dir(dir);
+                self.keep_layer_dir(dir.clone());
+                self.outbox.push(FromUi::LayerDir(dir));
             }
             let (text, loc, reads) = (text.to_string(), loc.clone(), clock.reads());
             let (tx, rx) = std::sync::mpsc::channel();
@@ -18180,6 +18185,7 @@ impl Player {
                 | FromUi::CardUse
                 | FromUi::StorageAsk
                 | FromUi::AudioSavedInto(_)
+                | FromUi::LayerDir(_)
                 | FromUi::Kit(_)
                 | FromUi::LevelDb(_)
                 | FromUi::Tab(_)

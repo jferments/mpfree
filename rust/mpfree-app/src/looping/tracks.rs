@@ -77,6 +77,11 @@ impl LoopHost {
         let looper = &self.looper;
         self.on_tracks
             .follow_passes(|n| crate::loops_on_tracks::OnTracks::first_pass(looper, n));
+        self.on_tracks.follow_going(|n| {
+            looper
+                .loop_status(n)
+                .is_none_or(|s| s.phase == mpfree_looper::Phase::Empty)
+        });
         if let Some(n) = self.on_tracks.needs_id(&self.looper) {
             self.on_tracks.set(n, fresh());
         }
@@ -102,7 +107,10 @@ impl LoopHost {
         project: &mpfree_seq::Project,
         loops: &mpfree_audiotracks::LoopPlayer,
     ) {
-        self.on_tracks.tell(&mut self.looper, project, loops);
+        let prints = &self.prints;
+        let printed = |id| prints.iter().any(|r| r.id == id);
+        self.on_tracks
+            .tell(&mut self.looper, project, loops, printed);
     }
 
     /// Loops on audio tracks: every slot's loop's lasting id (0: none

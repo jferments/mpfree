@@ -154,7 +154,26 @@ fn a_description_is_checked_before_anything_is_rendered() {
     assert_eq!(frames(0, 1_000).check(), Ok(()));
     assert_eq!(frames(250, 500).check(), Ok(()));
     assert_eq!(frames(0, 1_000).runs, Runs::Worker);
+    // A Print of a loop (phase 5e): one pass of its layers, from its loop
+    // point, read at its version.
+    let print = RenderDesc::loop_print(0x51, 9, 88_200);
+    assert_eq!(print.check(), Ok(()));
+    assert_eq!(
+        (print.purpose, print.reads[0].dep, print.reads[0].rev),
+        (Purpose::Recording, Dep::Loop(0x51), 9)
+    );
     let refused: Vec<(RenderDesc, &str)> = vec![
+        (
+            RenderDesc {
+                range: Range::Frames { from: 10, len: 10 },
+                ..print.clone()
+            },
+            "a loop's frames are one pass from its start",
+        ),
+        (
+            RenderDesc::loop_print(0x51, 9, 0),
+            "a loop's frames are one pass from its start",
+        ),
         (frames(0, 1_001), "the frames are not all in the recording"),
         (frames(-1, 10), "the frames are not all in the recording"),
         (frames(10, 0), "the frames are not all in the recording"),

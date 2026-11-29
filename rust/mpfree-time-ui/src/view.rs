@@ -3146,6 +3146,23 @@ pub enum TimeAction {
         id: u128,
         set: LoopSet,
     },
+    /// A loop cell's card's Print to a take clip (audio tracks phase 5e,
+    /// board 7): its loop's layers as heard become a recording, and the
+    /// cell plays it as a take clip. The app answers it: it renders the
+    /// loop, and sends [`TimeAction::Printed`] once the recording is in.
+    PrintLoop {
+        track: usize,
+        slot: usize,
+    },
+    /// The loop cell printed (phase 5e): the same clip, its loop
+    /// `loop_id` replaced by `now`, one region on the new recording, as
+    /// one step UNDO takes back; only if the cell still names that loop.
+    Printed {
+        track: usize,
+        slot: usize,
+        loop_id: mpfree_seq::LoopId,
+        now: Box<mpfree_seq::AudioClip>,
+    },
     /// The clip card's Phrase row (composing tools, step 3 of the
     /// phrases): the Make a phrase sheet opens on the clip's notes. The
     /// app answers it (the sheet is the arp's); the time engine changes

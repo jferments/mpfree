@@ -139,6 +139,11 @@ impl LoopHost {
         self.clear_next = true;
         self.emptying = true;
         self.on_tracks.forget();
+        // A Print under way, and those the history could reach, go with
+        // the project (phase 5e).
+        self.print_off();
+        self.prints.clear();
+        self.print_back = None;
         self.tend_open();
         "looper: every loop fades out for the project".into()
     }
@@ -352,6 +357,13 @@ impl LoopHost {
                     // (4c.6): named, so the project keeps their files.
                     if snap {
                         saved.kept = self.layer_recs.held_files(&self.looper);
+                        // And those of loops printed that UNDO can still
+                        // bring back (phase 5e).
+                        for f in self.print_files() {
+                            if !saved.kept.contains(&f) {
+                                saved.kept.push(f);
+                            }
+                        }
                         saved.kept.retain(|f| {
                             !saved
                                 .loops

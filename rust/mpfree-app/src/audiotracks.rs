@@ -486,11 +486,26 @@ fn plays_in<'r>(p: &AudioPlays, room: &'r mut [ClipRegion; MAX_CLIP_REGIONS]) ->
     }
 }
 
-/// What a track plays as the loops see it (phase 4b): a loop as it is,
-/// anything else as nothing (the loop player only tells a loop from what
-/// isn't one), so no regions are copied.
+/// What a track plays as the loops see it (phase 4b): a loop as it is, a
+/// take clip by its id alone (its own loop crosses with it at equal gain,
+/// audio tracks 5e), anything else as nothing, so no regions are copied.
 fn loop_plays(p: &AudioPlays) -> Plays<'static> {
     match *p {
+        AudioPlays::Clip {
+            origin,
+            len,
+            clip,
+            stamp,
+            ..
+        } => Plays::Clip(ClipPlay {
+            regions: &[],
+            origin,
+            len,
+            last_frame: 0,
+            gain: 1.0,
+            clip: clip.0,
+            stamp,
+        }),
         AudioPlays::Loop {
             id,
             origin,
@@ -669,6 +684,8 @@ pub struct TrackHost {
     waits_looked: u32,
     /// Put in a cell, the sound copying in.
     cell_sound: Option<CellSound>,
+    /// A loop's Print (phase 5e), its recording copying in: its frames.
+    print_sound: Option<usize>,
     /// The frame the last period ended on, for a ringing clip's playhead.
     frame_now: u64,
     /// The recordings the project opened last listed, with the take each
@@ -761,6 +778,7 @@ impl TrackHost {
             copy_waits: Vec::new(),
             waits_looked: 0,
             cell_sound: None,
+            print_sound: None,
             frame_now: 0,
             opened: Vec::new(),
             time_sig: mpfree_transport::time::Meter::default(),
@@ -2285,6 +2303,7 @@ impl TrackHost {
         }
         self.clearing = true;
         self.cell_sound = None;
+        self.print_sound = None;
         self.tend_open();
     }
 
@@ -4221,7 +4240,7 @@ impl TrackHost {
         };
         let frames = audio.len() / channels.max(1);
         let secs = frames as f64 / f64::from(self.rate);
-        match self.host.import_for_clip(engine, channels, audio, bpm) {
+        match self.host.import_for_clip(engine, channels, audio, bpm, None) {
             Ok(_) => {
                 let who = self.who(engine);
                 self.cell_sound = Some(CellSound {
@@ -4243,6 +4262,93 @@ impl TrackHost {
                 "{secs:.1} s is more than the audio tracks' memory has left: erase takes, or more memory in Prefs > Audio track memory"
             )),
         }
+    }
+
+    /// A loop's Print (phase 5e, [`crate::loop_print`]): its pass, stereo,
+    /// as a recording of its own on project track `track` (an audio
+    /// track) that the song doesn't play, made at `bpm`, with `prov`. Once
+    /// it is in, [`TrackHost::tend_print_sound`] gives it. Err says why
+    /// not, its audio dropped on the worker. Between periods.
+    pub fn bring_print(
+        &mut self,
+        audio: Vec<f32>,
+        bpm: f64,
+        prov: mpfree_audiotracks::render::Provenance,
+        track: usize,
+        project: &mpfree_seq::Project,
+    ) -> Result<(), String> {
+        let engine = project
+            .tracks
+            .get(track)
+            .filter(|t| t.is_audio())
+            .and_then(|t| self.slots.slot_of(t.id));
+        let busy = self.cell_sound.is_some() || self.print_sound.is_some();
+        let Some(engine) = engine.filter(|_| !busy) else {
+            self.host.drop_audio(audio);
+            return Err(if busy {
+                "a sound is still going into a cell: a moment".into()
+            } else {
+                format!("there is no audio track {}", track + 1)
+            });
+        };
+        let frames = audio.len() / 2;
+        let secs = frames as f64 / f64::from(self.rate);
+        match self.host.import_for_clip(engine, 2, audio, bpm, Some(prov)) {
+            Ok(_) => {
+                self.print_sound = Some(frames);
+                Ok(())
+            }
+            Err(ImportRefused::Busy) => {
+                Err("a sound is still going onto its track: a moment".into())
+            }
+            Err(ImportRefused::NoTake) => Err(format!(
+                "the audio tracks hold {} takes, the most: forget some takes first",
+                mpfree_audiotracks::MAX_TAKES
+            )),
+            Err(ImportRefused::NoRoom) => Err(format!(
+                "{secs:.1} s is more than the audio tracks' memory or the stick has room for"
+            )),
+        }
+    }
+
+    /// Each loop: a Print's recording ([`TrackHost::bring_print`]) has
+    /// come in. Some once it has: its recording and frames, or why not.
+    pub fn tend_print_sound(&mut self) -> Option<Result<(RecId, usize), String>> {
+        self.print_sound?;
+        let id = match self.host.imported() {
+            Some(id) => id,
+            None if self.host.importing().is_some() => return None,
+            None => {
+                self.print_sound = None;
+                return Some(Err("its recording didn't come in: try again".into()));
+            }
+        };
+        let frames = self.print_sound.take()?;
+        match self.host.tracks.take(id) {
+            Some(t) => Some(Ok((RecId(t.rec.0), frames))),
+            None => Some(Err("its recording didn't come in: try again".into())),
+        }
+    }
+
+    /// Why a loop can't be printed now, as far as the audio tracks go
+    /// (phase 5e): a render is under way, or a sound is still coming in.
+    pub fn print_refused(&self) -> Option<&'static str> {
+        if self.host.rendering() {
+            Some("a render is under way: one at a time")
+        } else if self.cell_sound.is_some()
+            || self.print_sound.is_some()
+            || self.host.importing().is_some()
+        {
+            Some("the audio tracks are still bringing a sound in: a moment")
+        } else {
+            None
+        }
+    }
+
+    /// A project opened from `samples` (its `samples/`): its loops' layer
+    /// files are read from there for UNDO of a Print (phase 5e).
+    pub fn layer_dir(&self, samples: std::path::PathBuf) {
+        self.host.layer_dir(samples);
     }
 
     /// Each loop: the sound Put in a cell has come in. Some once it has:

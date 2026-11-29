@@ -2325,6 +2325,46 @@ impl TimeControl {
         Ok(format!("clip: {name} · {said} (UNDO takes it back)"))
     }
 
+    /// A loop cell printed (audio tracks phase 5e): clip `slot` of
+    /// `track`, while it still plays loop `loop_id`, plays `now` (one
+    /// region on the recording its Print made) in its place, the same
+    /// clip with its name, length, settings and every block naming it, as
+    /// one step UNDO takes back. The line, or why not.
+    fn printed(
+        &mut self,
+        track: usize,
+        slot: usize,
+        loop_id: mpfree_seq::LoopId,
+        now: mpfree_seq::AudioClip,
+    ) -> Result<String, String> {
+        let c = self
+            .project
+            .clip(track, slot)
+            .filter(|c| c.loop_id() == Some(loop_id))
+            .ok_or_else(|| {
+                format!(
+                    "print: cell {} of track {} no longer plays that loop",
+                    slot + 1,
+                    track + 1
+                )
+            })?;
+        let mut clip = c.clone();
+        clip.loop_clip = None;
+        clip.audio = Some(now);
+        let name = clip.name.clone();
+        self.takes
+            .set_audio_clip(&mut self.project, track, slot, clip, None)
+            .map_err(|_| format!("print: {name}: that can't be set"))?;
+        if let Err(e) = self.compile() {
+            self.takes.undo(&mut self.project);
+            self.takes.forget_undone();
+            return Err(e);
+        }
+        Ok(format!(
+            "print: {name} is a take clip now (UNDO brings the loop back)"
+        ))
+    }
+
     /// Cues that launch audio wait until the app has held the start of
     /// their audio in memory (`on`: takes stream from their files), or go
     /// as they are (`audio_wait.rs`). Turned off, every cue waiting goes
@@ -5082,6 +5122,15 @@ impl TimeControl {
             // A loop cell's Clip tab sets its loop, in the looper (desk.rs,
             // 5d.4c): nothing of the song changes.
             TimeAction::LoopCard { .. } => Ok(String::new()),
+            // A loop cell's Print (phase 5e): the app renders the loop
+            // (loop_print.rs), then sends Printed.
+            TimeAction::PrintLoop { .. } => Ok(String::new()),
+            TimeAction::Printed {
+                track,
+                slot,
+                loop_id,
+                now,
+            } => self.printed(track, slot, loop_id, *now),
             TimeAction::MakeStyle { track, slot } => self.make_style(track, slot),
             TimeAction::Style(s) => self.style_action(s),
             TimeAction::Convert { track, slot } => self.convert(track, slot),

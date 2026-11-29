@@ -289,6 +289,22 @@ pub struct OneUndo {
     wait: [u16; 3],
     /// A step waiting for its layer to come back from its file.
     pending: Option<Pending>,
+    /// A Print's step waiting for its loop to come back (phase 5e).
+    print_back: Option<PrintPending>,
+}
+
+/// A Print's step whose UNDO waits for its loop to come back into a slot
+/// from its layers' files (phase 5e): the step and its words, the slot,
+/// the layers' recordings in play order, their audio read so far, and
+/// whether the loop is loading.
+#[derive(Debug)]
+struct PrintPending {
+    txn: TransactionId,
+    said: String,
+    slot: usize,
+    recs: Vec<u128>,
+    audio: Vec<Vec<f32>>,
+    loading: bool,
 }
 
 /// A loop's step waiting for a layer that left memory (phase 4d.4): the
@@ -430,9 +446,116 @@ impl OneUndo {
         tracks: &mut TrackHost,
         looper: &mut LoopHost,
     ) -> Vec<app::Effect> {
-        let fx = self.tend_back(out, tracks, looper);
+        let mut fx = self.tend_print_back(out, time, tracks, looper);
+        fx.extend(self.tend_back(out, tracks, looper));
         self.ask_to_forget(out, time, tracks, looper);
         fx
+    }
+
+    /// A Print's loop coming back for its step's UNDO (phase 5e): each
+    /// layer's file read in turn by the audio tracks' worker, then the
+    /// loop loaded into its slot, silent; once it is in, the time engine's
+    /// UNDO puts the cell back to the loop, if the step is still the next.
+    /// Once a period (in [`OneUndo::tend`]).
+    fn tend_print_back(
+        &mut self,
+        out: &mut Out,
+        time: &mut TimeHost,
+        tracks: &mut TrackHost,
+        looper: &mut LoopHost,
+    ) -> Vec<app::Effect> {
+        let Some(p) = self.print_back.as_mut() else {
+            return Vec::new();
+        };
+        if !p.loading {
+            let Some((rec, got)) = tracks.layer_read_back() else {
+                return Vec::new();
+            };
+            if p.recs.get(p.audio.len()) != Some(&rec) {
+                if let Ok(a) = got {
+                    tracks.drop_audio(a);
+                }
+                return Vec::new();
+            }
+            let failed = match got {
+                Ok(a) => {
+                    p.audio.push(a);
+                    match p.recs.get(p.audio.len()) {
+                        Some(&next) if !tracks.read_layer(next) => {
+                            Some("its files can't be read now".to_string())
+                        }
+                        Some(_) => None,
+                        None => match looper.load_print_back(std::mem::take(&mut p.audio)) {
+                            Ok(line) => {
+                                out.note(&line);
+                                p.loading = true;
+                                None
+                            }
+                            Err(why) => Some(why),
+                        },
+                    }
+                }
+                Err(why) => Some(why),
+            };
+            let Some(why) = failed else {
+                return Vec::new();
+            };
+            let p = self.print_back.take().expect("checked");
+            for a in p.audio {
+                tracks.drop_audio(a);
+            }
+            looper.print_back_off();
+            let line = format!("Loop {} can't come back: {why}", p.slot + 1);
+            out.note(&format!("one undo: {line}"));
+            return vec![app::Effect::Tell(line)];
+        }
+        if looper.print_back().is_none() {
+            // Called off in the loop host (a project opened).
+            self.print_back = None;
+            return Vec::new();
+        }
+        let Some((slot, _)) = looper.print_back_in() else {
+            return Vec::new();
+        };
+        let p = self.print_back.take().expect("checked");
+        out.note(&format!(
+            "one undo: the printed loop is back in Loop {}",
+            slot + 1
+        ));
+        if self.next(false).map(|e| e.txn) != Some(p.txn) {
+            return Vec::new();
+        }
+        match time.act(TimeAction::Undo) {
+            Ok(line) => {
+                out.note(&line);
+                // Its cell names it again: on its track from the next
+                // period, as the track's runs for it start (it plays
+                // nowhere else).
+                looper.look_again();
+                vec![app::Effect::Tell(p.said)]
+            }
+            Err(e) => {
+                out.note(&format!("one undo: {e}"));
+                vec![app::Effect::Tell(e)]
+            }
+        }
+    }
+
+    /// How far a Print's loop coming back for UNDO has got: its lasting id
+    /// and 0 to 1, reading its files to a third, then loading (its cell
+    /// shows "loading 40 %", board 7).
+    pub fn print_back_progress(&self, looper: &LoopHost) -> Option<(u128, f32)> {
+        let p = self.print_back.as_ref()?;
+        let (id, loaded) = looper.print_back_progress()?;
+        let read = p.audio.len() as f32 / p.recs.len().max(1) as f32;
+        Some((
+            id,
+            if p.loading {
+                0.34 + 0.66 * loaded
+            } else {
+                0.33 * read
+            },
+        ))
     }
 
     /// A layer coming back from its file (phase 4d.4): its audio once the
@@ -655,6 +778,11 @@ pub fn press(
         out.note(&format!("one undo: {line}"));
         return vec![app::Effect::Tell(line)];
     }
+    if let Some(p) = &one.print_back {
+        let line = format!("Still bringing back Loop {}", p.slot + 1);
+        out.note(&format!("one undo: {line}"));
+        return vec![app::Effect::Tell(line)];
+    }
     let Some(e) = one.next(redo) else {
         let line = match (redo, one.ledger.let_go) {
             (true, _) => "Nothing to redo",
@@ -667,6 +795,12 @@ pub fn press(
     let did = if redo { "Redid" } else { "Undid" };
     let said = format!("{did} {}", e.words);
     match e.part {
+        // A Print's step (phase 5e): its loop comes back first, if no slot
+        // holds it.
+        Part::Time if !redo && looper.print_needs_back(e.txn) => {
+            let txn = e.txn;
+            print_back(one, out, tracks, looper, txn, said)
+        }
         Part::Time => {
             let a = if redo {
                 TimeAction::Redo
@@ -748,6 +882,49 @@ fn bring_back(
         at: 0,
     });
     let line = format!("Bringing back Loop {}'s layer", lp + 1);
+    out.note(&format!("one undo: {line}"));
+    vec![app::Effect::Tell(line)]
+}
+
+/// UNDO of Print step `txn` (phase 5e): its loop comes back into a free
+/// slot first, read from its layers' files while the take clip plays on
+/// ([`OneUndo::tend`] then takes the step back). Says why not, changing
+/// nothing.
+fn print_back(
+    one: &mut OneUndo,
+    out: &mut Out,
+    tracks: &mut TrackHost,
+    looper: &mut LoopHost,
+    txn: TransactionId,
+    said: String,
+) -> Vec<app::Effect> {
+    let begun = looper.begin_print_back(txn).and_then(|recs| {
+        let slot = looper.print_back().map_or(0, |b| b.slot);
+        match recs.first() {
+            Some(&first) if tracks.read_layer(first) => Ok((slot, recs)),
+            _ => {
+                looper.print_back_off();
+                Err("its files can't be read now".to_string())
+            }
+        }
+    });
+    let (slot, recs) = match begun {
+        Ok(b) => b,
+        Err(why) => {
+            let line = format!("The printed loop can't come back: {why}");
+            out.note(&format!("one undo: {line}"));
+            return vec![app::Effect::Tell(line)];
+        }
+    };
+    one.print_back = Some(PrintPending {
+        txn,
+        said,
+        slot,
+        recs,
+        audio: Vec::new(),
+        loading: false,
+    });
+    let line = format!("Bringing back Loop {}: loading", slot + 1);
     out.note(&format!("one undo: {line}"));
     vec![app::Effect::Tell(line)]
 }

@@ -59,6 +59,7 @@ mod copy;
 mod line_in;
 mod period;
 mod point;
+mod print_cell;
 mod save;
 mod smart_end;
 mod song;
@@ -77,6 +78,7 @@ mod workers;
 pub use copy::*;
 pub use line_in::*;
 pub use point::*;
+pub use print_cell::*;
 pub use save::*;
 use song::*;
 pub use view::*;
@@ -652,6 +654,15 @@ pub struct LoopHost {
     /// Closed layers written to their recordings' files soon after they
     /// close (phase 4c.3, [`LoopHost::write_layers`]).
     layer_writer: crate::loops_on_tracks::LayerWriter,
+    /// A loop cell's Print to a take clip under way (phase 5e,
+    /// [`LoopHost::print_cell`]), the Prints the one history can still
+    /// reach, by their steps ([`LoopHost::printed`]), a printed loop
+    /// coming back for UNDO ([`LoopHost::begin_print_back`]), and periods
+    /// since printed loops were last looked at.
+    print: Option<Printing>,
+    prints: Vec<PrintRecord>,
+    print_back: Option<PrintBack>,
+    prints_look: u32,
 }
 
 impl LoopHost {
@@ -743,6 +754,10 @@ impl LoopHost {
             recordings: false,
             layer_recs: Default::default(),
             layer_writer: Default::default(),
+            print: None,
+            prints: Vec::new(),
+            print_back: None,
+            prints_look: 0,
             heard_peaks: vec![
                 0.0;
                 if seconds > 0 {

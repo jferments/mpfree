@@ -388,6 +388,9 @@ pub(crate) enum Said {
 
 /// How often the worker looks at the writer's takes.
 const POLL: Duration = Duration::from_millis(50);
+/// Opened projects' `samples/` kept for their loops' layer files
+/// ([`Files::layer_dir`]).
+const LAYER_DIRS: usize = 4;
 
 /// One recording's file, on the worker.
 struct FileRec {
@@ -506,6 +509,10 @@ pub(crate) struct Files {
     /// Loop layers' files written in the work folder ([`LayerWrite`]):
     /// each name and path, until a save holds it.
     layer_files: Vec<(String, PathBuf)>,
+    /// The `samples/` of projects opened this run, newest last: their
+    /// loops' layer files are there (phase 5e: UNDO of a Print reads a
+    /// loop back from them).
+    layer_dirs: Vec<PathBuf>,
     /// The work folders recorded into before this one ([`Files::start`]
     /// again: the SD card's opened): a save takes files over from them
     /// too.
@@ -546,6 +553,7 @@ impl Files {
             problems: Vec::new(),
             armed: Arc::new(AtomicU64::new(0)),
             layer_files: Vec::new(),
+            layer_dirs: Vec::new(),
             was: Vec::new(),
             provs: Vec::new(),
             join_to: None,
@@ -565,14 +573,30 @@ impl Files {
         self.layer_files.push((name, path));
     }
 
-    /// Where loop layer file `name` this run wrote is now: in the work
-    /// folder, or in the project's `samples/` once a save holds a copy
-    /// (phase 4d.4, for UNDO to bring the layer back from it).
-    pub fn layer_path(&self, name: &str) -> Option<&Path> {
-        self.layer_files
+    /// A project opened from `dir` (its `samples/`): its loops' layer
+    /// files are there (phase 5e). A few are kept, the newest last.
+    pub fn layer_dir(&mut self, dir: PathBuf) {
+        self.layer_dirs.retain(|d| *d != dir);
+        self.layer_dirs.push(dir);
+        if self.layer_dirs.len() > LAYER_DIRS {
+            self.layer_dirs.remove(0);
+        }
+    }
+
+    /// Where loop layer file `name` is now: one this run wrote, in the
+    /// work folder or in the project's `samples/` once a save holds a copy
+    /// (phase 4d.4, for UNDO to bring the layer back from it); else one in
+    /// a project opened this run, the newest first (phase 5e: a loop
+    /// opened with its project, then printed). Regular files only.
+    pub fn layer_path(&self, name: &str) -> Option<PathBuf> {
+        if let Some((_, p)) = self.layer_files.iter().find(|(n, _)| n == name) {
+            return Some(p.clone());
+        }
+        self.layer_dirs
             .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, p)| p.as_path())
+            .rev()
+            .map(|d| d.join(name))
+            .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
     }
 
     /// What System status is to hear of the takes since last asked.

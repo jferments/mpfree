@@ -1554,6 +1554,265 @@ mod looper {
         });
     }
 
+    /// A session with Loop 1 recorded into Audio 1's cell (track 8, the
+    /// first row) as a song loop, its level 0.5 (-6 dB) and its layers in
+    /// their files; with `copy`, its cell copied into row 3, the same
+    /// loop. Every period's output heard from here, and its loop's lasting
+    /// id.
+    /// A scratch folder for a session's takes and layers, new each time
+    /// (this run's, to the nanosecond), so nothing an earlier run left is
+    /// in it. The recorder makes it; nothing here writes or removes a
+    /// folder, so the MPC's reviewed-writes check (tools/mpc-one) stays
+    /// about the program's own.
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        std::env::temp_dir().join(format!("mpfree-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    fn a_printable_loop(tag: &str, copy: bool) -> (Session, u128) {
+        use crate::gui::FromUi;
+        use mpfree_time_ui::view::LoopSet;
+        use mpfree_time_ui::TimeAction;
+        let dir = scratch(&format!("print-{tag}"));
+        let mut s = Session::new();
+        // Room for the loop's pass (the app's is far bigger than the
+        // session's 2 s).
+        s.tracks = crate::audiotracks::TrackHost::new(crate::RATE, 12);
+        s.tracks.sync(s.time.project(), 0, true);
+        s.tracks.record_to(dir);
+        s.make_sounds();
+        s.arm_loop().settle();
+        s.button("REC").button("PLAY");
+        until_phase(&mut s, Phase::Recording, 3.0);
+        // A tone every tenth of a second or so, each its 0.1 s long: the
+        // loop sounds all the way round, so wherever a switch between it
+        // and its take lands, it lands on sound.
+        let from = s.t();
+        let mut k = 0;
+        while s.t() - from < 1.9 {
+            s.pad(k % 4, 110, 0.09);
+            k += 1;
+        }
+        s.run_for((2.0 - (s.t() - from)).max(0.0));
+        s.button("REC");
+        until_phase(&mut s, Phase::Playing, 6.0);
+        let id = s
+            .time
+            .project()
+            .clip(8, 0)
+            .and_then(|c| c.loop_id())
+            .expect("Loop 1's cell on Audio 1")
+            .0;
+        s.route(FromUi::Time(TimeAction::LoopCard {
+            id,
+            set: LoopSet::Level(0.5),
+        }));
+        if copy {
+            s.route(FromUi::Time(TimeAction::DropClip {
+                from: (8, 0),
+                to: (8, 2),
+                copy: true,
+            }));
+        }
+        // Its layer in its file (written on a thread, in real time).
+        let wall = std::time::Instant::now();
+        while s.looper.unsaved_layers(0) > 0 {
+            assert!(wall.elapsed().as_secs() < 20, "its layer's file");
+            s.run_periods(1);
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        (s, id)
+    }
+
+    /// Runs `a` and `b` to the same time, at least `seconds` on from the
+    /// later.
+    fn run_both(a: &mut Session, b: &mut Session, seconds: f64) {
+        let to = a.t().max(b.t()) + seconds;
+        for s in [a, b] {
+            while s.t() < to {
+                s.run_periods(1);
+            }
+        }
+    }
+
+    /// The quietest stretch of 10 ms in what `s` heard, by its loudest
+    /// sample: above nothing, the output sounds all the way through.
+    fn quietest(s: &Session) -> f32 {
+        let win = 2 * crate::RATE as usize / 100;
+        s.heard
+            .as_ref()
+            .unwrap()
+            .chunks_exact(win)
+            .map(|w| w.iter().fold(0.0f32, |m, v| m.max(v.abs())))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Where two sessions' outputs, heard since the same period, differ
+    /// most, and at which sample.
+    fn most_apart(a: &Session, b: &Session) -> (f32, usize) {
+        let (x, y) = (a.heard.as_ref().unwrap(), b.heard.as_ref().unwrap());
+        assert_eq!(x.len(), y.len());
+        x.iter()
+            .zip(y)
+            .enumerate()
+            .map(|(k, (p, q))| ((p - q).abs(), k))
+            .fold((0.0, 0), |m, d| if d.0 > m.0 { d } else { m })
+    }
+
+    /// A loop cell's Print to a take clip (audio tracks 5e, board 7),
+    /// through the whole app. Loop 1, recorded into Audio 1's cell at
+    /// level 0.5: Print renders its layers as heard at its own tempo,
+    /// brings the pass in as a recording of its own on Audio 1, and the
+    /// cell plays it in place of the loop: the same clip (its id, name
+    /// and length), one region, gain the loop's level, Follow tempo the
+    /// loop's. The app plays what a twin that didn't print plays, to
+    /// under 1e-5, and the loop's slot is free. UNDO brings the loop back
+    /// from its file into a free slot while the take clip plays on, then
+    /// the cell is the loop again, playing as before; SHIFT + UNDO makes
+    /// it the take clip again, its slot free.
+    #[test]
+    fn a_loop_cell_prints_to_a_take_clip_and_undo_brings_the_loop_back() {
+        use crate::gui::FromUi;
+        use mpfree_seq::FollowTempo;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let (mut s, id) = a_printable_loop("one", false);
+            let (mut twin, twin_id) = a_printable_loop("twin", false);
+            run_both(&mut s, &mut twin, 0.2);
+            s.heard = Some(Vec::new());
+            twin.heard = Some(Vec::new());
+            let before = s.time.project().clip(8, 0).cloned().unwrap();
+            let bpm = s.time.info().bpm;
+            let tracks = s.time.project().tracks.len();
+            s.route(FromUi::Time(TimeAction::PrintLoop { track: 8, slot: 0 }));
+            s.settle();
+            assert_eq!(s.hint(), "Printing Loop 1: a moment");
+            assert!(
+                s.until_said(
+                    "print: Loop 1 is a take clip now: its slot is free (UNDO brings the loop back)",
+                    20.0
+                ),
+                "{:?}",
+                &s.lines[s.lines.len().saturating_sub(12)..]
+            );
+            let after = s.time.project().clip(8, 0).cloned().unwrap();
+            assert_eq!(
+                (after.id, &after.name, after.length),
+                (before.id, &before.name, before.length)
+            );
+            assert_eq!(after.loop_id(), None);
+            let a = after.audio.as_ref().expect("a take clip");
+            assert_eq!(a.regions.len(), 1);
+            assert_eq!(a.gain, 0.5, "the loop's level");
+            assert_eq!(a.follow(), Some((FollowTempo::Stretch, false)));
+            assert!((a.bpm - bpm).abs() < 1e-3, "{} at {bpm}", a.bpm);
+            assert_eq!(s.looper.slot_of(id), None, "its slot is free");
+            assert_eq!(
+                s.looper.looper.loop_status(0).map(|l| l.phase),
+                Some(Phase::Empty)
+            );
+            assert!(s.time.state().launch(8).is_some(), "the cell plays on");
+            assert_eq!(s.time.project().tracks.len(), tracks, "no track of its own");
+            // What the app plays: what the twin plays with the loop.
+            run_both(&mut s, &mut twin, 3.0);
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "{d} at sample {at}");
+            assert!(s.heard.as_ref().unwrap().iter().any(|v| v.abs() > 0.05));
+            // Sound all the way through: the switch landed on it.
+            assert!(quietest(&twin) > 1e-3, "{}", quietest(&twin));
+
+            // UNDO: the loop comes back from its file, then the cell is
+            // the loop again.
+            s.button("UNDO");
+            assert_eq!(s.hint(), "Bringing back Loop 1: loading");
+            let wall = std::time::Instant::now();
+            while s
+                .time
+                .project()
+                .clip(8, 0)
+                .and_then(|c| c.loop_id())
+                .is_none()
+            {
+                assert!(wall.elapsed().as_secs() < 20, "the loop came back");
+                s.run_periods(4);
+            }
+            assert_eq!(
+                s.time.project().clip(8, 0).and_then(|c| c.loop_id()),
+                Some(mpfree_seq::LoopId(id))
+            );
+            let n = s.looper.slot_of(id).expect("back in a slot");
+            let st = s.looper.looper.loop_status(n).unwrap();
+            assert_eq!((st.phase, st.layers, st.level), (Phase::Playing, 1, 0.5));
+            assert_eq!(n, 0, "Loop 1 comes back as Loop 1");
+            assert_eq!(s.time.project().tracks.len(), tracks, "no cell of its own");
+            assert_eq!(s.time.project().loop_track(mpfree_seq::LoopId(id)), Some(8));
+            run_both(&mut s, &mut twin, 3.0);
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "after UNDO: {d} at sample {at}");
+
+            // SHIFT + UNDO: the take clip again, its slot free.
+            s.button_with("SHIFT", "UNDO");
+            let wall = std::time::Instant::now();
+            while s
+                .time
+                .project()
+                .clip(8, 0)
+                .is_some_and(|c| c.audio.is_none())
+            {
+                assert!(wall.elapsed().as_secs() < 20, "printed again");
+                s.run_periods(4);
+            }
+            s.run_for(0.2);
+            assert_eq!(s.looper.slot_of(id), None);
+            assert_eq!(s.time.project().loop_track(mpfree_seq::LoopId(id)), None);
+            assert_eq!(s.time.project().tracks.len(), tracks);
+            run_both(&mut s, &mut twin, 2.0);
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "after REDO: {d} at sample {at}");
+            assert!(quietest(&twin) > 1e-3, "{}", quietest(&twin));
+            assert_eq!(twin.looper.slot_of(twin_id), Some(0));
+            s.button("STOP");
+        });
+    }
+
+    /// A Print of a loop another row's cell names (audio tracks 5e,
+    /// board 7): its cell becomes the take clip and the loop keeps its
+    /// slot for row 3, said; the app plays as the twin that didn't print.
+    #[test]
+    fn a_printed_loop_another_row_names_keeps_its_slot() {
+        use crate::gui::FromUi;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let (mut s, id) = a_printable_loop("kept", true);
+            let (mut twin, _) = a_printable_loop("kept-twin", true);
+            run_both(&mut s, &mut twin, 0.2);
+            s.heard = Some(Vec::new());
+            twin.heard = Some(Vec::new());
+            s.route(FromUi::Time(TimeAction::PrintLoop { track: 8, slot: 0 }));
+            assert!(
+                s.until_said(
+                    "print: Loop 1 is a take clip now: its slot stays: row 3 still plays it",
+                    20.0
+                ),
+                "{:?}",
+                &s.lines[s.lines.len().saturating_sub(12)..]
+            );
+            assert!(s.time.project().clip(8, 0).unwrap().audio.is_some());
+            assert_eq!(
+                s.time.project().clip(8, 2).and_then(|c| c.loop_id()),
+                Some(mpfree_seq::LoopId(id))
+            );
+            run_both(&mut s, &mut twin, 3.0);
+            assert_eq!(s.looper.slot_of(id), Some(0), "its slot stays");
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "{d} at sample {at}");
+            assert!(quietest(&twin) > 1e-3, "{}", quietest(&twin));
+            s.button("STOP");
+        });
+    }
+
     /// A finger on loop `n`'s ring for `seconds`, then lifted.
     fn hold_ring(s: &mut Session, n: usize, seconds: f64) {
         let ring = at(s, "ldeck", "ring", n).rect;
