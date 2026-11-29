@@ -17,6 +17,7 @@
 //! ([`crate::song::SongLanes::report`], [`crate::list::SongListView::report`]):
 //! they draw it over themselves and hand it their touches.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::sync::Arc;
 
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Role, Target, Touch};
@@ -226,7 +227,7 @@ impl ReportCard {
         ] {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(c.x + x, c.y + COLS_Y, w, 18),
                 Align::Left,
                 t.text_dim,
@@ -283,7 +284,7 @@ impl ReportCard {
         if let Some(more) = self.more_said() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(c.x + 24, p.rows.bottom() + 6, c.w - 48, 18),
                 Align::Left,
                 t.text_dim,

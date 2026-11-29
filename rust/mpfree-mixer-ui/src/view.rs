@@ -21,6 +21,7 @@
 //! at once; what the touches mean goes into a queue of [`MixAction`]s
 //! (see [`crate::take_actions`]) for the app to send to the mixer.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::{Cell, RefCell};
 
 use mpfree_fx::ids::mixer::{self as mx, output};
@@ -46,7 +47,7 @@ pub enum MixAction {
     Select(StripId),
     /// An insert slot was tapped: open its effect's page.
     OpenInsert { strip: StripId, slot: usize },
-    /// An effect's "SC from ..." or "Nothing picked" was tapped on the
+    /// An effect's "SC from ..." or "Pick a track" was tapped on the
     /// Effects look: open its page with the sidechain list up.
     OpenSidechain { strip: StripId, slot: usize },
     /// The empty slot was tapped: open the list of effects to add.
@@ -250,14 +251,18 @@ const LAW: [(f32, f32); 8] = [
     (1.0, 6.0),
 ];
 /// The marks beside a fader.
+///
+/// Under 0 dB without the minus, as the Q-Link column's master bar and
+/// most consoles write them: "-24" is wider than the scale at the size
+/// floor.
 const MARKS: [(f32, &str); 7] = [
     (6.0, "+6"),
     (0.0, "0"),
-    (-6.0, "-6"),
-    (-12.0, "-12"),
-    (-24.0, "-24"),
-    (-40.0, "-40"),
-    (-60.0, "-60"),
+    (-6.0, "6"),
+    (-12.0, "12"),
+    (-24.0, "24"),
+    (-40.0, "40"),
+    (-60.0, "60"),
 ];
 
 /// Where a level sits on a fader (0 to 1).
@@ -721,7 +726,7 @@ enum Grab {
         x0: i32,
         to: Option<usize>,
         /// It went down on the effect's sidechain line ("SC from Kick",
-        /// "Nothing picked"): a tap opens the sidechain list.
+        /// "Pick a track"): a tap opens the sidechain list.
         line: bool,
     },
     /// The level under a fader: let go on it, the number pad opens
@@ -2148,7 +2153,7 @@ impl MixerView {
             play_mark(cx, Rect::new(line.x, line.y + 3, 7, 8), color);
             cx.text(
                 FontId::Bold,
-                t.size_small - 3.0,
+                SIZE_FLOOR,
                 Rect::new(line.x + 11, line.y, line.w - 11, line.h),
                 Align::Left,
                 t.readable(color, t.raised),
@@ -2156,7 +2161,7 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 3.0,
+                SIZE_FLOOR,
                 Rect::new(line.x, line.y + 14, line.w, 14),
                 Align::Left,
                 t.text_dim,
@@ -2166,11 +2171,11 @@ impl MixerView {
         // An audio track's input at the right of the name, after a wave
         // mark (layout spec 3a): "∿ ST".
         if let Some(input) = &s.audio {
-            let w = cx.measure(FontId::Sans, t.size_small - 2.0, input);
+            let w = cx.measure(FontId::Sans, SIZE_FLOOR, input);
             let chip = Rect::new(label.right() - w, label.y, w, label.h);
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 chip,
                 Align::Right,
                 t.text_dim,
@@ -2225,7 +2230,7 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 p.buttons[1],
                 Align::Center,
                 t.text_faint,
@@ -2273,7 +2278,7 @@ impl MixerView {
             .fill_round_rect(Rect::new(px - 2, r.y + 8, 4, r.h - 16), 2, ink);
         cx.text(
             FontId::Sans,
-            t.size_small - 4.0,
+            SIZE_FLOOR,
             r.inset_xy(5, 2).take_top(12).0,
             Align::Left,
             t.text_faint,
@@ -2281,7 +2286,7 @@ impl MixerView {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 4.0,
+            SIZE_FLOOR,
             r.inset_xy(5, 2).take_top(12).0,
             Align::Right,
             t.text_faint,
@@ -2289,7 +2294,7 @@ impl MixerView {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 4.0,
+            SIZE_FLOOR,
             r.inset_xy(5, 2).take_bottom(12).0,
             Align::Right,
             t.text_dim,
@@ -2303,7 +2308,7 @@ impl MixerView {
             let red = self.state.safety.reduction_db;
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 rest.take_top(12).1.take_top(22).0.inset_xy(8, 0),
                 Align::Left,
                 if red < -6.0 { t.warn } else { t.text_dim },
@@ -2311,7 +2316,7 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 rest.take_bottom(22).0.inset_xy(8, 0),
                 Align::Left,
                 t.text_faint,
@@ -2343,9 +2348,21 @@ impl MixerView {
             return;
         }
         let t = cx.theme.clone();
+        // The button again without its name: the name goes on the plate
+        // below, clear of what it waits for.
+        cx.canvas
+            .fill_round_rect(b, t.round(10), if now { c } else { t.raised });
         hatch(cx, b.inset(3), c.with_alpha(110));
         cx.canvas.stroke_round_rect(b, t.round(10), 2, c);
-        let (foot, top) = b.inset_xy(4, 4).take_bottom(16);
+        // What it waits for at the size floor: on two lines ("mutes in"
+        // over "3 beats") when one is too wide for the button.
+        let inner = b.inset_xy(4, 4);
+        let wide = cx.measure(FontId::Sans, SIZE_FLOOR, &w.text) > inner.w;
+        let lines: Vec<&str> = match w.text.rsplitn(3, ' ').nth(2) {
+            Some(first) if wide => vec![first, &w.text[first.len() + 1..]],
+            _ => vec![w.text.as_str()],
+        };
+        let (foot, top) = inner.take_bottom(16 * lines.len() as i32);
         // The name again over the hatching, in the colour it waits for.
         let size = t.size_body + 2.0;
         let pw = cx.measure(FontId::Bold, size, txt) + 12;
@@ -2354,14 +2371,10 @@ impl MixerView {
         cx.text(FontId::Bold, size, plate, Align::Center, c, txt);
         cx.canvas
             .fill_round_rect(foot, t.round(4), t.raised.with_alpha(230));
-        cx.text(
-            FontId::Sans,
-            t.size_small - 4.0,
-            foot,
-            Align::Center,
-            t.text,
-            &w.text,
-        );
+        for (i, line) in lines.iter().enumerate() {
+            let r = Rect::new(foot.x, foot.y + 16 * i as i32, foot.w, 16);
+            cx.text(FontId::Sans, SIZE_FLOOR, r, Align::Center, t.text, line);
+        }
     }
 
     /// A strip's button: lit in `c` while on.
@@ -2412,14 +2425,7 @@ impl MixerView {
         } else {
             format!("FX {}", s.inserts.len())
         };
-        cx.text(
-            FontId::Bold,
-            t.size_small - 1.0,
-            top,
-            Align::Left,
-            t.text,
-            &title,
-        );
+        cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Left, t.text, &title);
         let unpicked = s.inserts.iter().any(|i| i.nothing_picked);
         let names = if s.inserts.is_empty() {
             "none".to_string()
@@ -2432,7 +2438,7 @@ impl MixerView {
         };
         cx.text(
             FontId::Sans,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             bottom,
             Align::Left,
             if unpicked {
@@ -2464,7 +2470,7 @@ impl MixerView {
         let inner = r.inset_xy(8, 3);
         let h = inner.h / 3;
         let line = |i: i32| Rect::new(inner.x, inner.y + i * h, inner.w, h);
-        let size = t.size_small - 3.0;
+        let size = SIZE_FLOOR;
         match s.sends {
             None => {
                 cx.text(
@@ -2567,7 +2573,7 @@ impl MixerView {
         };
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             g.title,
             Align::Left,
             t.text_dim,
@@ -2585,7 +2591,7 @@ impl MixerView {
             Some(p) => {
                 cx.text(
                     FontId::Sans,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     g.title,
                     Align::Right,
                     t.text_dim,
@@ -2597,7 +2603,7 @@ impl MixerView {
         let (name, cells) = row_cells(g.numbers);
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             name,
             Align::Left,
             t.text_faint,
@@ -2606,7 +2612,7 @@ impl MixerView {
         for (k, c) in cells.iter().enumerate() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 *c,
                 Align::Center,
                 t.text_faint,
@@ -2639,14 +2645,14 @@ impl MixerView {
         };
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             g.title,
             Align::Left,
             t.text_dim,
             &title,
         );
         let head = crate::sends_look::row_parts(g.numbers, FX_NAME_W);
-        let small = t.size_small - 2.0;
+        let small = SIZE_FLOOR;
         cx.text(
             FontId::Sans,
             small,
@@ -2721,7 +2727,7 @@ impl MixerView {
             .fill_round_rect(Rect::new(px - 2, p.y + 7, 4, p.h - 14), 2, ink);
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             p.inset_xy(8, 0),
             Align::Left,
             t.text_dim,
@@ -2739,7 +2745,7 @@ impl MixerView {
                 );
                 cx.text(
                     FontId::Bold,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     r.pre[k],
                     Align::Center,
                     if pre {
@@ -2770,7 +2776,7 @@ impl MixerView {
                 };
                 cx.text(
                     if on { FontId::Bold } else { FontId::Sans },
-                    t.size_small - 1.0,
+                    SIZE_FLOOR,
                     bar.inset_xy(8, 0),
                     Align::Right,
                     if on { ink } else { t.faded(t.text, t.raised) },
@@ -2786,7 +2792,7 @@ impl MixerView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 all,
                 Align::Center,
                 t.text_faint,
@@ -2892,7 +2898,9 @@ impl MixerView {
                 let second = match (&ins.key, ins.on) {
                     (_, false) => Some("Off".to_string()),
                     (Some(k), true) => Some(format!("SC from {k}")),
-                    (None, true) if ins.nothing_picked => Some("Nothing picked".to_string()),
+                    // What a tap on it does, in red: the chain's "Nothing
+                    // picked" is wider than the slot at the size floor.
+                    (None, true) if ins.nothing_picked => Some("Pick a track".to_string()),
                     (None, true) => None,
                 };
                 let warn = ins.on && ins.nothing_picked;
@@ -2902,7 +2910,7 @@ impl MixerView {
                 };
                 cx.text(
                     FontId::Bold,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     a,
                     Align::Left,
                     t.button_ink(ins.on),
@@ -2911,7 +2919,7 @@ impl MixerView {
                 if let Some(line) = second {
                     cx.text(
                         if warn { FontId::Bold } else { FontId::Sans },
-                        t.size_small - 4.0,
+                        SIZE_FLOOR,
                         Rect::new(b.x, b.y, c.w - 16, b.h),
                         Align::Left,
                         if warn { t.bad } else { t.text_dim },
@@ -2958,7 +2966,7 @@ impl MixerView {
         };
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             g.title,
             Align::Left,
             t.text_dim,
@@ -2975,7 +2983,7 @@ impl MixerView {
             Some(p) => {
                 cx.text(
                     FontId::Sans,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     g.title,
                     Align::Right,
                     t.text_dim,
@@ -2986,7 +2994,7 @@ impl MixerView {
         }
         let (name, graph, summary) = eq_look::row_parts(g.numbers, FX_NAME_W);
         let faint = |cx: &mut PaintCx, r: Rect, a: Align, s: &str| {
-            cx.text(FontId::Sans, t.size_small - 2.0, r, a, t.text_faint, s);
+            cx.text(FontId::Sans, SIZE_FLOOR, r, a, t.text_faint, s);
         };
         faint(cx, name, Align::Left, "Strip");
         for (hz, label) in [
@@ -3034,29 +3042,15 @@ impl MixerView {
                 )
             };
             let bw = 76;
-            let nw = cx.measure(FontId::Sans, t.size_small - 3.0, &note);
+            let nw = cx.measure(FontId::Sans, SIZE_FLOOR, &note);
             let x0 = graph.x + (graph.w - bw - 10 - nw) / 2;
             if !full {
                 let b = Rect::new(x0, graph.y + (graph.h - 32) / 2, bw, 32);
                 cx.canvas.fill_round_rect(b, t.round(8), t.raised);
-                cx.text(
-                    FontId::Bold,
-                    t.size_small - 2.0,
-                    b,
-                    Align::Center,
-                    t.text,
-                    "+ EQ",
-                );
+                cx.text(FontId::Bold, SIZE_FLOOR, b, Align::Center, t.text, "+ EQ");
             }
             let nr = Rect::new(x0 + bw + 10, graph.y, nw + 4, graph.h);
-            cx.text(
-                FontId::Sans,
-                t.size_small - 3.0,
-                nr,
-                Align::Left,
-                t.text_dim,
-                &note,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, nr, Align::Left, t.text_dim, &note);
             return;
         };
         let ins = &s.inserts[slot];
@@ -3124,7 +3118,7 @@ impl MixerView {
         let (top, bottom) = summary.inset_xy(0, 6).take_top(20);
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             top,
             Align::Left,
             if on { t.text } else { t.text_dim },
@@ -3132,7 +3126,7 @@ impl MixerView {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             bottom,
             Align::Left,
             t.text_dim,
@@ -3186,7 +3180,7 @@ impl MixerView {
         };
         cx.text(
             FontId::Sans,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             bottom,
             Align::Left,
             if s.take.is_some() || s.frozen {
@@ -3213,7 +3207,7 @@ impl MixerView {
         if short {
             cx.text(
                 FontId::Bold,
-                t.size_small - 3.0,
+                SIZE_FLOOR,
                 row(0),
                 Align::Left,
                 t.text_dim,
@@ -3222,7 +3216,7 @@ impl MixerView {
         } else {
             cx.text(
                 FontId::Bold,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 row(0),
                 Align::Left,
                 t.text_dim,
@@ -3237,7 +3231,7 @@ impl MixerView {
                 &sf.mode,
             );
         }
-        let size = t.size_small - if short { 3.0 } else { 1.0 };
+        let size = SIZE_FLOOR;
         cx.text(
             FontId::Sans,
             size,
@@ -3265,8 +3259,8 @@ impl MixerView {
             let c = if db == 0.0 { t.text_dim } else { t.text_faint };
             cx.text(
                 FontId::Sans,
-                t.size_small - 4.0,
-                Rect::new(scale.x, y - 6, scale.w - 4, 12),
+                SIZE_FLOOR,
+                Rect::new(scale.x, y - 7, scale.w - 4, 14),
                 Align::Right,
                 c,
                 label,
@@ -3461,17 +3455,10 @@ impl MixerView {
                 ),
                 None => ("Frozen", format!("FX {}", s.inserts.len()), None),
             };
-            cx.text(
-                FontId::Bold,
-                t.size_small - 2.0,
-                top,
-                Align::Left,
-                t.accent,
-                words,
-            );
+            cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Left, t.accent, words);
             cx.text(
                 FontId::Sans,
-                t.size_small - 3.0,
+                SIZE_FLOOR,
                 rest.take_top(15).0,
                 Align::Left,
                 t.text_dim,

@@ -198,6 +198,26 @@ impl Face {
     }
 }
 
+/// One line of text as drawn, kept while [`Fonts::log_text`] is on: what
+/// the checks read to know how big a screen's words are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    /// The face asked for (before a theme's swaps) and the size.
+    pub font: FontId,
+    pub px: f32,
+    /// Where the line was drawn: the width of the text as shown, from its
+    /// capitals' top to its baseline (turned lines: across and along),
+    /// cut to what the clip let through.
+    pub rect: Rect,
+    pub color: Color,
+    /// The text as shown (cut with "…" if it didn't fit).
+    pub text: String,
+    /// The drawing code that asked for it: the caller of
+    /// [`crate::PaintCx::text`] (or of [`Fonts::draw_in`] when called
+    /// directly), so a check can say where to look.
+    pub at: &'static std::panic::Location<'static>,
+}
+
 /// The three faces. A clone shares their parsed fonts (see [`Face`]).
 #[derive(Clone)]
 pub struct Fonts {
@@ -207,6 +227,8 @@ pub struct Fonts {
     /// The face drawn for each role: a theme can swap them (a console theme
     /// draws everything in mono) without any widget changing.
     roles: [FontId; 3],
+    /// The lines drawn since [`Fonts::log_text`] turned the log on.
+    log: Option<Vec<Drawn>>,
 }
 
 impl Fonts {
@@ -217,6 +239,7 @@ impl Fonts {
             bold: Face::from_bytes(INTER_SEMIBOLD).expect("built-in Inter SemiBold"),
             mono: Face::from_bytes(JETBRAINS_MONO).expect("built-in JetBrains Mono"),
             roles: [FontId::Sans, FontId::Bold, FontId::Mono],
+            log: None,
         }
     }
 
@@ -264,9 +287,54 @@ impl Fonts {
         self.face(id).measure(px, text)
     }
 
+    /// `text` in lines no wider than `w` at `px` in `id`, broken between
+    /// words (a word wider than `w` alone is a line of its own, cut when
+    /// drawn).
+    pub fn wrap(&mut self, id: FontId, px: f32, text: &str, w: i32) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            match lines.last_mut() {
+                Some(l) if self.measure(id, px, &format!("{l} {word}")) <= w => {
+                    l.push(' ');
+                    l.push_str(word);
+                }
+                _ => lines.push(word.to_string()),
+            }
+        }
+        lines
+    }
+
+    /// Keep every line drawn from now on (`on`), or stop and forget them.
+    /// Off, as it starts, drawing costs nothing more.
+    pub fn log_text(&mut self, on: bool) {
+        self.log = on.then(Vec::new);
+    }
+
+    /// The lines drawn since the log was turned on or last taken.
+    pub fn take_text(&mut self) -> Vec<Drawn> {
+        self.log.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    #[track_caller]
+    fn note(&mut self, font: FontId, px: f32, rect: Rect, color: Color, text: &str) {
+        if let Some(log) = self.log.as_mut() {
+            if !rect.is_empty() && !text.trim().is_empty() {
+                log.push(Drawn {
+                    font,
+                    px,
+                    rect,
+                    color,
+                    text: text.to_string(),
+                    at: std::panic::Location::caller(),
+                });
+            }
+        }
+    }
+
     /// One line of text in `r`: centred vertically on its capital letters,
     /// aligned as asked, cut with "…" if it does not fit. Returns the width drawn.
     #[allow(clippy::too_many_arguments)]
+    #[track_caller]
     pub fn draw_in(
         &mut self,
         canvas: &mut dyn Canvas,
@@ -297,6 +365,8 @@ impl Fonts {
         canvas.set_clip(clip);
         face.draw(canvas, px, x, baseline, color, &shown);
         canvas.set_clip(old);
+        let line = Rect::new(x, baseline - cap, w, cap).intersect(clip);
+        self.note(id, px, line, color, &shown);
         w
     }
     /// One line of text turned a quarter clockwise in the tall `r`,
@@ -304,6 +374,7 @@ impl Fonts {
     /// along it as asked (Left is its top), cut with "…" if it does not
     /// fit. Returns the length drawn.
     #[allow(clippy::too_many_arguments)]
+    #[track_caller]
     pub fn draw_down_in(
         &mut self,
         canvas: &mut dyn Canvas,
@@ -334,6 +405,8 @@ impl Fonts {
         canvas.set_clip(clip);
         face.draw_down(canvas, px, baseline, y, color, &shown);
         canvas.set_clip(old);
+        let line = Rect::new(baseline, y, cap, len).intersect(clip);
+        self.note(id, px, line, color, &shown);
         len
     }
 }
@@ -369,6 +442,17 @@ mod tests {
             copy.measure(FontId::Bold, 20.0, "Kit"),
             f.measure(FontId::Bold, 20.0, "Kit")
         );
+    }
+
+    #[test]
+    fn text_wraps_between_words() {
+        let mut f = Fonts::embedded();
+        let w = f.measure(FontId::Sans, 14.0, "Notes under a");
+        let lines = f.wrap(FontId::Sans, 14.0, "Notes under a changed chord move", w);
+        assert_eq!(lines[0], "Notes under a");
+        assert!(lines.len() >= 2);
+        assert!(lines.iter().all(|l| f.measure(FontId::Sans, 14.0, l) <= w));
+        assert!(f.wrap(FontId::Sans, 14.0, "  ", 100).is_empty());
     }
 
     #[test]

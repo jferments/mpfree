@@ -491,7 +491,7 @@ impl LooperPage {
                 ch.sub.push_str(" \u{b7} muted");
             }
             ch.length.clear();
-            ch.track = format!("{}'S TRACK", p.track_name.to_uppercase());
+            ch.track = format!("{}'s track", p.track_name);
             ch.track_mute = p.mute;
             ch.track_solo = p.solo;
         } else if ch.state == RingState::Empty && self.place(n).is_none() {
@@ -1261,12 +1261,10 @@ impl LooperPage {
                                     let left = left.max(1);
                                     (
                                         left.to_string(),
-                                        if left == 1 {
-                                            "beat to REC"
-                                        } else {
-                                            "beats to REC"
-                                        }
-                                        .to_string(),
+                                        // The beats left: "to REC" under
+                                        // the number, the width the ring
+                                        // has at the size floor.
+                                        "to REC".to_string(),
                                     )
                                 } else {
                                     (
@@ -2872,7 +2870,7 @@ mod tests {
         let (head, ch) = deck(&ui);
         assert_eq!(ch[1].name, "Vocal \u{b7} row 3");
         assert_eq!(ch[1].sub, "Vox loop \u{b7} muted");
-        assert_eq!(ch[1].track, "VOCAL'S TRACK");
+        assert_eq!(ch[1].track, "Vocal's track");
         assert!(ch[1].track_mute && !ch[1].track_solo);
         assert!(ch[1].length.is_empty());
         // Loop 1 is in no cell: its card as before. A free slot says how
@@ -3495,11 +3493,11 @@ mod tests {
         // In the last bar: the beats left.
         assert_eq!(
             at(&mut page, &mut ui, 12 * 4 * 960 + 10),
-            ("4".to_string(), "beats to REC".to_string())
+            ("4".to_string(), "to REC".to_string())
         );
         assert_eq!(
             at(&mut page, &mut ui, 12 * 4 * 960 + 3 * 960 + 10),
-            ("1".to_string(), "beat to REC".to_string())
+            ("1".to_string(), "to REC".to_string())
         );
     }
 

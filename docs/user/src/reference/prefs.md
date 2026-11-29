@@ -57,7 +57,7 @@ The theme, MPFree's colours and the style of its panels, and how the pads light.
 
 ### Themes
 
-Each theme is a tile that shows the Play page in its colours: **Default**, **Slate** (mid blue-grey, between Default and Light), **Light**, **Console**, **Synthwave**, **Spaceship** and **AbleTown** (mid greys with an orange highlight), then any themes of your own ([Making your own theme](making-a-theme.md)). The theme in use has an outline and a check.
+Each theme is a tile that shows the Play page in its colours: **Default**, **Slate** (mid blue-grey, between Default and Light), **Light**, **Console**, **Synthwave**, **Spaceship**, **AbleTown** (mid greys with an orange highlight) and **Stage** (black, white words and a yellow highlight, for playing under strong or coloured light), then any themes of your own ([Making your own theme](making-a-theme.md)). The theme in use has an outline and a check.
 
 Tap another theme to try it, or turn the data wheel. The screen changes at once. The **In use** card at the bottom then asks **Keep Console?** (or whichever you tried) for 15 seconds: tap **Keep**, or push the data wheel, to keep it. Do nothing, tap **Go back**, pick another tab or close Prefs, and the theme you had comes back.
 

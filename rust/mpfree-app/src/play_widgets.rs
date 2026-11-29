@@ -19,6 +19,7 @@ use crate::play_page::{SynthPads, LAYOUT_SWITCH, LOCKED};
 use mpfree_arp::scale::pads::PadLayout;
 use mpfree_seq::Cond;
 use mpfree_ui::draw::{self, card, card_head, dot, pill, speaker_on};
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::touch::{Class, Commit, Consequence, Context, Movement, Timing};
 use mpfree_ui::widgets::{Pad, PadGrid};
 use mpfree_ui::{
@@ -316,7 +317,7 @@ pub fn paint_pill(cx: &mut PaintCx, p: Rect, pill: ArmPill) {
     }
     cx.text(
         FontId::Bold,
-        13.0,
+        SIZE_FLOOR,
         Rect::new(p.x + 28, p.y, p.w - 32, p.h),
         Align::Left,
         ink,
@@ -371,7 +372,7 @@ pub fn paint_rec_chip(cx: &mut PaintCx, r: Rect, c: &RecChip) {
     let half = r.h / 2;
     cx.text(
         FontId::Bold,
-        12.0,
+        SIZE_FLOOR,
         Rect::new(x, r.y + 4, r.right() - 10 - x, half - 2),
         Align::Left,
         head_ink,
@@ -398,7 +399,7 @@ fn paint_pads_play(cx: &mut PaintCx, r: Rect, p: &PadsPlay) {
     let half = r.h / 2;
     cx.text(
         FontId::Bold,
-        11.0,
+        SIZE_FLOOR,
         Rect::new(r.x + 12, r.y + 4, r.w - 22, half - 2),
         Align::Left,
         t.text_dim,
@@ -659,7 +660,7 @@ impl Widget for PlayTransport {
         );
         let bpm_word = cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(x + bw + 6, inner.y + 6, 40, inner.h),
             Align::Left,
             t.text_dim,
@@ -907,7 +908,7 @@ impl MiniPads {
                 let ir = cr.inset_xy(7, 0);
                 cx.text(
                     FontId::Bold,
-                    10.5,
+                    SIZE_FLOOR,
                     ir.take_top(h / 2).0.take_top(4).1,
                     Align::Left,
                     t.text_faint,
@@ -944,7 +945,7 @@ impl MiniPads {
             let (a, b) = ir.take_top(h / 2);
             cx.text(
                 FontId::Bold,
-                10.5,
+                SIZE_FLOOR,
                 a.take_top(4).1,
                 Align::Left,
                 ink.with_alpha(150),
@@ -952,14 +953,14 @@ impl MiniPads {
             );
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 b.take_bottom(h / 2 - 2).0,
                 Align::Left,
                 ink,
                 &pad.label,
             );
         } else {
-            cx.text(FontId::Sans, 12.0, ir, Align::Left, ink, &pad.label);
+            cx.text(FontId::Sans, SIZE_FLOOR, ir, Align::Left, ink, &pad.label);
         }
         // Its hit waits for the launch line: outlined as a cued clip is.
         if self.waiting & (1 << i) != 0 {
@@ -1033,7 +1034,7 @@ impl Widget for MiniPads {
                     };
                     cx.text(
                         if lit { FontId::Bold } else { FontId::Sans },
-                        12.5,
+                        SIZE_FLOOR,
                         *half,
                         Align::Center,
                         ink,
@@ -1767,7 +1768,7 @@ const LANE_MAX_H: i32 = 44;
 /// fit).
 pub const PLAY_ROWS: usize = 6;
 const LANE_GAP: i32 = 5;
-const NAMES_W: i32 = 132;
+const NAMES_W: i32 = 152;
 
 /// Where a pattern's parts sit in its rectangle.
 struct GridGeom {
@@ -2417,7 +2418,14 @@ impl StepGrid {
         } else {
             let (name_r, sub_r) = text_r.take_top(16);
             cx.text(FontId::Bold, 14.0, name_r, Align::Left, t.text, &b.track);
-            cx.text(FontId::Sans, 10.0, sub_r, Align::Left, t.text_dim, &b.sub);
+            cx.text(
+                FontId::Sans,
+                SIZE_FLOOR,
+                sub_r,
+                Align::Left,
+                t.text_dim,
+                &b.sub,
+            );
         }
         // The banks: A to H, the one shown lit.
         for (i, br) in l.banks.iter().enumerate() {
@@ -2469,7 +2477,7 @@ impl StepGrid {
             (t.raised, t.text)
         };
         cx.canvas.fill_round_rect(f, t.round(8), fill);
-        cx.text(FontId::Bold, 13.0, f, Align::Center, ink, "Follow");
+        cx.text(FontId::Bold, SIZE_FLOOR, f, Align::Center, ink, "Follow");
     }
 
     /// The lanes shown on a page this tall (for the app's tests).
@@ -2557,7 +2565,7 @@ fn paint_cell(
             t.readable(c.mix(t.text, 0.15), base)
         };
         cx.canvas.stroke_round_rect(sr, 5, 2, ink);
-        cx.text(FontId::Bold, 12.0, sr, Align::Center, ink, "off");
+        cx.text(FontId::Bold, SIZE_FLOOR, sr, Align::Center, ink, "off");
         for k in 0..i32::from(m.locks.min(3)) {
             let dx = sr.right() - 8 - k * 9;
             dot(cx, dx, sr.y + 8, 4, LOCKED);
@@ -2571,6 +2579,10 @@ fn paint_cell(
             t.raised.mix(t.surface, 0.45)
         };
         cx.canvas.fill_round_rect(sr, 5, base);
+        // An edge so the empty step stands out 3:1 from the panel
+        // (touch A9, control edges).
+        cx.canvas
+            .stroke_round_rect(sr, 5, 1, t.role(Role::ControlEdge));
         if m.held_over {
             let bar = Rect::new(sr.x - 4, sr.y + sr.h / 2 - 3, sr.w * 2 / 3 + 4, 6);
             cx.canvas.fill_rect(bar, tint(0.55));
@@ -2586,6 +2598,11 @@ fn paint_cell(
             // Across the gap into the next step.
             let bar = Rect::new(sr.right() - 2, sr.y + sr.h / 2 - 3, 16, 6);
             cx.canvas.fill_rect(bar, tint(0.9));
+        }
+        // A pale lane colour on a light theme: an edge, so the step
+        // still stands out 3:1 from the panel.
+        if let Some(edge) = t.edge_for(tint(0.9)) {
+            cx.canvas.stroke_round_rect(sr, 5, 1, edge);
         }
     }
     if v > 0 && m.chance > 0 && m.chance < 100 {
@@ -2618,10 +2635,15 @@ fn paint_cell(
     };
     let mut x = sr.x + 4;
     if !label.is_empty() {
-        let w = (label.len() as i32 * 7 + 6).min(sr.w - 8);
-        let chip = Rect::new(x, sr.y + 3, w, 14);
+        // The words at the size floor where the step has room for them;
+        // in a narrow step only the chip, the mark that there is one.
+        let tw = cx.measure(FontId::Bold, SIZE_FLOOR, &label) + 6;
+        let w = if tw <= sr.w - 8 { tw } else { 10 };
+        let chip = Rect::new(x, sr.y + 3, w, if w == tw { 16 } else { 10 });
         cx.canvas.fill_round_rect(chip, 3, chip_fill);
-        cx.text(FontId::Bold, 10.0, chip, Align::Center, ink, &label);
+        if w == tw {
+            cx.text(FontId::Bold, SIZE_FLOOR, chip, Align::Center, ink, &label);
+        }
         x += w + 3;
     }
     if v > 0 && m.ratchet > 1 {
@@ -2695,15 +2717,24 @@ fn paint_lock_lane(
         .fill_rect(Rect::new(nr.x + 9, nr.y + 15, 8, 2), ink);
     let text = Rect::new(nr.x + 22, nr.y + 2, nr.w - 26, nr.h - 4);
     let (top, bottom) = text.take_top(text.h * 11 / 20);
-    cx.text(FontId::Bold, 13.0, top, Align::Left, ink, &lane.name);
+    cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Left, ink, &lane.name);
     if lk.moved {
         // The mod matrix moves its control (an LFO): a pink ~ after it.
-        let w = cx.measure(FontId::Bold, 13.0, &lane.name).min(top.w - 16);
+        let w = cx
+            .measure(FontId::Bold, SIZE_FLOOR, &lane.name)
+            .min(top.w - 16);
         let mark = Rect::new(top.x + w + 5, top.y, 16, top.h);
         let moved = t.readable(MOVED, t.surface);
         cx.text(FontId::Bold, 16.0, mark, Align::Left, moved, "~");
     }
-    cx.text(FontId::Sans, 10.0, bottom, Align::Left, t.text_dim, &lk.sub);
+    cx.text(
+        FontId::Sans,
+        SIZE_FLOOR,
+        bottom,
+        Align::Left,
+        t.text_dim,
+        &lk.sub,
+    );
     // The ×: the lane comes off, its locks too. Continue's has none: it
     // is turned off or taken out in Notes.
     if !lk.continues {
@@ -2724,6 +2755,8 @@ fn paint_lock_lane(
             base
         };
         cx.canvas.fill_round_rect(sr, 5, base);
+        cx.canvas
+            .stroke_round_rect(sr, 5, 1, t.role(Role::ControlEdge));
         let Some((pos, text)) = lk.cells.get(s).cloned().flatten() else {
             continue;
         };
@@ -2738,14 +2771,14 @@ fn paint_lock_lane(
             continue;
         }
         // The value over it: only the number when the unit doesn't fit.
-        let shown = if cx.measure(FontId::Bold, 10.0, &text) <= sr.w - 4 {
+        let shown = if cx.measure(FontId::Bold, SIZE_FLOOR, &text) <= sr.w - 4 {
             text.as_str()
         } else {
             text.split(' ').next().unwrap_or_default()
         };
         cx.text(
             FontId::Bold,
-            10.0,
+            SIZE_FLOOR,
             Rect::new(sr.x, sr.y + 2, sr.w, 13),
             Align::Center,
             t.readable(t.role(Role::Highlight), base),
@@ -2757,7 +2790,14 @@ fn paint_lock_lane(
         let last = g.cell(k, steps.clamp(1, 16) - 1);
         let first = g.cell(k, 0);
         let across = Rect::new(first.x + 8, first.y, last.right() - first.x - 16, first.h);
-        cx.text(FontId::Sans, 13.0, across, Align::Left, t.text_dim, why);
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            across,
+            Align::Left,
+            t.text_dim,
+            why,
+        );
     }
 }
 
@@ -2788,8 +2828,22 @@ fn paint_value_lane(
         .fill_rect(Rect::new(nr.x + 9, nr.y + 15, 8, 2), t.text_dim);
     let text = Rect::new(nr.x + 22, nr.y + 2, nr.w - 26, nr.h - 4);
     let (top, bottom) = text.take_top(text.h * 11 / 20);
-    cx.text(FontId::Bold, 13.0, top, Align::Left, t.text, &lane.name);
-    cx.text(FontId::Sans, 10.0, bottom, Align::Left, t.text_dim, &lk.sub);
+    cx.text(
+        FontId::Bold,
+        SIZE_FLOOR,
+        top,
+        Align::Left,
+        t.text,
+        &lane.name,
+    );
+    cx.text(
+        FontId::Sans,
+        SIZE_FLOOR,
+        bottom,
+        Align::Left,
+        t.text_dim,
+        &lk.sub,
+    );
     // The ×: the lane comes off; the steps keep their values.
     cx.canvas.fill_round_rect(mb, 6, t.raised);
     cx.canvas.stroke_round_rect(mb, 6, 1, t.outline);
@@ -2807,6 +2861,8 @@ fn paint_value_lane(
             base
         };
         cx.canvas.fill_round_rect(sr, 5, base);
+        cx.canvas
+            .stroke_round_rect(sr, 5, 1, t.role(Role::ControlEdge));
     }
 }
 
@@ -2826,7 +2882,7 @@ fn paint_rows(cx: &mut PaintCx, open: &LaneRows, rg: &RowsGeom) {
         .stroke_round_rect(rg.panel, t.radius, 1, t.outline);
     cx.text(
         FontId::Bold,
-        t.size_small - 1.0,
+        SIZE_FLOOR,
         rg.title,
         Align::Left,
         t.text_dim,
@@ -2863,7 +2919,7 @@ fn paint_rows(cx: &mut PaintCx, open: &LaneRows, rg: &RowsGeom) {
             .fill_rect(Rect::new(mid, track.y - 3, 1, track.h + 6), t.text_dim);
         cx.text(
             FontId::Mono,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(track.x, track.bottom() + 1, track.w, 14),
             Align::Center,
             t.text_dim,
@@ -3024,9 +3080,23 @@ impl Widget for StepGrid {
                 } else {
                     (Rect::new(inner.right(), inner.y, 0, 0), inner)
                 };
-                cx.text(FontId::Sans, 15.0, name_r, Align::Left, t.text, &lane.name);
+                cx.text(
+                    FontId::Sans,
+                    15.0,
+                    name_r,
+                    Align::Left,
+                    t.readable(t.text, fill),
+                    &lane.name,
+                );
                 if lane.root {
-                    cx.text(FontId::Sans, 11.0, tag, Align::Right, t.text_dim, "root");
+                    cx.text(
+                        FontId::Sans,
+                        SIZE_FLOOR,
+                        tag,
+                        Align::Right,
+                        t.readable(t.text_dim, fill),
+                        "root",
+                    );
                 }
             } else if lane.empty {
                 // A pad with no sound keeps its row: dashed, "empty".
@@ -3043,7 +3113,7 @@ impl Widget for StepGrid {
                 if let Some(label) = &lane.label {
                     cx.text(
                         FontId::Bold,
-                        12.0,
+                        SIZE_FLOOR,
                         box_r.inset_xy(12, 0),
                         Align::Right,
                         t.text_faint,
@@ -3058,7 +3128,14 @@ impl Widget for StepGrid {
                 let nr = match &lane.label {
                     Some(label) => {
                         let (tag, rest) = nr.take_right(40);
-                        cx.text(FontId::Bold, 12.0, tag, Align::Right, t.text_dim, label);
+                        cx.text(
+                            FontId::Bold,
+                            SIZE_FLOOR,
+                            tag,
+                            Align::Right,
+                            t.text_dim,
+                            label,
+                        );
                         rest
                     }
                     None => nr,
@@ -3073,7 +3150,7 @@ impl Widget for StepGrid {
                 let name_r = match caption {
                     Some((caption, ink)) => {
                         let (top, bottom) = nr.take_left(18).1.take_top(g.rh * 3 / 5);
-                        cx.text(FontId::Bold, 10.0, bottom, Align::Left, ink, caption);
+                        cx.text(FontId::Bold, SIZE_FLOOR, bottom, Align::Left, ink, caption);
                         top
                     }
                     None => nr.take_left(18).1,
@@ -3106,8 +3183,14 @@ impl Widget for StepGrid {
                     .and_then(|c| c.new_from)
                     .is_some_and(|n| s >= n);
                 if new && v > 0 {
-                    // A new bar's step: faint until Done.
-                    cx.canvas.fill_round_rect(sr, 5, t.surface.with_alpha(120));
+                    // A new bar's step: faint until Done, with an edge where
+                    // it no longer stands out 3:1 (touch A9).
+                    let wash = t.surface.with_alpha(120);
+                    cx.canvas.fill_round_rect(sr, 5, wash);
+                    let bar = mpfree_ui::roles::over(wash, t.raised.mix(c, 0.9));
+                    if let Some(edge) = t.edge_for(bar) {
+                        cx.canvas.stroke_round_rect(sr, 5, 1, edge);
+                    }
                 }
                 if self.selected == Some((lane.pad, s)) || self.held.contains(&(lane.pad, s)) {
                     cx.canvas.stroke_round_rect(sr.inset(-3), 7, 2, t.text);
@@ -3865,7 +3948,7 @@ impl Widget for StepInspector {
         );
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             hint_r,
             Align::Right,
             t.text_faint,
@@ -3924,12 +4007,19 @@ impl Widget for StepInspector {
                 cx.canvas.stroke_round_rect(c, t.round(8), 2, t.accent);
             }
             let (top, bottom) = c.inset_xy(12, 6).take_top(20);
-            cx.text(FontId::Sans, 13.0, top, Align::Left, t.text_dim, name);
+            cx.text(FontId::Sans, SIZE_FLOOR, top, Align::Left, t.text_dim, name);
             cx.text(FontId::Bold, 20.0, bottom, Align::Left, t.text, value);
             if k == crate::play_page::INSPECT_JOIN_CHIP {
                 // A tap steps it: a small › at its top right says so.
                 let mark = Rect::new(c.right() - 26, c.y + 4, 20, 18);
-                cx.text(FontId::Bold, 13.0, mark, Align::Center, t.text_dim, "›");
+                cx.text(
+                    FontId::Bold,
+                    SIZE_FLOOR,
+                    mark,
+                    Align::Center,
+                    t.text_dim,
+                    "›",
+                );
             }
             if k == crate::play_page::INSPECT_RATCHET_CHIP {
                 paint_hits(cx, c, &i.hits);
@@ -3957,7 +4047,7 @@ impl Widget for StepInspector {
         // The locks: a pill each with its ×, then how to add one.
         cx.text(
             FontId::Bold,
-            11.0,
+            SIZE_FLOOR,
             g.label,
             Align::Left,
             t.text_dim,
@@ -4228,7 +4318,7 @@ impl Widget for Throws {
                 );
                 cx.text(
                     FontId::Sans,
-                    12.0,
+                    SIZE_FLOOR,
                     b.take_bottom(h / 2 - 4).0.take_top(h / 2 - 12).0,
                     Align::Left,
                     sub_ink,
@@ -4246,7 +4336,7 @@ impl Widget for Throws {
                 );
                 cx.text(
                     FontId::Sans,
-                    11.5,
+                    SIZE_FLOOR,
                     b.take_top(h / 2 - 9).0,
                     Align::Left,
                     sub_ink,
@@ -4446,7 +4536,7 @@ impl Widget for XyPad {
             // What it plays, written in the corner: not a control.
             cx.text(
                 FontId::Bold,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(pad.x + 10, pad.y + 4, pad.w - 20, 18),
                 Align::Left,
                 t.text_faint,
@@ -4498,7 +4588,7 @@ impl Widget for XyPad {
         dot(cx, px, py, 12 * k, body_c);
         cx.text(
             FontId::Sans,
-            11.5,
+            SIZE_FLOOR,
             axis,
             Align::Left,
             t.text_faint,
@@ -4506,14 +4596,14 @@ impl Widget for XyPad {
         );
         cx.text(
             FontId::Sans,
-            11.5,
+            SIZE_FLOOR,
             axis,
             Align::Right,
             t.text_faint,
             &self.y_axis,
         );
         if !self.label.is_empty() {
-            let lw = cx.measure(FontId::Bold, 12.0, &self.label) + 4;
+            let lw = cx.measure(FontId::Bold, SIZE_FLOOR, &self.label) + 4;
             // Beside the knob on the side with more room (the mockups: on
             // its left once past the middle).
             let gap = ring + 4;
@@ -4532,7 +4622,7 @@ impl Widget for XyPad {
             let ly = (py - 9).clamp(lo, hi.max(lo));
             cx.text(
                 FontId::Bold,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(lx, ly, lw, 18),
                 Align::Left,
                 if self.on { t.text } else { t.text_dim },
@@ -4709,7 +4799,7 @@ impl Widget for YourTiming {
             let y = grid.y + li as i32 * lh;
             cx.text(
                 FontId::Sans,
-                13.0,
+                SIZE_FLOOR,
                 Rect::new(nm.x, y, nm.w, lh),
                 Align::Left,
                 t.text_dim,
@@ -4760,13 +4850,27 @@ impl YourTiming {
         );
         // The strip has no lanes, so the offsets' magnifying is moot.
         let caption = self.right.split(" · offsets").next().unwrap_or("");
-        cx.text(FontId::Sans, 12.0, b, Align::Left, t.text_faint, caption);
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            b,
+            Align::Left,
+            t.text_faint,
+            caption,
+        );
         let (nums, hist) = rest.take_left(390);
         self.paint_numbers(cx, nums, true);
         self.paint_spread(cx, hist, true);
         if self.lanes.is_empty() && !self.note.is_empty() {
             let note = "Play the pads to see your timing";
-            cx.text(FontId::Sans, 13.0, hist, Align::Center, t.text_dim, note);
+            cx.text(
+                FontId::Sans,
+                SIZE_FLOOR,
+                hist,
+                Align::Center,
+                t.text_dim,
+                note,
+            );
         }
     }
 
@@ -4795,7 +4899,7 @@ impl YourTiming {
         for (i, (k, v, c)) in items.iter().enumerate() {
             let ir = Rect::new(nums.x + i as i32 * iw, nums.y, iw, nums.h);
             let (a, b) = ir.take_top(label_h);
-            cx.text(FontId::Sans, 12.0, a, Align::Left, t.text_faint, k);
+            cx.text(FontId::Sans, SIZE_FLOOR, a, Align::Left, t.text_faint, k);
             cx.text(FontId::Bold, value_px, b.take_top(34).0, Align::Left, *c, v);
         }
     }
@@ -4834,7 +4938,7 @@ impl YourTiming {
         }
         cx.text(
             FontId::Sans,
-            11.0,
+            SIZE_FLOOR,
             axis,
             Align::Left,
             t.text_faint,
@@ -4842,7 +4946,7 @@ impl YourTiming {
         );
         cx.text(
             FontId::Sans,
-            11.0,
+            SIZE_FLOOR,
             axis,
             Align::Center,
             t.text_faint,
@@ -4850,7 +4954,7 @@ impl YourTiming {
         );
         cx.text(
             FontId::Sans,
-            11.0,
+            SIZE_FLOOR,
             axis,
             Align::Right,
             t.text_faint,

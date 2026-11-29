@@ -1096,8 +1096,12 @@ impl MonitorSection {
                 let (lights, clock) = cells(half);
                 for (c, cr) in lights.iter().enumerate() {
                     let lit = mon.lit(port, d, c as u8, now);
-                    cx.canvas
-                        .fill_round_rect(*cr, 4, if lit { lit_ink } else { t.surface });
+                    let fill = if lit { lit_ink } else { t.surface };
+                    cx.canvas.fill_round_rect(*cr, 4, fill);
+                    // A dark light's edge, so it stands out 3:1 (touch A9).
+                    if let Some(edge) = t.edge_for(fill) {
+                        cx.canvas.stroke_round_rect(*cr, 4, 1, edge);
+                    }
                     if mine && self.filter.channel == Some(c as u8) {
                         cx.canvas.stroke_round_rect(*cr, 4, 2, t.text);
                     }

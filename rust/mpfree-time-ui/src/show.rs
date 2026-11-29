@@ -22,6 +22,7 @@
 //! [`NextCard`]'s and [`Pill`]'s constructors, so every state reads the
 //! same wherever it comes from.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::Cell;
 
 use mpfree_ui::{Align, EventKind, FontId, PaintCx, Rect, Target, Theme, Tone, Touch, Widget};
@@ -717,7 +718,7 @@ impl ShowView {
         let head = Rect::new(c.x + 16, c.y + 12, c.w - 32, 22);
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             head,
             Align::Left,
             t.text_dim,
@@ -751,7 +752,7 @@ impl ShowView {
             let line = Rect::new(g.rows.x + 4, g.rows.bottom() - MORE_H, g.rows.w, MORE_H);
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 line,
                 Align::Left,
                 t.text_dim,
@@ -784,7 +785,7 @@ impl ShowView {
         let t = cx.theme.clone();
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             g.title,
             Align::Left,
             t.text_dim,
@@ -810,7 +811,7 @@ impl ShowView {
         cx.canvas.fill_round_rect(g.pill, g.pill.h / 2, fill);
         let room = g.pill.w - 20;
         let mut px = t.size_body;
-        while px > t.size_small - 2.0 && cx.measure(FontId::Bold, px, &self.pill.word) > room {
+        while px > SIZE_FLOOR && cx.measure(FontId::Bold, px, &self.pill.word) > room {
             px -= 1.0;
         }
         cx.text(
@@ -895,7 +896,7 @@ impl ShowView {
         let head = Rect::new(c.x + 16, c.y + 12, w, 20);
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             head,
             Align::Left,
             t.tone(k.label_tone),
@@ -904,7 +905,7 @@ impl ShowView {
         if !k.of.is_empty() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 head,
                 Align::Right,
                 t.text_dim,
@@ -1001,7 +1002,7 @@ impl ShowView {
         };
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             head,
             Align::Left,
             t.text_dim,
@@ -1030,7 +1031,7 @@ impl ShowView {
         let head = Rect::new(c.x + 16, c.y + 10, c.w - 32, 20);
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             head,
             Align::Left,
             t.text_dim,
@@ -1113,7 +1114,7 @@ impl ShowView {
         let head = Rect::new(c.x + 16, c.y + 10, c.w - 32, 20);
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             head,
             Align::Left,
             t.text_dim,
@@ -1191,18 +1192,11 @@ fn paint_song(cx: &mut PaintCx, t: &Theme, row: Rect, k: usize, song: &SetRow) {
         }
         SongMark::Next(state) => {
             let top = Rect::new(right - 110, row.y + 4, 110, 20);
-            let w1 = cx.text(
-                FontId::Bold,
-                t.size_small - 2.0,
-                top,
-                Align::Right,
-                t.warn,
-                "NEXT",
-            );
+            let w1 = cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Right, t.warn, "NEXT");
             let low = Rect::new(right - 110, row.y + 24, 110, 20);
             let w2 = cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 low,
                 Align::Right,
                 t.text_dim,
@@ -1213,7 +1207,7 @@ fn paint_song(cx: &mut PaintCx, t: &Theme, row: Rect, k: usize, song: &SetRow) {
         SongMark::Played => {
             let w = cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(right - 70, row.y, 70, row.h),
                 Align::Right,
                 t.text_dim,
@@ -1279,7 +1273,7 @@ fn paint_part(cx: &mut PaintCx, t: &Theme, tile: Rect, part: &PartTile) {
     );
     cx.text(
         FontId::Sans,
-        t.size_small - 1.0,
+        SIZE_FLOOR,
         Rect::new(tile.x + 10, tile.y + 32, tile.w - 16, 18),
         Align::Left,
         t.text_dim,
@@ -1289,7 +1283,7 @@ fn paint_part(cx: &mut PaintCx, t: &Theme, tile: Rect, part: &PartTile) {
         PartMark::Now { pass, done } => {
             cx.text(
                 FontId::Bold,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(tile.x + 10, tile.y + 50, tile.w - 16, 16),
                 Align::Left,
                 t.good,
@@ -1304,7 +1298,7 @@ fn paint_part(cx: &mut PaintCx, t: &Theme, tile: Rect, part: &PartTile) {
         PartMark::Next => {
             cx.text(
                 FontId::Bold,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(tile.x + 10, tile.y + 51, tile.w - 16, 16),
                 Align::Left,
                 t.warn,

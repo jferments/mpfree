@@ -28,6 +28,7 @@ use crate::looper_tab::{
     play_icon, DropTo, LayerDrag, LoopAct,
 };
 use mpfree_ui::draw::speaker_on;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Shape, Target, Touch, Widget};
 use std::cell::RefCell;
 use std::f32::consts::PI;
@@ -157,7 +158,7 @@ pub struct Channel {
     /// place ("Vox loop" under "Vocal · row 2"), both small on the name
     /// line; empty for the one-line name.
     pub sub: String,
-    /// Whose M and S these are: "VOCAL'S TRACK" over them, and they show
+    /// Whose M and S these are: "Vocal's track" over them, and they show
     /// the track's mute and solo; empty for the loop's own.
     pub track: String,
     pub track_mute: bool,
@@ -576,7 +577,7 @@ pub(crate) fn paint_ring(cx: &mut PaintCx, b: Rect, ch: &Channel, clearing: Opti
         } else {
             t.text_dim
         };
-        cx.text(FontId::Bold, 11.0, r, Align::Center, ink, small);
+        cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Center, ink, small);
     }
 }
 
@@ -592,8 +593,15 @@ impl LoopDeck {
         } else {
             self.head.gauge.as_str()
         };
-        cx.text(FontId::Bold, 12.0, line, Align::Left, t.text_dim, label);
-        let mut x = line.x + 68.max(cx.measure(FontId::Bold, 12.0, label) + 14);
+        cx.text(
+            FontId::Bold,
+            SIZE_FLOOR,
+            line,
+            Align::Left,
+            t.text_dim,
+            label,
+        );
+        let mut x = line.x + 68.max(cx.measure(FontId::Bold, SIZE_FLOOR, label) + 14);
         if let Some((beat, beats)) = self.head.beat {
             for b in 0..beats.min(8) {
                 let c = if b == beat {
@@ -699,7 +707,7 @@ impl LoopDeck {
         );
         cx.text(
             FontId::Bold,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(
                 dot.right() + 8,
                 pill.y,
@@ -727,20 +735,20 @@ impl LoopDeck {
         let (cap, held) = match &self.head.input_next {
             Some(next) => {
                 let both = format!("THIS TAKE · NEXT: {}", next.to_uppercase());
-                let fits = cx.measure(FontId::Bold, 10.5, &both) <= pill.w - 24;
+                let fits = cx.measure(FontId::Bold, SIZE_FLOOR, &both) <= pill.w - 24;
                 (if fits { both } else { "THIS TAKE".to_string() }, true)
             }
             None if self.head.into => ("Records into".to_string(), false),
             None => ("Records from".to_string(), false),
         };
-        let cw = cx.measure(FontId::Sans, 12.0, &cap);
+        let cw = cx.measure(FontId::Sans, SIZE_FLOOR, &cap);
         let one_line = !held && cw + 8 + ww + 10 + meter_w <= pill.w - 16;
         let (mx, word_rect) = if one_line {
             let total = cw + 8 + ww + 10 + meter_w;
             let x0 = pill.x + ((pill.w - total) / 2).max(8);
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(x0, pill.y, cw + 2, pill.h),
                 Align::Left,
                 t.text_dim,
@@ -759,7 +767,7 @@ impl LoopDeck {
             };
             cx.text(
                 FontId::Bold,
-                10.5,
+                SIZE_FLOOR,
                 Rect::new(x0, pill.y + 3, pill.w - 24, 13),
                 Align::Left,
                 if held { t.accent } else { t.text_dim },
@@ -786,11 +794,11 @@ impl LoopDeck {
         }
         // The memory every loop shares, on the right.
         let (text, full) = &self.head.memory;
-        let tw = cx.measure(FontId::Sans, 12.0, text);
+        let tw = cx.measure(FontId::Sans, SIZE_FLOOR, text);
         let right = line.right();
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(right - tw - 2, line.y, tw + 2, line.h),
             Align::Right,
             t.text_dim,
@@ -807,7 +815,7 @@ impl LoopDeck {
         }
         cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(bar.x - 64, line.y, 58, line.h),
             Align::Right,
             t.text_dim,
@@ -847,9 +855,16 @@ impl LoopDeck {
         if !ch.sub.is_empty() {
             // A loop on an audio track: its place, and its name under it.
             let top = Rect::new(p.name.x + 23, p.name.y + 2, p.name.w - 30, 14);
-            cx.text(FontId::Bold, 12.5, top, Align::Left, ink, &ch.name);
+            cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Left, ink, &ch.name);
             let under = Rect::new(p.name.x + 23, p.name.y + 15, p.name.w - 30, 13);
-            cx.text(FontId::Sans, 11.0, under, Align::Left, t.text_dim, &ch.sub);
+            cx.text(
+                FontId::Sans,
+                SIZE_FLOOR,
+                under,
+                Align::Left,
+                t.text_dim,
+                &ch.sub,
+            );
         } else {
             let line = Rect::new(p.name.x + 23, p.name.y + 5, p.name.w - 30, 20);
             cx.text(FontId::Bold, 15.0, line, Align::Left, ink, &ch.name);
@@ -858,7 +873,7 @@ impl LoopDeck {
             let line = Rect::new(p.name.x, p.name.y + 6, p.name.w - 10, 20);
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 line,
                 Align::Right,
                 t.text_dim,
@@ -935,23 +950,23 @@ impl LoopDeck {
                 );
                 cx.text(
                     FontId::Bold,
-                    9.5,
+                    SIZE_FLOOR,
                     cap,
                     Align::Left,
                     t.readable(t.text_dim, b),
                     &ch.track,
                 );
             }
-        } else if cx.measure(FontId::Sans, 12.0, &ch.foot) > 2 * (p.mute.w - 8) {
+        } else if cx.measure(FontId::Sans, SIZE_FLOOR, &ch.foot) > 2 * (p.mute.w - 8) {
             // A long foot ("REC into an empty audio cell fills it"):
             // wrapped, in as many lines as it takes.
-            let lines = wrap_words(cx, &ch.foot, 12.0, p.card.w - 16);
-            let lh = 15;
+            let lines = wrap_words(cx, &ch.foot, SIZE_FLOOR, p.card.w - 16);
+            let lh = 17;
             let top = p.mute.y + (p.mute.h - lh * lines.len() as i32) / 2;
             for (i, line) in lines.iter().enumerate() {
                 cx.text(
                     FontId::Sans,
-                    12.0,
+                    SIZE_FLOOR,
                     Rect::new(p.card.x + 8, top + i as i32 * lh, p.card.w - 16, lh),
                     Align::Center,
                     t.text_dim,
@@ -964,7 +979,7 @@ impl LoopDeck {
             // lines when it doesn't fit on one ("Pads' / instrument").
             let m = p.mute;
             let row = Rect::new(m.x, m.y, p.solo.right() - m.x, m.h);
-            let w = cx.measure(FontId::Sans, 13.0, &ch.foot);
+            let w = cx.measure(FontId::Sans, SIZE_FLOOR, &ch.foot);
             let split = ch
                 .foot
                 .split_once(" · ")
@@ -977,7 +992,7 @@ impl LoopDeck {
                         let y = m.y + half - 17 + i as i32 * 17;
                         cx.text(
                             FontId::Sans,
-                            13.0,
+                            SIZE_FLOOR,
                             Rect::new(m.x, y, m.w, 17),
                             Align::Center,
                             t.text_dim,
@@ -989,7 +1004,7 @@ impl LoopDeck {
                     let x = (m.x + (m.w - w) / 2).clamp(row.x, (row.right() - w).max(row.x));
                     cx.text(
                         FontId::Sans,
-                        13.0,
+                        SIZE_FLOOR,
                         Rect::new(x, m.y, w + 2, m.h),
                         Align::Left,
                         t.text_dim,

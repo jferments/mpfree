@@ -57,7 +57,7 @@ pub struct InsertView {
     /// sidechain (its control on: `mpfree_fx::sidechain::listens`).
     pub key: Option<String>,
     /// Set to listen to a sidechain with no strip picked: it says
-    /// "Nothing picked" in red (layout spec 4a, Effects).
+    /// "Pick a track" in red (layout spec 4a, Effects).
     pub nothing_picked: bool,
     /// Its share of a period while profiling, per cent.
     pub cost_pct: Option<f32>,

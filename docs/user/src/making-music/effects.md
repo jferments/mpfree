@@ -67,7 +67,7 @@ It listens before the other track's fader and mute, so a muted kick still pumps 
 
 If an effect is set to listen and no track is picked (a Ducker just added, or a project whose track is gone), its section says so in red ("Nothing picked: it won't duck") and its row in the chain reads **Nothing picked**, so it never quietly does something else. Adding a Ducker opens the list at once.
 
-The Mix tab's **Effects** look shows the same: **SC from Kick** under an effect that listens to the kick, **Nothing picked** in red, and a tap on that line opens the effect with the list up (see [Every chain at once: Effects](mixing-and-effects.md#every-chain-at-once-effects)).
+The Mix tab's **Effects** look shows the same: **SC from Kick** under an effect that listens to the kick, **Pick a track** in red where none is picked, and a tap on that line opens the effect with the list up (see [Every chain at once: Effects](mixing-and-effects.md#every-chain-at-once-effects)).
 
 ### Choosing an effect
 

@@ -3072,7 +3072,10 @@ mod tests {
             ..PrefsPage::default()
         };
         let ts = p.targets(R);
-        assert_eq!(ts.iter().filter(|t| t.id == "theme").count(), 7);
+        assert_eq!(
+            ts.iter().filter(|t| t.id == "theme").count(),
+            mpfree_ui::theme::BUILTIN.len()
+        );
         for t in ts {
             let (x, y) = t.centre();
             let ev = p.touch(1, Touch::Down, x, y, R);

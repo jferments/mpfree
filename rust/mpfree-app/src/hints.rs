@@ -20,6 +20,7 @@
 //! tabs (`gui.rs`, `play_widgets::News`).
 
 use crate::app::View;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::touch::Class;
 use mpfree_ui::{Align, EventKind, FontId, PaintCx, Rect, Target, Tone, Touch, Widget};
 
@@ -207,11 +208,18 @@ impl Widget for News {
         cx.canvas
             .stroke_round_rect(r, t.round(10), 1, edge.with_alpha(160));
         let close = "tap to close";
-        let close_w = cx.measure(FontId::Sans, 13.0, close);
+        let close_w = cx.measure(FontId::Sans, SIZE_FLOOR, close);
         let (end, words) = r.inset_xy(18, 0).take_right(close_w + 8);
         let ink = t.readable(t.tone(self.tone), t.panel());
         cx.text(FontId::Bold, 16.0, words, Align::Left, ink, &self.text);
-        cx.text(FontId::Sans, 13.0, end, Align::Right, t.text_dim, close);
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            end,
+            Align::Right,
+            t.text_dim,
+            close,
+        );
     }
 
     fn targets(&self, r: Rect) -> Vec<Target> {

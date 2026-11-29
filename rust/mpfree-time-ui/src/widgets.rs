@@ -8,10 +8,11 @@ use crate::chord_strip::{
     chip_rects, paint_picker, paint_strip, picker_geo, picker_hit, strip_hit, ChordStrip,
     PickerGeo, PickerView, StripHit, PICKS, PICK_DISMISS,
 };
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::widgets::Chip;
 use mpfree_ui::{
     Align, Canvas, Class, Color, Commit, Consequence, Context, EventKind, Fingers, FontId,
-    Movement, PaintCx, Rect, Target, Timing, Tone, Touch, Widget,
+    Movement, PaintCx, Rect, Role, Target, Timing, Tone, Touch, Widget,
 };
 use std::cell::RefCell;
 use std::f32::consts::TAU;
@@ -2027,7 +2028,11 @@ impl Widget for ClipGrid {
                 // and under the rows before it a line across the grid.
                 let k = slot / mpfree_seq::SLOTS;
                 let letter = BANK_LETTERS.get(k).copied().unwrap_or("?");
-                let ink = if playing { ink } else { t.accent };
+                let ink = if playing {
+                    ink
+                } else {
+                    t.readable(t.accent, fill)
+                };
                 cx.text(
                     FontId::Bold,
                     t.size_small,
@@ -2126,7 +2131,7 @@ impl Widget for ClipGrid {
             // none, or while a mute waits there), muted or not.
             let mut sound_w = head.w - 16;
             if track.song != SongMark::None {
-                let px = t.size_small - 5.0;
+                let px = SIZE_FLOOR;
                 let w = cx.measure(FontId::Bold, px, SONG_TAG) + 8;
                 let on_sound = two && track.waiting.is_none();
                 let line = if on_sound {
@@ -2166,13 +2171,16 @@ impl Widget for ClipGrid {
                 } else {
                     Rect::new(head.x + 10, head.y + head.h - 16, head.w - 14, 14)
                 };
-                let px = t.size_small - 3.0;
+                let px = SIZE_FLOOR;
                 let w = waiting_fit(w, |s| cx.measure(FontId::Bold, px, s) <= line.w);
                 let ink = t.readable(t.warn, head_fill);
                 cx.text(FontId::Bold, px, line, Align::Left, ink, &w);
             } else if two {
                 let mut sound = Rect::new(head.x + 10, head.y + 22, sound_w, 18);
-                let dim = if track.mute { t.text_faint } else { t.text_dim };
+                let dim = t.readable(
+                    if track.mute { t.text_faint } else { t.text_dim },
+                    head_fill,
+                );
                 if track.audio {
                     // An audio track's mark: a little wave before its
                     // input.
@@ -2185,7 +2193,7 @@ impl Widget for ClipGrid {
                 }
                 cx.text(
                     FontId::Sans,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     sound,
                     Align::Left,
                     dim,
@@ -2193,7 +2201,7 @@ impl Widget for ClipGrid {
                 );
             }
             let ink = if track.mute {
-                t.text_faint
+                t.readable(t.text_faint, head_fill)
             } else {
                 t.readable(base.mix(t.text, 0.25), head_fill)
             };
@@ -2211,8 +2219,9 @@ impl Widget for ClipGrid {
                 };
                 if track.audio && cell.state == CellState::Empty {
                     // An empty audio cell (layout spec 4f): dashed, with
-                    // no +, as nothing is recorded into it here.
-                    dashed_rect(cx, cr, t.outline);
+                    // no +, as nothing is recorded into it here; its dashes
+                    // stand out 3:1 from the panel (touch A9).
+                    dashed_rect(cx, cr, t.role(Role::ControlEdge));
                     continue;
                 }
                 paint_cell(cx, cr, cell, base);
@@ -2860,7 +2869,7 @@ impl Widget for MorphBar {
         };
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(fader.x, fader.y - 2, fader.w, 16),
             Align::Center,
             t.text_dim,
@@ -3007,7 +3016,9 @@ fn mark_inks(t: &mpfree_ui::Theme, cell: &GridCell, base: Color, fill: Color) ->
 fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
     let t = cx.theme.clone();
     if cell.state == CellState::Empty && cell.mark != CellMark::Try {
-        cx.canvas.stroke_round_rect(cr, t.round(10), 1, t.outline);
+        // Its edge stands out 3:1 from the panel (touch A9, control edges).
+        cx.canvas
+            .stroke_round_rect(cr, t.round(10), 1, t.role(Role::ControlEdge));
         cx.text(
             FontId::Sans,
             t.size_title + 3.0,
@@ -3054,14 +3065,7 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
         );
         let (detail, rest) = rest.take_top(20);
         for (r, line) in [(detail, &cell.detail), (rest.take_top(20).0, &cell.foot)] {
-            cx.text(
-                FontId::Sans,
-                t.size_small - 1.0,
-                r,
-                Align::Left,
-                t.text,
-                line,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, r, Align::Left, t.text, line);
         }
         return;
     }
@@ -3107,7 +3111,7 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
         _ if cell.alert == CellAlert::Info => t.readable(t.accent, fill),
         CellState::Queued => t.readable(t.warn, fill),
         CellState::Recording => t.readable(t.bad.mix(t.text, 0.2), fill),
-        _ => t.text_faint,
+        _ => t.readable(t.text_faint, fill),
     };
     let foot_face = if cell.alert == CellAlert::None {
         FontId::Sans
@@ -3124,14 +3128,7 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
             } else {
                 &cell.foot
             };
-            cx.text(
-                foot_face,
-                t.size_small - 1.0,
-                foot,
-                Align::Left,
-                foot_ink,
-                line,
-            );
+            cx.text(foot_face, SIZE_FLOOR, foot, Align::Left, foot_ink, line);
         }
     } else if let Some(wave) = &cell.wave {
         // A loop or an audio clip: its wave in the detail's place, and at
@@ -3145,12 +3142,12 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
             (&cell.foot, foot_ink, foot_face)
         };
         if foot.y >= detail.bottom() - 2 {
-            cx.text(face, t.size_small - 1.0, foot, Align::Left, ink, line);
+            cx.text(face, SIZE_FLOOR, foot, Align::Left, ink, line);
         }
     } else {
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             detail,
             Align::Left,
             detail_ink,
@@ -3159,7 +3156,7 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
         if foot.y >= detail.bottom() - 2 {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 foot,
                 Align::Left,
                 foot_ink,
@@ -3365,7 +3362,14 @@ fn paint_compact(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color, fill:
             };
             let ink = t.readable(ink, fill);
             let face = if said { FontId::Bold } else { FontId::Sans };
-            cx.text(face, t.size_small - 2.0, line, Align::Left, ink, words);
+            // "made at 120" says its tempo as "120 BPM" in a cell too
+            // narrow for it at the size floor, so the number stays.
+            let short = words
+                .strip_prefix("made at ")
+                .filter(|_| cx.measure(face, SIZE_FLOOR, words) > line.w)
+                .map(|n| format!("{n} BPM"));
+            let words = short.as_deref().unwrap_or(words);
+            cx.text(face, SIZE_FLOOR, line, Align::Left, ink, words);
         }
     }
     if ringed {
@@ -3677,6 +3681,73 @@ pub(crate) fn hatch(cx: &mut PaintCx, r: Rect, c: Color) {
 mod tests {
     use super::*;
     use mpfree_ui::{Fonts, SoftCanvas, Theme, Ui};
+
+    /// A clip cell's states, two at a time, as each kind of colour vision
+    /// sees them (touch A9, the state-pair report): no two may read as one
+    /// where normal vision tells them apart, in any built-in theme, at
+    /// Make's height or the compact one: a ring, an outline or a word
+    /// tells each pair apart, not their colours alone.
+    #[test]
+    fn a_clip_cells_states_differ_by_more_than_colour() {
+        use mpfree_ui::vision::{apart, Vision, ALIKE};
+        let states = [
+            ("empty", CellState::Empty, false),
+            ("stopped", CellState::Stopped, false),
+            ("queued", CellState::Queued, false),
+            ("playing", CellState::Playing, false),
+            ("cued", CellState::Playing, true),
+            ("recording", CellState::Recording, false),
+            ("armed", CellState::Armed, false),
+        ];
+        let mut fonts = Fonts::embedded();
+        let mut found = Vec::new();
+        for name in mpfree_ui::theme::BUILTIN {
+            let theme = Theme::builtin(name).unwrap();
+            for h in [72, 48] {
+                let looks: Vec<Vec<u8>> = states
+                    .iter()
+                    .map(|&(_, state, cued)| {
+                        let cell = GridCell {
+                            state,
+                            cued,
+                            name: "Verse".into(),
+                            detail: if cued { "until 7.1" } else { "2 bars" }.into(),
+                            foot: "24 notes".into(),
+                            progress: 0.4,
+                            ..GridCell::default()
+                        };
+                        let mut canvas = SoftCanvas::new(180, h + 20);
+                        let mut styled = mpfree_ui::Styled::new(&mut canvas, &theme);
+                        styled.fill_rect(Rect::new(0, 0, 180, h + 20), theme.panel());
+                        let mut cx = PaintCx {
+                            canvas: &mut styled,
+                            theme: &theme,
+                            fonts: &mut fonts,
+                        };
+                        paint_cell(&mut cx, Rect::new(10, 10, 160, h), &cell, theme.track[0]);
+                        canvas.to_rgb()
+                    })
+                    .collect();
+                for i in 0..states.len() {
+                    for j in i + 1..states.len() {
+                        if apart(&looks[i], &looks[j], None) < ALIKE {
+                            continue;
+                        }
+                        for v in Vision::ALL {
+                            if apart(&looks[i], &looks[j], Some(v)) < ALIKE {
+                                found.push((name, states[i].0, states[j].0, v.name(), h));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "clip states that read as one under a kind of colour vision (theme, \
+             states, vision, cell height): {found:?}"
+        );
+    }
 
     #[test]
     fn a_waiting_line_drops_words_until_it_fits() {

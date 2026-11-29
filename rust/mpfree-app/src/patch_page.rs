@@ -11,6 +11,7 @@
 //! The widgets only draw and turn touches into events; the screen's
 //! [`crate::patch_screen`] fills them in and makes the edits.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::RefCell;
 
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
@@ -189,7 +190,7 @@ pub fn paint_keys_play(cx: &mut PaintCx, r: Rect, k: &KeysPlay) {
     let inner = Rect::new(r.x + 12, r.y + 4, r.w - 22, r.h - 8);
     cx.text(
         FontId::Bold,
-        11.0,
+        SIZE_FLOOR,
         Rect::new(inner.x, inner.y, inner.w, 14),
         Align::Left,
         t.text_dim,
@@ -220,7 +221,7 @@ pub fn paint_keys_play(cx: &mut PaintCx, r: Rect, k: &KeysPlay) {
     if k.waiting.is_some() {
         cx.text(
             FontId::Sans,
-            11.0,
+            SIZE_FLOOR,
             under,
             Align::Left,
             t.readable(t.warn, t.raised),
@@ -473,7 +474,7 @@ impl PatchList {
             cx.canvas.fill_round_rect(pr, 11, t.accent);
             cx.text(
                 FontId::Bold,
-                11.0,
+                SIZE_FLOOR,
                 pr,
                 Align::Center,
                 t.ink_on(t.accent),
@@ -497,10 +498,10 @@ impl PatchList {
             Some(m) => (m.as_str(), t.readable(t.bad, fill)),
             None => (tile.line.as_str(), t.text_dim),
         };
-        let words = cut_to(cx, FontId::Sans, 13.0, words, right - x);
+        let words = cut_to(cx, FontId::Sans, SIZE_FLOOR, words, right - x);
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(x, tr.bottom() - 32, right - x, 22),
             Align::Left,
             ink,
@@ -535,7 +536,7 @@ impl PatchList {
         let n = l.zones.len();
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(inner.x, inner.bottom() - 20, inner.w, 20),
             Align::Left,
             t.text_dim,
@@ -560,7 +561,7 @@ impl Widget for PatchList {
         };
         let tw = cx.text(
             FontId::Bold,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(inner.x, inner.y, inner.w, BUTTON_H),
             Align::Left,
             t.text_dim,
@@ -623,7 +624,7 @@ impl Widget for PatchList {
             if y + 20 <= body.bottom() {
                 cx.text(
                     FontId::Sans,
-                    13.0,
+                    SIZE_FLOOR,
                     Rect::new(body.x + 4, y, body.w, 20),
                     Align::Left,
                     t.text_dim,
@@ -1100,7 +1101,7 @@ impl PatchEditor {
         }
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(
                 name.x + nw + 20,
                 name.y,
@@ -1128,7 +1129,7 @@ impl PatchEditor {
         let n = self.look.zones.len();
         let tw = cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(z.x, z.y, 80, 20),
             Align::Left,
             t.text_dim,
@@ -1136,7 +1137,7 @@ impl PatchEditor {
         );
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(z.x + tw + 12, z.y, 80, 20),
             Align::Left,
             t.text_dim,
@@ -1145,7 +1146,7 @@ impl PatchEditor {
         let (lanes, vel, keys, last) = PatchEditor::zone_area(r);
         cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(vel.x, z.y, vel.w, 20),
             Align::Left,
             t.text_dim,
@@ -1175,7 +1176,10 @@ impl PatchEditor {
                     cx.canvas
                         .stroke_round_rect(b.inset(-1), t.round(7), 1, t.accent);
                 }
-                let fs = if lane.h >= 18 { 13.0 } else { 10.0 };
+                // At the size floor; a lane too thin for it shows its
+                // colour without words.
+                let fs = SIZE_FLOOR;
+                let words = lane.h >= 14;
                 let mut right = b.right() - 8;
                 if !zl.pedals && b.w > 80 {
                     // A crossed pedal: Pedals off.
@@ -1186,11 +1190,11 @@ impl PatchEditor {
                             .fill_rect(Rect::new(pr.right() - 1 - d, pr.y + d, 1, 1), ink);
                     }
                 }
-                if b.w > 120 {
-                    let rw = cx.measure(FontId::Sans, fs - 2.0, &zl.range);
+                if words && b.w > 120 {
+                    let rw = cx.measure(FontId::Sans, fs, &zl.range);
                     cx.text(
                         FontId::Sans,
-                        fs - 2.0,
+                        fs,
                         Rect::new(right - rw, b.y, rw, b.h),
                         Align::Left,
                         ink,
@@ -1198,15 +1202,17 @@ impl PatchEditor {
                     );
                     right -= rw + 12;
                 }
-                let name = cut_to(cx, FontId::Bold, fs, &zl.name, (right - b.x - 10).max(0));
-                cx.text(
-                    FontId::Bold,
-                    fs,
-                    Rect::new(b.x + 10, b.y, (right - b.x - 10).max(0), b.h),
-                    Align::Left,
-                    ink,
-                    &name,
-                );
+                if words {
+                    let name = cut_to(cx, FontId::Bold, fs, &zl.name, (right - b.x - 10).max(0));
+                    cx.text(
+                        FontId::Bold,
+                        fs,
+                        Rect::new(b.x + 10, b.y, (right - b.x - 10).max(0), b.h),
+                        Align::Left,
+                        ink,
+                        &name,
+                    );
+                }
             }
             // Its velocities, 1 to 127, at the right; a held key's as a
             // tick.
@@ -1238,7 +1244,7 @@ impl PatchEditor {
             }
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 add.inset_xy(10, 0),
                 Align::Left,
                 t.text_dim,
@@ -1251,8 +1257,15 @@ impl PatchEditor {
         }
         let lanes_keys = Rect::new(lanes.x, keys.y, lanes.w, keys.h);
         paint_keyboard(cx, lanes_keys, &self.look.held);
-        let line = cut_to(cx, FontId::Sans, 12.0, &self.look.last, last.w);
-        cx.text(FontId::Sans, 12.0, last, Align::Left, t.text_dim, &line);
+        let line = cut_to(cx, FontId::Sans, SIZE_FLOOR, &self.look.last, last.w);
+        cx.text(
+            FontId::Sans,
+            SIZE_FLOOR,
+            last,
+            Align::Left,
+            t.text_dim,
+            &line,
+        );
     }
 
     fn paint_stepper(&self, cx: &mut PaintCx, b: Rect, row: usize) {
@@ -1341,10 +1354,10 @@ impl PatchEditor {
                 Some(m) => (m.as_str(), t.readable(t.bad, t.surface)),
                 None => (self.look.zone_title.as_str(), t.text_dim),
             };
-            let title = cut_to(cx, FontId::Bold, 12.0, title, low.x - c.x - 20);
+            let title = cut_to(cx, FontId::Bold, SIZE_FLOOR, title, low.x - c.x - 20);
             cx.text(
                 FontId::Bold,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(c.x + 14, c.y, low.x - c.x - 20, STEP_H),
                 Align::Left,
                 ink,
@@ -1362,7 +1375,7 @@ impl PatchEditor {
                 let words = row_label(row);
                 let lw = cx.text(
                     FontId::Sans,
-                    13.0,
+                    SIZE_FLOOR,
                     Rect::new(label.x, label.y, label.w, label.h),
                     Align::Left,
                     t.text,
@@ -1380,7 +1393,7 @@ impl PatchEditor {
             if row != ROW_OUTSIDE_PLAYS {
                 cx.text(
                     FontId::Sans,
-                    12.0,
+                    SIZE_FLOOR,
                     label,
                     Align::Left,
                     t.text_dim,
@@ -1393,7 +1406,7 @@ impl PatchEditor {
         let th = p.this.inset_xy(12, 10);
         cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(th.x, th.y, th.w, 22),
             Align::Left,
             t.text_dim,
@@ -1533,7 +1546,7 @@ fn paint_lines(cx: &mut PaintCx, r: Rect, s: &str) {
     for (i, line) in wrap_words(cx, s, r.w, 2).iter().enumerate() {
         cx.text(
             FontId::Sans,
-            11.0,
+            SIZE_FLOOR,
             Rect::new(r.x, r.y + i as i32 * 15, r.w, 15),
             Align::Left,
             ink,
@@ -1552,7 +1565,7 @@ fn wrap_words(cx: &mut PaintCx, s: &str, w: i32, lines: usize) -> Vec<String> {
         } else {
             format!("{line} {word}")
         };
-        if cx.measure(FontId::Sans, 11.0, &next) > w && !line.is_empty() {
+        if cx.measure(FontId::Sans, SIZE_FLOOR, &next) > w && !line.is_empty() {
             out.push(std::mem::take(&mut line));
             line = word.to_string();
         } else {
@@ -1587,7 +1600,7 @@ fn paint_keyboard(cx: &mut PaintCx, r: Rect, held: &[(u8, u8)]) {
         if note % 12 == 0 {
             cx.text(
                 FontId::Sans,
-                9.0,
+                SIZE_FLOOR,
                 Rect::new(kr.x + 2, kr.bottom() - 13, kr.w, 12),
                 Align::Left,
                 t.ink_on(fill),

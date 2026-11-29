@@ -17,6 +17,7 @@
 
 use mpfree_compose::{ClipStyle, STYLES};
 use mpfree_transport::time::Tick;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::text::FontId;
 use mpfree_ui::{Align, EventKind, PaintCx, Rect, Target, Touch, Widget};
 
@@ -138,7 +139,7 @@ const WORD_H: i32 = 22;
 const BUTTON_H: i32 = 46;
 const PICTURE_H: i32 = 100;
 /// Where the words' values start, from the sheet's left edge.
-const VALUE_X: i32 = 90;
+const VALUE_X: i32 = 74;
 
 /// Where the sheet's parts are.
 #[derive(Clone, Debug, PartialEq)]
@@ -222,7 +223,7 @@ fn paint_hits(cx: &mut PaintCx, r: Rect, s: &StyleSheet) {
             .fill_rect(Rect::new(x, inner.y, 1, inner.h), t.outline);
         cx.text(
             FontId::Sans,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             Rect::new(x + 3, r.y + 2, 30, 14),
             Align::Left,
             t.text_dim,
@@ -292,7 +293,7 @@ impl Widget for StyleSheetView {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             g.from,
             Align::Left,
             t.text_dim,
@@ -303,7 +304,7 @@ impl Widget for StyleSheetView {
         for (name, value) in s.made.read.words() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(x, y, VALUE_X - 6, WORD_H),
                 Align::Left,
                 t.text_dim,
@@ -311,7 +312,7 @@ impl Widget for StyleSheetView {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(x + VALUE_X, y, w - VALUE_X, WORD_H),
                 Align::Left,
                 t.text,
@@ -366,13 +367,13 @@ impl Widget for StyleSheetView {
             );
         }
         let mut y = g.lines_y + 4;
-        for line in wrap(cx, s.lines()[0], t.size_small - 2.0, w) {
+        for line in wrap(cx, s.lines()[0], SIZE_FLOOR, w) {
             if y + LINE_H > g.keep_line.y - 4 {
                 break;
             }
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(x, y, w, LINE_H),
                 Align::Left,
                 t.text_dim,
@@ -381,13 +382,13 @@ impl Widget for StyleSheetView {
             y += LINE_H;
         }
         let mut y = g.keep_line.y;
-        for line in wrap(cx, &s.keep_line(), t.size_small - 2.0, w) {
+        for line in wrap(cx, &s.keep_line(), SIZE_FLOOR, w) {
             if y + LINE_H > g.keep_line.bottom() {
                 break;
             }
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(x, y, w, LINE_H),
                 Align::Left,
                 t.text_dim,

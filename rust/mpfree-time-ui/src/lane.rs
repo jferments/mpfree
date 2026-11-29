@@ -20,6 +20,7 @@
 //! colour), and labels are drawn in the theme's own inks: no colour is
 //! written here.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Color, FontId, PaintCx, Rect, Touch};
 
 /// How a lane draws its values: bars from the foot, from the middle for
@@ -258,6 +259,8 @@ impl Lane {
             self.paint_line(cx, r, colour);
             return;
         }
+        // Where values were written, so a close bar's leaves them be.
+        let mut said: Vec<Rect> = Vec::new();
         for (k, b) in self.bars.iter().enumerate() {
             let v = self.shown(k).unwrap_or(b.value).clamp(self.min, self.max);
             let top = self.y_of(v, r);
@@ -277,11 +280,18 @@ impl Lane {
             if b.picked {
                 cx.canvas.stroke_round_rect(bar.inset(-2), 3, 2, t.text);
             }
-            if !b.label.is_empty() && b.w >= 18 {
-                let label = Rect::new(b.x, (bar.y - LABEL_H).max(r.y), b.w, LABEL_H);
+            // The value over its bar, where it fits whole at the size
+            // floor and clear of the values already written.
+            let tw = cx.measure(FontId::Sans, SIZE_FLOOR, &b.label);
+            let ly = (bar.y - LABEL_H).max(r.y);
+            let ink_r = Rect::new(b.x + (b.w - tw) / 2 - 1, ly, tw + 2, LABEL_H);
+            let clear = !said.iter().any(|s| !s.intersect(ink_r).is_empty());
+            if !b.label.is_empty() && tw <= b.w + 4 && clear {
+                said.push(ink_r);
+                let label = Rect::new(b.x - 2, ly, b.w + 4, LABEL_H);
                 cx.text(
                     FontId::Sans,
-                    11.0,
+                    SIZE_FLOOR,
                     label,
                     Align::Center,
                     t.text_dim,
