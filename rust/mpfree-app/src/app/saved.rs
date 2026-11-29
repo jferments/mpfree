@@ -35,6 +35,10 @@ pub const TOUCH: &str = "touch";
 /// there (docs/dev/design/browser.md).
 pub const BROWSER: &str = "browser";
 pub const BROWSER_LISTS: &str = "lists.txt";
+/// The SD card's owner name in the store, and each card's last Test SD
+/// card results there (the SD card plan's B4c, `card_test::Kept`).
+pub const SD_CARD: &str = "sd-card";
+pub const SD_CARD_TESTS: &str = "tests.txt";
 
 /// A control's key in the "map" settings: its name in lower case, words
 /// joined by "-" ("PAD BANK A/E" is pad-bank-a-e).
@@ -117,6 +121,7 @@ impl App {
         );
         out.set_i64("audio-memory", i64::from(s.audio_memory.seconds()));
         out.set_bool("stream-audio", s.stream_audio);
+        out.set_bool("stream-pads", s.stream_pads);
         out.set_str("start-with", if s.open_last { "last" } else { "new" });
         out.set_str("export", s.export_mode.key());
         out.set_str(
@@ -337,6 +342,7 @@ impl App {
                     .map(|m| s.audio_memory = m)
                     .is_some(),
                 "stream-audio" => app.get_bool(k).map(|b| s.stream_audio = b).is_some(),
+                "stream-pads" => app.get_bool(k).map(|b| s.stream_pads = b).is_some(),
                 // Dev's switch before 4e.5 switched loops on for good.
                 "loops-on-tracks" => app.get_bool(k).is_some(),
                 "start-with" => match v {

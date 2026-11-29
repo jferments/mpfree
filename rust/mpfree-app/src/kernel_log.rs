@@ -1,5 +1,6 @@
-//! The kernel's stick and memory errors for System status (after phase 3,
-//! Jay's pick of 23 Nov 2026 11:43Z, "Save a report, then kernel errors").
+//! The kernel's stick, SD card and memory errors for System status (after
+//! phase 3, Jay's pick of 23 Nov 2026 11:43Z, "Save a report, then kernel
+//! errors"; the SD card's from the SD card plan's B4b, screen 8d).
 //! A thread reads the kernel's log (`/dev/kmsg`, read-only) from the start
 //! of this boot and turns a short, reviewed list of its messages into
 //! problems. Anything not on the list is ignored, so a harmless driver
@@ -15,12 +16,20 @@
 //! | `Buffer I/O error on dev sda4, logical block …` | the same |
 //! | `EXT4-fs error (device sda4): …` | The stick's files have an error |
 //! | `FAT-fs (sda1): error, …`, `exFAT-fs (sda1): error, …` | the same |
+//! | The same four on an MMC disk (the SD card's kind: disk 1, its partition 1) | The SD card had read and write errors, or its files have an error, if it is the open card's |
+//! | `mmc1: card 59b4 removed` (6.18's `drivers/mmc/core/bus.c`) | A card went: errors around it aren't the card's |
 //! | `Out of memory: Killed process 1234 (mpfree…) …`, `Memory cgroup out of memory: Killed process …` | The MPC ran out of memory |
 //!
 //! The stick is any `sd` disk: the MPC One has one USB port, and the stick
-//! in it is MPFree's. The eMMC and the SD card, whose disks are named
-//! otherwise, are left out: MPFree's boot switches both off. Only MPFree's
-//! own programs count for memory (`mpfree`, `mpfree-plughost`, …), as the
+//! in it is MPFree's. An MMC disk is only ever there while a window
+//! has bound its controller (MPFree's boot switches the eMMC and the SD
+//! card off): the SD card's windows or the first-start backup's, never two
+//! at once. So an error on one is sent with its disk's number, and the
+//! screen counts it for the SD card only if the card is open on that disk
+//! and stays in a few seconds more ([`Found::card_disk`], gui.rs's
+//! `card_kernel`): a card taken out, or its controller let go, logs errors
+//! of its own going (stick-autoboot.md, 15 Nov). Only MPFree's own
+//! programs count for memory (`mpfree`, `mpfree-plughost`, …), as the
 //! plan's list says.
 //!
 //! From the start of this boot, not of this run: when the kernel stopped
@@ -54,14 +63,38 @@ pub enum Found {
     StickFiles,
     /// The kernel stopped one of MPFree's programs for memory.
     OutOfMemory,
+    /// A read or write error on MMC disk number `n`: the SD card's,
+    /// if it is open on that disk.
+    CardErrors(u8),
+    /// The file system on MMC disk number `n` found a mistake.
+    CardFiles(u8),
+    /// A card went ("mmc1: card 59b4 removed"): taken out, or its
+    /// controller let go at a window's close.
+    CardGone,
 }
 
 impl Found {
-    pub fn kind(self) -> &'static Kind {
+    /// The problem it is on the board: the SD card's are the card's only
+    /// once the screen knows the disk is the open card's.
+    pub fn kind(self) -> Option<&'static Kind> {
         match self {
-            Found::StickErrors => &kinds::STICK_ERRORS,
-            Found::StickFiles => &kinds::STICK_FILES_ERROR,
-            Found::OutOfMemory => &kinds::OUT_OF_MEMORY,
+            Found::StickErrors => Some(&kinds::STICK_ERRORS),
+            Found::StickFiles => Some(&kinds::STICK_FILES_ERROR),
+            Found::OutOfMemory => Some(&kinds::OUT_OF_MEMORY),
+            Found::CardErrors(_) => Some(&kinds::CARD_ERRORS),
+            Found::CardFiles(_) => Some(&kinds::CARD_FILES_ERROR),
+            Found::CardGone => None,
+        }
+    }
+
+    /// For what was found on an MMC disk, and a card going: the
+    /// disk's number (None for a card going), for the screen to match
+    /// against the open card's disk. None for the stick's and memory's.
+    pub fn card_disk(self) -> Option<Option<u8>> {
+        match self {
+            Found::CardErrors(n) | Found::CardFiles(n) => Some(Some(n)),
+            Found::CardGone => Some(None),
+            _ => None,
         }
     }
 }
@@ -82,6 +115,21 @@ fn on_stick(dev: &str) -> bool {
     dev.starts_with("sd")
 }
 
+/// The number of the MMC disk a device is on (disk 1's partition 1 gives
+/// 1).
+fn mmc_disk(dev: &str) -> Option<u8> {
+    let rest = dev.strip_prefix("mmcblk")?;
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// "mmc1: card 59b4 removed".
+fn card_gone(line: &str) -> bool {
+    line.starts_with("mmc") && line.contains(": card ") && line.ends_with(" removed")
+}
+
 /// The program a kill message names: "Killed process 1234 (mpfree) …"
 /// gives "mpfree".
 fn killed(line: &str) -> Option<&str> {
@@ -98,20 +146,38 @@ pub fn classify(line: &str) -> Option<Found> {
             .filter(|p| p.starts_with("mpfree"))
             .map(|_| Found::OutOfMemory);
     }
-    let (dev, found) = if line.starts_with("Buffer I/O error on dev ") {
-        (device_after(line, "on dev "), Found::StickErrors)
+    if card_gone(line) {
+        return Some(Found::CardGone);
+    }
+    // Whether it is a read or write error (else the files'), and where.
+    let (dev, errors) = if line.starts_with("Buffer I/O error on dev ") {
+        (device_after(line, "on dev "), true)
     } else if line.contains(" error, dev ") && line.contains(", sector ") {
-        (device_after(line, " error, dev "), Found::StickErrors)
+        (device_after(line, " error, dev "), true)
     } else if line.starts_with("EXT4-fs error (device ") {
-        (device_after(line, "(device "), Found::StickFiles)
+        (device_after(line, "(device "), false)
     } else if (line.starts_with("FAT-fs (") || line.starts_with("exFAT-fs ("))
         && line.contains("): error")
     {
-        (device_after(line, "-fs ("), Found::StickFiles)
+        (device_after(line, "-fs ("), false)
     } else {
         return None;
     };
-    dev.filter(|d| on_stick(d)).map(|_| found)
+    let dev = dev?;
+    if on_stick(dev) {
+        return Some(if errors {
+            Found::StickErrors
+        } else {
+            Found::StickFiles
+        });
+    }
+    mmc_disk(dev).map(|n| {
+        if errors {
+            Found::CardErrors(n)
+        } else {
+            Found::CardFiles(n)
+        }
+    })
 }
 
 /// The message of one `/dev/kmsg` line ("6,1234,5678901,-;text"); a
@@ -139,9 +205,9 @@ impl Tally {
         }
     }
 
-    /// The reports due at `now`: everything counted, once a second has
-    /// passed since the last.
-    pub fn due(&mut self, now: Instant) -> Vec<Report> {
+    /// What is due at `now`, each with how many times: everything
+    /// counted, once a second has passed since the last.
+    pub fn due(&mut self, now: Instant) -> Vec<(Found, u32)> {
         if self.counts.is_empty()
             || self
                 .said
@@ -150,10 +216,7 @@ impl Tally {
             return Vec::new();
         }
         self.said = Some(now);
-        self.counts
-            .drain(..)
-            .map(|(f, n)| Report::happened(f.kind(), n))
-            .collect()
+        self.counts.drain(..).collect()
     }
 }
 
@@ -205,13 +268,23 @@ impl FromJournal {
     }
 }
 
+/// The board's report for what was found `times` times on the stick or
+/// for memory; None for the SD card's, which the screen matches first.
+pub fn report(found: Found, times: u32) -> Option<Report> {
+    if found.card_disk().is_some() {
+        return None;
+    }
+    found.kind().map(|k| Report::happened(k, times))
+}
+
 /// Follows the kernel's log from the start of this boot, on a thread of
-/// its own, sending each problem found with `send` (false: the screen is
-/// gone); `log` takes the `status:` lines about the watch itself. Without
-/// `/dev/kmsg` it gives back what the system log's follower feeds instead.
+/// its own, sending what was found with `send`, with how many times
+/// (false: the screen is gone); `log` takes the `status:` lines about the
+/// watch itself. Without `/dev/kmsg` it gives back what the system log's
+/// follower feeds instead.
 pub fn follow(
     log: impl Fn(String) + Send + 'static,
-    send: impl Fn(Report) -> bool + Send + 'static,
+    send: impl Fn(Found, u32) -> bool + Send + 'static,
 ) -> Option<FromJournal> {
     let (tx, rx) = mpsc::channel::<Found>();
     // The counting side: a burst is sent at once, then once a second while
@@ -229,8 +302,8 @@ pub fn follow(
                     Err(mpsc::RecvTimeoutError::Timeout) => false,
                     Err(mpsc::RecvTimeoutError::Disconnected) => true,
                 };
-                for r in tally.due(Instant::now()) {
-                    if !send(r) {
+                for (f, n) in tally.due(Instant::now()) {
+                    if !send(f, n) {
                         return;
                     }
                 }
@@ -245,7 +318,7 @@ pub fn follow(
     }
     match File::open("/dev/kmsg") {
         Ok(f) => {
-            log("status: watching the kernel's log for stick and memory errors".into());
+            log("status: watching the kernel's log for stick, SD card and memory errors".into());
             let reader = std::thread::Builder::new()
                 .name("mpfree-kernel".into())
                 .spawn(move || {
@@ -260,8 +333,8 @@ pub fn follow(
         }
         Err(e) => {
             log(format!(
-                "status: /dev/kmsg can't be read ({e}), so the kernel's stick and memory \
-                 errors are taken from the system log's lines"
+                "status: /dev/kmsg can't be read ({e}), so the kernel's stick, SD card and \
+                 memory errors are taken from the system log's lines"
             ));
             Some(FromJournal(tx))
         }
@@ -273,7 +346,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_list_finds_stick_and_memory_errors_and_nothing_else() {
+    fn the_list_finds_stick_card_and_memory_errors_and_nothing_else() {
         for (line, want) in [
             // The block layer (6.18's blk_print_req_error).
             (
@@ -315,13 +388,52 @@ mod tests {
             ("FAT-fs (sda1): Volume was not properly unmounted. Some data may be corrupt.", None),
             ("EXT4-fs (sda4): mounted filesystem with ordered data mode.", None),
             ("usb 1-1: reset high-speed USB device number 2 using ehci-platform", None),
-            // The eMMC and the SD card: left out.
-            ("Buffer I/O error on dev mmcblk1p1, logical block 2, async page read", None),
-            ("I/O error, dev mmcblk0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0", None),
-            ("EXT4-fs error (device mmcblk0p7): ext4_lookup:1: comm x: deleted inode", None),
+            // An mmcblk disk: sent with its number, for the screen to match
+            // against the open SD card's (B4b). The first is the line seen on
+            // the MPC (stick-autoboot.md, 15 Nov).
+            (
+                "Buffer I/O error on dev mmcblk1p1, logical block 2, async page read",
+                Some(Found::CardErrors(1)),
+            ),
+            (
+                "I/O error, dev mmcblk0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0",
+                Some(Found::CardErrors(0)),
+            ),
+            (
+                "exFAT-fs (mmcblk1p1): error, invalid access to FAT (entry 0x00000007)",
+                Some(Found::CardFiles(1)),
+            ),
+            (
+                "EXT4-fs error (device mmcblk0p7): ext4_lookup:1: comm x: deleted inode",
+                Some(Found::CardFiles(0)),
+            ),
+            ("exFAT-fs (mmcblk1p1): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.", None),
+            // A card going (6.18's mmc_remove_card).
+            ("mmc1: card 59b4 removed", Some(Found::CardGone)),
+            ("mmc1: new high speed SDXC card at address 59b4", None),
+            ("mmcblk1: mmc1:59b4 SD64G 59.5 GiB", None),
+            // Neither the stick's nor a disk's.
+            ("Buffer I/O error on dev loop0, logical block 9", None),
         ] {
             assert_eq!(classify(line), want, "{line}");
         }
+    }
+
+    #[test]
+    fn the_cards_are_matched_by_the_screen_and_the_rest_go_on_the_board() {
+        assert_eq!(Found::CardErrors(1).card_disk(), Some(Some(1)));
+        assert_eq!(Found::CardFiles(0).card_disk(), Some(Some(0)));
+        assert_eq!(Found::CardGone.card_disk(), Some(None));
+        assert_eq!(Found::StickErrors.card_disk(), None);
+        assert!(report(Found::CardErrors(1), 3).is_none(), "the screen's");
+        assert!(report(Found::CardGone, 1).is_none());
+        let r = report(Found::StickFiles, 2).expect("the board's");
+        assert_eq!(r.kind, &kinds::STICK_FILES_ERROR);
+        assert_eq!(Found::CardErrors(1).kind(), Some(&kinds::CARD_ERRORS));
+        assert_eq!(Found::CardFiles(1).kind(), Some(&kinds::CARD_FILES_ERROR));
+        assert_eq!(mmc_disk("mmcblk12p3"), Some(12));
+        assert_eq!(mmc_disk("mmcblk"), None);
+        assert_eq!(mmc_disk("sda1"), None);
     }
 
     #[test]
@@ -393,22 +505,17 @@ mod tests {
         }
         tally.add(Found::OutOfMemory);
         let first = tally.due(t);
-        assert_eq!(first.len(), 2);
-        assert_eq!(first[0].kind, &kinds::STICK_ERRORS);
-        assert!(matches!(
-            first[0].op,
-            mpfree_status::Op::Happened { times: 40 }
-        ));
+        assert_eq!(first, [(Found::StickErrors, 40), (Found::OutOfMemory, 1)]);
+        let r = report(first[0].0, first[0].1).expect("the stick's");
+        assert_eq!(r.kind, &kinds::STICK_ERRORS);
+        assert!(matches!(r.op, mpfree_status::Op::Happened { times: 40 }));
         tally.add(Found::StickErrors);
         assert!(
             tally.due(t + Duration::from_millis(500)).is_empty(),
             "within the second"
         );
         let later = tally.due(t + Duration::from_millis(1000));
-        assert!(matches!(
-            later[0].op,
-            mpfree_status::Op::Happened { times: 1 }
-        ));
+        assert_eq!(later, [(Found::StickErrors, 1)]);
         assert!(
             tally.due(t + Duration::from_secs(5)).is_empty(),
             "nothing new"

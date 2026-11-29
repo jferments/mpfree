@@ -184,6 +184,21 @@ Tap **Check card**. MPFree closes the card, reads it all the way through without
 
 **Not now** keeps the card read only (press **BROWSE** for the same). **Repair…** asks once more, and says what a repair does first: it uses the MPC's own card repair, which rewrites the card's records to match what is really on it and clears the mark. It can change files anywhere on the card, not only in MPFree's folder: a file whose record is wrong may come out shorter, or be moved to a folder of found pieces. If anything on the card matters to you, copy it to a computer first. The sheet starts on **Cancel**; **Repair the card** runs the repair. It takes a minute or two: leave the card in and the MPC on until it says it's done. Then the card is checked again and opens for saving, and the line under the list says **The SD card is repaired and checks clean**. If the repair can't leave it clean, the card stays read only and the line says why: check it on a computer then (on Windows, the drive's Properties > Tools > Check; on a Mac, Disk Utility > First Aid). On both sheets, turn the wheel (or press **-** or **+**) to pick a button and push it to choose, or tap one.
 
+If the MPC couldn't read or write part of the card while it was open, **System status** says **The SD card had read and write errors** (red, under **Storage**), and MPFree opens the card read only again until it is checked: takes record on the USB stick, the line under the list says why, and **Check card** is beside **Eject card**. Storage has **Check card** too, beside **Eject card**, whenever the card is open: it opens the browser at **SD card** and checks it there. A card that checks clean is used for saving again. Errors the MPC logs as a card comes out, or as MPFree closes it, aren't counted, and putting in another card starts afresh.
+
+#### Testing the card
+
+Cards differ a lot in how fast they write, and a slow one can fall behind when many tracks record at once. While the card is open for saving, **System status** > **Storage** has **Test SD card** beside **Check card** and **Eject card**. It measures what this card can take, on the card itself: MPFree writes about 600 MB in a folder of its own inside the card's **MPFree** folder (`MPFree/.work/card-test`) for about 3 minutes, then deletes it. It doesn't run while something records on the card or plays from it; stop that first. While it runs, takes record on the USB stick, Storage says **Testing the SD card** with about how long is left, and **Stop the test** ends it early (what it wrote is deleted then too). Ejecting or checking the card stops it as well.
+
+When it's done, Storage shows **What this SD card can take**, with when it was tested:
+
+- **Recording and playing at once**: the most tracks it kept up with recording while as many played (it tries 2, 4, 8 and 16);
+- **Writing, with a save each second**: how fast it writes, and its slowest save (1 in 100);
+- **Reading**: how fast it reads;
+- **Saving small files**: how many of a project's small files it saves a second.
+
+MPFree keeps this for that card, on the stick, and shows it whenever the same card is open; **Test SD card again** measures it afresh. Arm more tracks to record on the card than it kept up with, and Storage says **More tracks are armed than the SD card kept up with** before you record.
+
 #### Taking the card out
 
 To take the card out while MPFree is running, tap **Eject card**: it is under the list while the card is open, and on **System status** when you pick **Storage**. If nothing is using the card, it closes at once and the place says **The SD card can be taken out now**. If a take is recording on the card, or an audio track is playing a take from a file on it, a sheet lists them first: a take recording carries on on the USB stick, and a take playing goes quiet until the card is back. Tap **Eject** (**Move recording to the stick and eject** while a take records there) to go on, or **Cancel** (or press **BROWSE**) to leave the card in. If MPFree is still reading a file on the card 15 seconds later, the card stays in and the hint line says so; try again in a moment. To use the card again without taking it out, tap **Use the card again**.

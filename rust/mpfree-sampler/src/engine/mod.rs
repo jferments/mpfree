@@ -92,9 +92,9 @@ use crate::hits::{self, HitCell};
 use crate::model::{
     edge_gain, ChannelPick, Fade, GrainMode, GrainParams, GrainRoutes, Keys, KeysPlay, LayerSelect,
     Levels, LfoShape, LfoTarget, LoopMode, MasterFx, Mono, PadLfo, PadsPlay, Pcm, PitchEnv,
-    PlayMode, PressureRoute, PressureTarget, Project, RouteFrom, SliceSet, WarpMethod, GLIDE_MS,
-    GRAIN_GLIDE_MAX_MS, LFO_BEATS, LFO_RATE_HZ, PADS, PITCH_DECAY_MS, PITCH_ENV_ST, RANDOM_OCTAVES,
-    RANDOM_RES, VEL_ATTACK_MS,
+    PlayMode, PressureRoute, PressureTarget, Project, RouteFrom, SliceSet, SourceId, WarpMethod,
+    GLIDE_MS, GRAIN_GLIDE_MAX_MS, LFO_BEATS, LFO_RATE_HZ, PADS, PITCH_DECAY_MS, PITCH_ENV_ST,
+    RANDOM_OCTAVES, RANDOM_RES, VEL_ATTACK_MS,
 };
 use crate::warp::{CopyMap, Warps};
 use mpfree_grain::{Budget, GrainFx, GrainSource, GrainVoice, MIN_SPAN};
@@ -104,6 +104,8 @@ pub use mpfree_grain::{GrainView, MAX_GRAINS};
 pub use mpfree_lanes::{Config as LaneConfig, Setup as LaneSetup, Stats as LaneStats};
 use mpfree_lanes::{Lane, Setup};
 use mpfree_node::Cull;
+use mpfree_stream::cursor::{Cursor, Read as StreamRead, MAX_SPEED as MAX_STREAM_SPEED};
+use mpfree_stream::player::Player;
 use mpfree_tuning::Tuning;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -239,7 +241,19 @@ pub struct Engine {
     /// each kit's count so far ([`Engine::take_kit_counts`]).
     counting: bool,
     kit_counts: Vec<u64>,
+    /// Layers set to play from the stick do ([`Engine::enable_streams`]):
+    /// every voice slot has its cursor.
+    streams: bool,
+    /// The most voices playing from the stick at once
+    /// ([`Engine::set_stream_limit`]).
+    stream_limit: usize,
 }
+
+/// The streamed voice limit an engine starts with: the 24 streams the
+/// stick test read on the MPC with no shortfall (disk-streaming.md, D2),
+/// raised only once the device round measures more (sampler plan step 22,
+/// Joshi's pick).
+pub const STREAM_LIMIT: usize = 24;
 
 impl Engine {
     /// `voices` is the size of the fixed pool. All memory is reserved here.
@@ -325,6 +339,113 @@ impl Engine {
             full_limit: voices.max(1),
             counting: false,
             kit_counts: vec![0; kits],
+            streams: false,
+            stream_limit: STREAM_LIMIT,
+        }
+    }
+
+    /// Lets layers set to play from the stick ([`EngineView::set_stream`])
+    /// do (sampler plan step 22b): gives every voice slot its cursor, slot
+    /// `i` cursor id `SAMPLER_CURSORS.start + i` (a slot past that range
+    /// gets none, and its streamed voices read from memory). Until then
+    /// every voice reads its sound from memory. Allocates: call it off the
+    /// sound thread, before the engine plays, split or not.
+    pub fn enable_streams(&mut self) {
+        use mpfree_stream::msg::SAMPLER_CURSORS;
+        let b = self.pool.b.as_deref_mut();
+        let slots = self
+            .pool
+            .a
+            .voices
+            .iter_mut()
+            .chain(b.into_iter().flat_map(|b| b.voices.iter_mut()));
+        for (i, v) in slots.enumerate() {
+            if v.stream.cursor.is_none() && i < SAMPLER_CURSORS.len() {
+                let id = (SAMPLER_CURSORS.start + i) as u16;
+                v.stream.cursor = Some(Box::new(Cursor::new(
+                    mpfree_stream::msg::SAMPLER_SOURCES.start as u16,
+                    id,
+                )));
+            }
+        }
+        self.streams = true;
+    }
+
+    /// Whether layers set to play from the stick do
+    /// ([`Engine::enable_streams`]).
+    pub fn streams(&self) -> bool {
+        self.streams
+    }
+
+    /// The most voices playing from the stick at once (at least 1): a hit
+    /// past it takes a streamed voice's slot, a releasing one first, then
+    /// the oldest. [`STREAM_LIMIT`] to start with.
+    pub fn set_stream_limit(&mut self, voices: usize) {
+        self.stream_limit = voices.max(1);
+    }
+
+    /// Voices playing from the stick now.
+    pub fn streamed_voices(&self) -> usize {
+        self.pool
+            .iter()
+            .filter(|(v, _)| v.active && v.stream.on)
+            .count()
+    }
+
+    /// The sound thread's part for the voices playing from the stick, each
+    /// part of a block before any voice renders (sampler plan step 22b):
+    /// every slot's frames missed since the last part counted (in the
+    /// player's count and [`Stats::stream_missed`]), and for each voice
+    /// playing from the stick, its loop brought up to date and its next
+    /// `frames` gathered at its top speed for the part: the faster of its
+    /// promise and its speed now. With no player the voices play
+    /// silence, counted. The lane's share only while it is here (away, it
+    /// renders nothing). Never allocates.
+    fn gather_streams(&mut self, player: Option<&mut Player>, frames: usize) {
+        if !self.streams {
+            return;
+        }
+        let mut player = player;
+        let b = self.pool.b.as_deref_mut();
+        let slots = self
+            .pool
+            .a
+            .voices
+            .iter_mut()
+            .chain(b.into_iter().flat_map(|b| b.voices.iter_mut()));
+        for v in slots {
+            let Some(k) = v.stream.cursor.as_deref_mut() else {
+                continue;
+            };
+            let missed = k.take_missed();
+            self.stats.stream_missed += missed;
+            let on = v.active && v.stream.on;
+            if on {
+                let now = (v.step as f64 / ONE as f64).min(MAX_STREAM_SPEED);
+                v.stream.part_top = v.stream.top.max(now);
+                if now > v.stream.top && !v.stream.past {
+                    v.stream.past = true;
+                    self.stats.past_promise += 1;
+                }
+            }
+            match player.as_deref_mut() {
+                Some(p) => {
+                    p.count_missed(missed);
+                    if on {
+                        k.set_loop(
+                            v.looping
+                                .then_some((v.loop_start.max(0) as u64, v.loop_end.max(0) as u64)),
+                        );
+                        k.gather(p, frames, v.stream.part_top);
+                    }
+                }
+                None if on => {
+                    // Nothing to gather from: what it reads is silence.
+                    k.seek(k.frame());
+                    self.stats.stream_missed += frames as u64;
+                }
+                None => {}
+            }
         }
     }
 
@@ -408,7 +529,9 @@ impl Engine {
         out: &mut impl PadOut,
         master: bool,
         deadline: Option<Instant>,
+        player: Option<&mut Player>,
     ) {
+        let mut player = player;
         let n = frames as u32;
         let mut at = 0u32;
         // The events applied so far this block, taken off the queue's front
@@ -450,6 +573,7 @@ impl Engine {
             self.follow_tape(b - a);
             self.pool.share_budget();
             self.share_grains(b - a, master);
+            self.gather_streams(player.as_deref_mut(), b - a);
             if self.counting {
                 let frames = (b - a) as u64;
                 self.pool.a.count_kits(frames, &mut self.kit_counts);

@@ -840,6 +840,16 @@ pub struct Settings {
     /// as it was at start, if the stream layer started): a project opening
     /// then reads only its takes' headers. Never saved.
     pub audio_streams: bool,
+    /// Dev's options "Pads from the stick" (sampler plan step 22c): from
+    /// the next start, a kit's sound set to Prefer streaming, or one that
+    /// doesn't fit in memory, stays on the stick and its pads play it from
+    /// there, through the audio tracks' stream layer, so it needs "Audio
+    /// tracks from their files" too. Off by default, and on the MPC until
+    /// the stick round (step 22d) has run with Jay's go.
+    pub stream_pads: bool,
+    /// Whether pads may play from the stick in this start (the switch
+    /// above as it was at start, with takes streaming). Never saved.
+    pub pad_streams: bool,
     /// Prefs "At start": open the last project (true, the default since
     /// round 4 of the creator run: a restart lost the pads the owner had
     /// set) or start with a new one. The screen opens it once the sound is
@@ -981,6 +991,8 @@ impl Default for Settings {
             audio_memory: crate::audiotracks::AudioMemory::default(),
             stream_audio: false,
             audio_streams: false,
+            stream_pads: false,
+            pad_streams: false,
             open_last: true,
             export_mode: mpfree_export::Mode::Fast,
             export_bits: mpfree_fx::Bits::I24,
@@ -1075,6 +1087,9 @@ pub enum Item {
     ClearLogs,
     /// Dev's options: takes play from their files from the next start.
     StreamAudio,
+    /// Dev's options: pads may play sounds from the stick from the next
+    /// start (sampler plan step 22c).
+    StreamPads,
     ConsoleFollow,
     ClearConsole,
     LineInput,
@@ -5415,7 +5430,12 @@ impl App {
                 | View::StatusBoard,
             ) => {
                 // The MIDI page's monitor has its own Hold.
-                &[Item::ShowPressure, Item::ClearLogs, Item::StreamAudio]
+                &[
+                    Item::ShowPressure,
+                    Item::ClearLogs,
+                    Item::StreamAudio,
+                    Item::StreamPads,
+                ]
             }
             // The full-screen touch checks, also in Prefs > Touch screen.
             (_, View::Touch) => &[Item::CalibrateTouch, Item::TouchLab, Item::TapTest],
@@ -5547,6 +5567,17 @@ impl App {
                 match (s.stream_audio, s.stream_audio == s.audio_streams) {
                     (true, true) => "On",
                     (false, true) => "Off",
+                    (true, false) => "On (next start)",
+                    (false, false) => "Off (next start)",
+                }
+                .to_string(),
+            ),
+            Item::StreamPads => (
+                "Pads from the stick",
+                match (s.stream_pads, s.stream_pads == s.pad_streams) {
+                    (true, true) => "On",
+                    (false, true) => "Off",
+                    (true, false) if !s.stream_audio => "On (needs takes from files)",
                     (true, false) => "On (next start)",
                     (false, false) => "Off (next start)",
                 }
@@ -5889,6 +5920,14 @@ impl App {
                 "memory, which then only holds what records.",
                 "From the next start. A test: off on the MPC",
                 "until the stick tests have run.",
+            ],
+            Item::StreamPads => vec![
+                "A kit's sound set to Prefer streaming, or",
+                "one that doesn't fit in memory, stays on",
+                "the stick and its pads play it from there.",
+                "Needs Audio tracks from their files. From",
+                "the next start. A test: off on the MPC",
+                "until the stick round has run.",
             ],
             Item::ConsoleFollow => vec![
                 "Pause the console to read it; it keeps",
@@ -6619,6 +6658,22 @@ impl App {
                         "audio tracks: takes play from {} from the next start",
                         if on { "their files" } else { "memory" }
                     )));
+                }
+            }
+            Item::StreamPads => {
+                let on = d > 0;
+                if on != s.stream_pads {
+                    s.stream_pads = on;
+                    fx.push(Effect::Note(if !on {
+                        "sampler: pads play from memory from the next start".to_string()
+                    } else if s.stream_audio {
+                        "sampler: pads may play sounds from the stick from the next start"
+                            .to_string()
+                    } else {
+                        "sampler: pads may play sounds from the stick from the next start \
+                         that audio tracks play from their files too"
+                            .to_string()
+                    }));
                 }
             }
             Item::SendsMidi => {
@@ -8486,6 +8541,52 @@ mod tests {
         // Off again: from the next start too.
         next.settings.stream_audio = false;
         assert_eq!(next.item_text(Item::StreamAudio).1, "Off (next start)");
+    }
+
+    /// Sampler plan step 22c: Dev's options "Pads from the stick", off by
+    /// default, kept, from the next start, and saying it needs takes from
+    /// their files while that is off.
+    #[test]
+    fn pads_from_the_stick_is_a_dev_option_that_needs_takes_from_files() {
+        let mut app = App::new(44_100, false);
+        app.set_debug_mode(true);
+        app.debug_page(1);
+        app.button(MENU, true, 0.0);
+        app.button(MENU, false, 0.0);
+        let at = row(&app, Item::StreamPads);
+        assert_eq!(
+            app.item_text(Item::StreamPads),
+            ("Pads from the stick", "Off".to_string())
+        );
+        let fx = app.step_item(at, 1);
+        assert!(app.settings.stream_pads);
+        assert_eq!(
+            app.item_text(Item::StreamPads).1,
+            "On (needs takes from files)"
+        );
+        assert!(fx.contains(&Effect::Note(
+            "sampler: pads may play sounds from the stick from the next start \
+             that audio tracks play from their files too"
+                .into()
+        )));
+        app.settings.stream_audio = true;
+        assert_eq!(app.item_text(Item::StreamPads).1, "On (next start)");
+        let kept = app.app_settings();
+        assert_eq!(kept.get_bool("stream-pads"), Some(true));
+        let mut next = App::new(44_100, false);
+        next.restore(&kept, &mpfree_store::Settings::default());
+        assert!(next.settings.stream_pads && !next.settings.pad_streams);
+        next.settings.pad_streams = true;
+        assert_eq!(next.item_text(Item::StreamPads).1, "On");
+        next.set_debug_mode(true);
+        next.debug_page(1);
+        next.button(MENU, true, 0.0);
+        next.button(MENU, false, 0.0);
+        let fx = next.step_item(row(&next, Item::StreamPads), -1);
+        assert_eq!(next.item_text(Item::StreamPads).1, "Off (next start)");
+        assert!(fx.contains(&Effect::Note(
+            "sampler: pads play from memory from the next start".into()
+        )));
     }
 
     /// The audio tracks rethink, phase 4e.5: loops play on audio tracks

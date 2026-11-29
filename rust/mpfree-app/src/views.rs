@@ -154,6 +154,11 @@ impl Inner {
             }
             return v;
         }
+        // A sound on the stick with no saved view: a flat line, kept for
+        // nobody (nothing is worked out for it, so nothing waits).
+        if !s.loaded() {
+            return Arc::new(SourceView::pending(s));
+        }
         let v = Arc::new(SourceView::pending(s));
         self.made.insert(s.id(), v.clone());
         self.ask(s);
@@ -197,9 +202,10 @@ impl Inner {
     /// Follows the pitch of `s` on the service, once, for the Slice tool's
     /// Pitch method: the view with it lands on a later
     /// [`Views::take_done`]. Nothing before its peaks are worked out (asked
-    /// again when they are), or once it is followed or asked for.
+    /// again when they are), once it is followed or asked for, or while
+    /// the sound is on the stick (its samples aren't in memory).
     pub fn follow_pitch(&mut self, s: &Source) {
-        let Some(v) = self.made.get(&s.id()).cloned() else {
+        let Some(v) = self.made.get(&s.id()).cloned().filter(|_| s.loaded()) else {
             return;
         };
         if v.pitch.is_some() || v.mono.is_none() || self.pitch_asked.contains(&s.id()) {
@@ -316,9 +322,12 @@ impl Inner {
 
     /// Puts `s` first on the service (once): a job already waiting moves to
     /// the front, and one running is left to finish. A sound refused for
-    /// memory waits for its turn to be asked again.
+    /// memory waits for its turn to be asked again. A sound left on the
+    /// stick (sampler plan step 22c) has no samples to work out: its view
+    /// is the one saved with the project, or it waits until the sound is
+    /// loaded whole, never a flat line worked out and saved as its own.
     fn ask(&mut self, s: &Source) {
-        if self.refused.contains_key(&s.id()) {
+        if self.refused.contains_key(&s.id()) || !s.loaded() {
             return;
         }
         self.waiting.insert(s.id(), s.clone());
@@ -575,6 +584,31 @@ mod tests {
         v.get(&new);
         assert!(v.ready(new.id()).is_none());
         settle(&mut v);
+    }
+
+    #[test]
+    fn a_sound_left_on_the_stick_is_never_worked_out_until_it_is_loaded() {
+        let s = clicks("Long", 2, 0.8);
+        let away = Source::not_loaded("Long", s.id(), 44_100, 2, s.frames()).unwrap();
+        let mut v = views();
+        let first = v.get(&away);
+        assert!(!first.ready && !v.busy(), "nothing to work out or wait for");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!v.take_done());
+        assert!(v.ready(s.id()).is_none(), "no view for the save");
+        // Its saved view is taken as it is.
+        let bytes = SourceView::analyse(&s).to_cache().unwrap();
+        let cached = Arc::new(SourceView::from_cache(&away, &bytes).unwrap());
+        v.known(cached.clone());
+        assert!(Arc::ptr_eq(&cached, &v.get(&away)));
+        // With none saved, it is worked out once it is loaded whole.
+        let other = clicks("Other", 1, 0.6);
+        let gone = Source::not_loaded("Other", other.id(), 44_100, 2, other.frames()).unwrap();
+        assert!(!v.get(&gone).ready);
+        assert!(!v.busy());
+        v.get(&other);
+        settle(&mut v);
+        assert!(v.get(&other).ready);
     }
 
     /// Memory just short: a job that needs more than a megabyte is refused.

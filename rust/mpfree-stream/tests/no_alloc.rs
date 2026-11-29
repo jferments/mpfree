@@ -91,6 +91,9 @@ fn the_sound_threads_calls_never_allocate() {
         rig.c.open(s, &paths[usize::from(s)]).expect("opens");
     }
     let mut ks: Vec<Cursor> = (0..5).map(|i| Cursor::new(i % 3, i)).collect();
+    // One read split at its seam, as a sampler lane reads (step 22b).
+    let mut split = Cursor::new(1, 5);
+    let mut chunk = [0.0f32; 32];
     let mut outs: Vec<Vec<f32>> = (0..5).map(|_| vec![0.0; 4096 * 2]).collect();
     let mut raw = vec![0.0f32; 4096 * 2];
     let mut seed = 3u64;
@@ -135,6 +138,26 @@ fn the_sound_threads_calls_never_allocate() {
             }
             k.play(&mut rig.p, &mut outs[i][..n * 2]);
         }
+        if next(80) == 0 {
+            split.seek(next(frames));
+        }
+        let mut left = n;
+        while left > 0 {
+            // A part at most a pass long, read in chunks at speeds that
+            // move within it.
+            let part = left.min(1024);
+            split.gather(&mut rig.p, part, 2.0);
+            let mut done = 0;
+            while done < part {
+                let m = (part - done).min(16);
+                let speed = [0.5, 1.0, 1.25, 2.0][(done / 16) % 4];
+                split.read_ahead(speed, &mut chunk[..m * 2]);
+                split.move_on(m, speed);
+                done += m;
+            }
+            left -= part;
+        }
+        rig.p.count_missed(split.take_missed());
         rig.p.read(0, next(frames), &mut raw[..n]);
         rig.p.peek(1, next(frames), &mut raw[..n]);
         rig.p.playing(

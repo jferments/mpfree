@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use mpfree_audiotracks::files::{FileEvent, TakeState, WriterConfig};
 use mpfree_audiotracks::host::AudioHost;
 use mpfree_audiotracks::save::{from_wav, Saved};
-use mpfree_audiotracks::streaming::StreamConfig;
+use mpfree_audiotracks::streaming::{SamplerAnswer, SamplerAsk, StreamConfig};
 use mpfree_audiotracks::Command as A;
 use mpfree_stream::coord::Plan;
 use mpfree_stream::player::Config;
+use mpfree_stream::policy::{Class, TopSpeed};
 use mpfree_transport::{Block, Command as T, Transport};
 
 const RATE: u32 = 22_050;
@@ -1428,4 +1429,252 @@ fn sound_fades_at_every_gap_instead_of_clicking() {
     }
     assert!(gaps > 0, "a gap to look at");
     let _ = std::fs::remove_dir_all(&card);
+}
+
+/// The sampler's answers so far.
+fn sampler_said(r: &mut Rig) -> Vec<SamplerAnswer> {
+    std::iter::from_fn(|| r.h.sampler_answer()).collect()
+}
+
+/// Periods until the sampler has `n` answers; those answers.
+#[track_caller]
+fn sampler_answers(r: &mut Rig, n: usize) -> Vec<SamplerAnswer> {
+    let mut got = Vec::new();
+    r.run_until(|r| {
+        got.extend(sampler_said(r));
+        got.len() >= n
+    });
+    got
+}
+
+/// Sampler plan step 22c: the sampler's sounds left on the stick open on
+/// sources of their own on the tracks' stream thread, their starts held
+/// within the room the sampler was given; a file that isn't what the sound
+/// is, a source that isn't the sampler's and starts past the room are
+/// said; and a new project closes the tracks' sources only, so the
+/// sampler's source, its starts and what the cache holds of them stay.
+#[test]
+fn the_samplers_sounds_open_on_sources_of_their_own_and_outlast_a_new_project() {
+    let dir = scratch("sampler");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Five seconds of stereo, its file at the tracks' rate.
+    let frames = 5 * u64::from(RATE);
+    let sound: Vec<f32> = (0..2 * frames as usize)
+        .map(|i| ((i % 401) as f32 / 401.0) - 0.5)
+        .collect();
+    let path = dir.join("sound.wav");
+    mpfree_stream::testkit::float_wav(&path, RATE, 2, &sound);
+    // Room for four seconds of the sampler's starts; each lasts a second
+    // (the plan's half-second stall and half a second more) at its own
+    // speed.
+    let mut r = Rig::with(None, Some(cache(256).and_room(4, RATE)));
+    let room = 4 * u64::from(RATE) * 2;
+    assert!(r.h.sampler_ask(SamplerAsk::Room { samples: room }));
+    let open = |ask, source, rate, starts: Vec<u64>| SamplerAsk::Open {
+        ask,
+        source,
+        path: path.clone(),
+        channels: 2,
+        frames,
+        rate,
+        class: Class::KitSound,
+        top: TopSpeed::ONE,
+        starts,
+    };
+    let second = u64::from(RATE);
+    assert!(r.h.sampler_ask(open(7, 300, RATE, vec![0, 2 * second])));
+    let said = sampler_answers(&mut r, 1);
+    let gen = match said[..] {
+        [SamplerAnswer::Open {
+            ask: 7,
+            source: 300,
+            gen,
+            held: true,
+        }] => gen,
+        _ => panic!("{said:?}"),
+    };
+    assert!(gen > 0);
+    // Both starts come into the cache, a second each.
+    r.run_until(|r| r.cached(300, 0, second) && r.cached(300, 2 * second as i64, second));
+    // A new project: the tracks' sources go, the sampler's stays held.
+    assert!(r.h.clear());
+    for _ in 0..40 {
+        r.period();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(r.cached(300, 0, second), "its start outlasts the project");
+    assert!(r.cached(300, 2 * second as i64, second));
+    // Said: a file at another rate than the sound's, a source of the
+    // tracks', and starts past what is left of the room (two seconds
+    // held, three more asked).
+    assert!(r.h.sampler_ask(open(8, 301, 2 * RATE, vec![0])));
+    assert!(r.h.sampler_ask(open(9, 5, RATE, vec![0])));
+    assert!(r
+        .h
+        .sampler_ask(open(10, 302, RATE, vec![0, second, 2 * second])));
+    let said = sampler_answers(&mut r, 3);
+    match &said[0] {
+        SamplerAnswer::Failed {
+            ask: 8,
+            source: 301,
+            why,
+        } => {
+            assert!(why.contains("the sound at 44100 Hz"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        said[1],
+        SamplerAnswer::Failed {
+            ask: 9,
+            source: 5,
+            ..
+        }
+    ));
+    assert!(matches!(
+        said[2],
+        SamplerAnswer::Open {
+            ask: 10,
+            source: 302,
+            held: false,
+            ..
+        }
+    ));
+    // Held again with fewer starts, it fits; closed, a stale hold is
+    // ignored.
+    assert!(r.h.sampler_ask(SamplerAsk::Hold {
+        source: 300,
+        gen,
+        top: TopSpeed::ONE,
+        starts: vec![0],
+    }));
+    let said = sampler_answers(&mut r, 1);
+    assert_eq!(
+        said,
+        vec![SamplerAnswer::Held {
+            source: 300,
+            gen,
+            held: true
+        }]
+    );
+    assert!(r.h.sampler_ask(SamplerAsk::Close { source: 300, gen }));
+    assert!(r.h.sampler_ask(SamplerAsk::Hold {
+        source: 300,
+        gen,
+        top: TopSpeed::ONE,
+        starts: vec![0],
+    }));
+    for _ in 0..20 {
+        r.period();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        sampler_said(&mut r).is_empty(),
+        "nothing for a closed source"
+    );
+    assert_eq!(
+        (r.h.sampler_answers_lost, r.h.sampler_given_back_lost),
+        (0, 0)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sampler plan step 22c: a sampler sound's starts are held at the tier
+/// of the tracks' region starts, so a cue that needs their room takes it;
+/// the sampler hears they were given back, once, and can hold them again
+/// once the room is back.
+#[test]
+fn a_sampler_sounds_starts_give_way_to_a_cue_and_the_sampler_hears_so() {
+    use mpfree_audiotracks::host::CueAudio;
+    let dir = scratch("sampler-back");
+    let sounds = scratch("sampler-back-sounds");
+    std::fs::create_dir_all(&sounds).unwrap();
+    // 24 units: the take's start and a 13-bar cue fit, the sound's three
+    // starts (three seconds of stereo, 9 units) don't fit beside the cue.
+    let mut r = Rig::with(Some(&dir), Some(cache(24)));
+    r.record_long(24);
+    r.run_until(|r| r.h.heads_wanted == 1 && r.h.heads_held == 1);
+    let k = r.h.tracks.takes().next().unwrap();
+    let frames = 5 * u64::from(RATE);
+    let sound: Vec<f32> = (0..2 * frames as usize)
+        .map(|i| ((i % 307) as f32 / 307.0) - 0.5)
+        .collect();
+    let path = sounds.join("sound.wav");
+    mpfree_stream::testkit::float_wav(&path, RATE, 2, &sound);
+    let second = u64::from(RATE);
+    assert!(r.h.sampler_ask(SamplerAsk::Room {
+        samples: 24 * 16_384
+    }));
+    assert!(r.h.sampler_ask(SamplerAsk::Open {
+        ask: 1,
+        source: 300,
+        path,
+        channels: 2,
+        frames,
+        rate: RATE,
+        class: Class::KitSound,
+        top: TopSpeed::ONE,
+        starts: vec![0, 2 * second, 4 * second],
+    }));
+    let said = sampler_answers(&mut r, 1);
+    let gen = match said[..] {
+        [SamplerAnswer::Open {
+            ask: 1,
+            source: 300,
+            gen,
+            held: true,
+        }] => gen,
+        _ => panic!("{said:?}"),
+    };
+    r.run_until(|r| r.cached(300, 4 * second as i64, second));
+    // The cue outranks them: it is held, and the sampler hears its starts
+    // went.
+    let from = 6 * BAR as i64;
+    r.h.hold_cue(3, &[(k.rec, from, from + 13 * BAR as i64)]);
+    let (mut cue, mut back) = (None, Vec::new());
+    r.run_until(|r| {
+        cue = cue.or(r.h.cue_audio());
+        back.extend(sampler_said(r));
+        cue.is_some() && !back.is_empty()
+    });
+    assert_eq!(cue, Some((3, CueAudio::Held)));
+    assert_eq!(
+        back,
+        vec![SamplerAnswer::GivenBack { source: 300, gen }],
+        "once, for all three starts"
+    );
+    // Asked again beside the cue: they don't fit, and it holds none.
+    let hold = SamplerAsk::Hold {
+        source: 300,
+        gen,
+        top: TopSpeed::ONE,
+        starts: vec![0, 2 * second, 4 * second],
+    };
+    assert!(r.h.sampler_ask(hold.clone()));
+    assert_eq!(
+        sampler_answers(&mut r, 1),
+        vec![SamplerAnswer::Held {
+            source: 300,
+            gen,
+            held: false
+        }]
+    );
+    // The cue landed: the room is back, and so are its starts.
+    r.h.let_cue_go(3);
+    assert!(r.h.sampler_ask(hold));
+    assert_eq!(
+        sampler_answers(&mut r, 1),
+        vec![SamplerAnswer::Held {
+            source: 300,
+            gen,
+            held: true
+        }]
+    );
+    r.run_until(|r| r.cached(300, 2 * second as i64, second));
+    assert_eq!(
+        (r.h.sampler_answers_lost, r.h.sampler_given_back_lost),
+        (0, 0)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&sounds);
 }

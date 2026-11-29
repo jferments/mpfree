@@ -826,6 +826,33 @@ impl TrackHost {
         self.host.streams()
     }
 
+    /// [`TrackHost::stream`] with room for `pad_seconds` of stereo more in
+    /// the cache, for the starts of the kits' sounds left on the stick, and
+    /// the sampler told it may use that much (Dev's "Pads from the stick",
+    /// sampler plan step 22c). The cache's size in bytes, if it started.
+    pub fn stream_with_pads(&mut self, seconds: u32, pad_seconds: u32) -> Option<usize> {
+        let cfg = StreamConfig::for_memory(seconds, self.rate).and_room(pad_seconds, self.rate);
+        if !self.host.stream(cfg) {
+            return None;
+        }
+        let samples = u64::from(pad_seconds) * u64::from(self.rate) * 2;
+        self.host
+            .sampler_ask(mpfree_audiotracks::streaming::SamplerAsk::Room { samples });
+        Some(cfg.cache_bytes())
+    }
+
+    /// What the kits' sounds left on the stick ask the stream thread
+    /// (sampler plan step 22c); false (nothing sent) unless takes stream.
+    pub fn sampler_ask(&mut self, a: mpfree_audiotracks::streaming::SamplerAsk) -> bool {
+        self.host.sampler_ask(a)
+    }
+
+    /// The stream thread's next answer to the kits, oldest first: taken
+    /// once a period, between periods, and sent to the screen.
+    pub fn sampler_answer(&mut self) -> Option<mpfree_audiotracks::streaming::SamplerAnswer> {
+        self.host.sampler_answer()
+    }
+
     /// Takes on their files and what they missed, while takes play from
     /// their files. Does not allocate.
     pub fn stream_numbers(&self) -> Option<StreamNumbers> {
@@ -1694,6 +1721,13 @@ impl TrackHost {
     /// Real-time safe.
     pub fn player_end(&mut self) {
         self.host.tracks.player_end(self.period_frames);
+    }
+
+    /// The player, lent to the sampler between [`TrackHost::player_begin`]
+    /// and [`TrackHost::player_end`] (sampler plan step 22b), once the
+    /// tracks' worker has given it.
+    pub fn player_mut(&mut self) -> Option<&mut mpfree_stream::player::Player> {
+        self.host.tracks.player_mut()
     }
 
     /// [`TrackHost::period`] with the tracks' loops (phase 4b): planned

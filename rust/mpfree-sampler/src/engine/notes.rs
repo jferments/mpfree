@@ -979,8 +979,7 @@ impl Engine {
         });
         let slice = match slice {
             Some((a, b)) => {
-                let frames = (l.data.len() / if l.stereo { 2 } else { 1 }) as i64;
-                let (a, b) = (a.max(0), b.min(frames));
+                let (a, b) = (a.max(0), b.min(l.frames));
                 if a >= b {
                     return None;
                 }
@@ -1274,11 +1273,33 @@ impl Engine {
             && self.tape == 1.0
             && amp_holds(&amp, self.rate)
             && (!l.stereo || (pick_l, pick_r) == (0, 1));
+        // A layer that plays from the stick (sampler plan step 22b), read
+        // straight through: forward, looping forward without a crossfade
+        // if at all, at the pads' read (not a Vintage pad's).
+        let streamed = l.stream.filter(|_| {
+            self.streams
+                && !granular
+                && !reverse
+                && !vp.vintage
+                && lp.is_none_or(|x| !x.ping_pong && x.crossfade == 0)
+        });
         // A free voice, else the oldest releasing one, else the oldest of
         // the pad holding the most voices: a pad hit over and over (Note
         // Repeat on a long sound) gives up its own voices before another
         // pad's sound is cut short. A full voice past the full-voice limit
-        // takes one of the full voices the same way.
+        // takes one of the full voices the same way. A streamed voice past
+        // the streamed voice limit takes a streamed voice's.
+        // A sound not loaded (it stays on the stick) plays only from the
+        // stick: read any other way, or with streams off, it has nothing
+        // to play.
+        if l.data.is_empty() && streamed.is_none() {
+            self.stats.not_loaded_hits += 1;
+            return None;
+        }
+        let stream_slot = streamed.and_then(|_| self.stream_victim());
+        if stream_slot.is_some() {
+            self.stats.stream_steals += 1;
+        }
         let full_now = if light {
             0
         } else {
@@ -1287,7 +1308,9 @@ impl Engine {
                 .filter(|(v, _)| v.active && !v.light)
                 .count()
         };
-        let slot = if !light && full_now >= self.full_limit {
+        let slot = if let Some(slot) = stream_slot {
+            slot
+        } else if !light && full_now >= self.full_limit {
             Self::victim(&self.pool, &mut self.held, true)
         } else {
             match self.pool.free_slot_near(near) {
@@ -1323,9 +1346,11 @@ impl Engine {
         };
         self.clock += 1;
         let v = self.pool.voice_mut(slot)?;
-        // The comb's line stays with the slot.
+        // The comb's line stays with the slot, and so does its cursor.
         let mut comb = std::mem::take(&mut v.filt.comb);
         comb.reset();
+        let mut stream = std::mem::take(&mut v.stream);
+        stream.on = false;
         *v = Voice {
             active: true,
             kit: at as u8,
@@ -1459,7 +1484,26 @@ impl Engine {
             pre,
             hosting: false,
             host_until: 0,
+            stream,
         };
+        // From the stick: its cursor at the voice's first frame, round the
+        // loop while it loops (kept up to date each part), silent from the
+        // region's end, with the band-limited read if it can ever read
+        // past two semitones up. With no cursor in the slot (streams off),
+        // it reads its sound from memory as before.
+        if let Some(s) = streamed {
+            let looping = v
+                .looping
+                .then_some((v.loop_start.max(0) as u64, v.loop_end.max(0) as u64));
+            let (from, to) = (start_frame.max(0) as u64, end.max(0) as u64);
+            if v.stream.start(s.source, from, looping, to, s.top) {
+                v.data = None;
+            } else if l.data.is_empty() {
+                // No cursor in its slot, and no samples to read instead.
+                v.active = false;
+                self.stats.not_loaded_hits += 1;
+            }
+        }
         if self.tape != 1.0 {
             // A hit on a stopped (or slowing) tape plays at its speed.
             v.speed = self.tape;

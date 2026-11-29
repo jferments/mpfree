@@ -41,6 +41,26 @@ pub struct Stats {
     /// Layer grain settings a live value or a lock couldn't hold: the
     /// kit's table of [`LAYER_VALUES`] was full ([`Event::LayerLive`]).
     pub refused_layer_values: u64,
+    /// Frames voices playing from the stick played as silence because
+    /// their sound wasn't there in time (the stick was late), or with no
+    /// player to gather from (sampler plan step 22b). Never wrong sound.
+    pub stream_missed: u64,
+    /// Streamed voices a new one took the slot of, past the streamed voice
+    /// limit ([`Engine::set_stream_limit`]).
+    pub stream_steals: u64,
+    /// Hits on a layer whose sound isn't in memory that couldn't play from
+    /// the stick either (streams off, the layer not set to, read a way the
+    /// stick can't, or a voice slot without a cursor), so played nothing
+    /// (sampler plan step 22c). The app loads such a sound whole first
+    /// ([`EngineView::needs_loading`]): counted, so one that slips through
+    /// is seen.
+    pub not_loaded_hits: u64,
+    /// Voices playing from the stick that read faster than their layer's
+    /// promise ([`StreamLayer::top`]), a live Tune, bend or tuning past
+    /// what the view knew: each counted once, when it first passes it. It
+    /// plays at its pitch all the same, and the stick may be late for it
+    /// ([`Stats::stream_missed`]): this says why.
+    pub past_promise: u64,
 }
 
 impl Engine {

@@ -870,11 +870,13 @@ impl Desk<'_> {
             | gui::FromUi::Preview(_)
             | gui::FromUi::PreviewStop
             | gui::FromUi::SaveBrowserLists(_)
+            | gui::FromUi::SaveCardTests(_)
             | gui::FromUi::ScreenPicture(_)
             | gui::FromUi::SaveReport(_)
             | gui::FromUi::ClearCopies { .. }
             | gui::FromUi::PluginsChanged
             | gui::FromUi::SampleView(_)
+            | gui::FromUi::PadStick(_)
             | gui::FromUi::SampleInput(_)
             | gui::FromUi::SampleSource(_)
             | gui::FromUi::SampleGain(_)

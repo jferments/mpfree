@@ -290,6 +290,10 @@ pub struct WaveState {
     pub frames: u64,
     /// How many pads (and takes) use the source.
     pub used_by: usize,
+    /// The source plays from the stick, with none of its samples in memory
+    /// (sampler plan step 22c): shown from its saved waveform, and the bar
+    /// says so. An edit loads it whole first (the app does).
+    pub from_stick: bool,
     pub source: Arc<SourceView>,
     /// A take kept on the page, not a pad.
     pub take: Option<TakeShown>,
@@ -353,6 +357,7 @@ impl WaveState {
             channels: s.channels(),
             frames: s.frames(),
             used_by: p.users_of(s.id()).len() + p.takes_using(s.id()),
+            from_stick: !s.loaded(),
             source,
             take: None,
             bpm: 120.0,
@@ -1253,6 +1258,11 @@ impl WaveTab {
                 Some(_) => {}
                 None if st.used_by > 1 => about.push(format!("used by {} pads", st.used_by)),
                 None => {}
+            }
+            // A fact in the line's own grey, not a warning (step 22's
+            // canvas, board "The line").
+            if st.from_stick {
+                about.push("plays from the stick".into());
             }
             bar.subtitle = about.join(" · ");
         }

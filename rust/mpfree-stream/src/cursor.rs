@@ -22,13 +22,21 @@
 //! Frames whose unit isn't cached play silence and are counted as missed;
 //! the neighbours the interpolation looks at are not counted.
 //!
+//! **Read on another thread.** [`Cursor::play`] gathers and reads in one
+//! call on the sound thread. A voice that renders elsewhere (the sampler's
+//! lanes, sampler plan step 22) splits it at its seam: the sound thread
+//! calls [`Cursor::gather`] for the period, at the fastest the voice may
+//! go, and the voice's thread reads what it gathered with
+//! [`Cursor::read_ahead`] and [`Cursor::move_on`], at speeds that may
+//! change within the period, never touching the [`Player`].
+//!
 //! Nothing here allocates once the cursor is made.
 
 use std::sync::OnceLock;
 
 use crate::msg::Place;
-use crate::player::Player;
-use crate::resample::{near_kernel, near_sum, Kernel, NEAR_HALF, NEAR_TAPS};
+use crate::player::{Gaps, Lead, Player};
+use crate::resample::{near_kernel, near_sum, near_sum2, Kernel, NEAR_HALF, NEAR_TAPS};
 
 /// The fastest a cursor moves: four file frames an output frame.
 pub const MAX_SPEED: f64 = 4.0;
@@ -107,6 +115,33 @@ pub struct Cursor {
     read: Read,
     /// Gathered frames, interleaved in the source's channels.
     gathered: Box<[f32]>,
+    /// What [`Cursor::gather`] gathered for the reads on another thread.
+    span: Span,
+    /// Frames those reads passed missing, not yet taken
+    /// ([`Cursor::take_missed`]).
+    missed: u64,
+    /// The last frame they passed was missing: what comes back fades in.
+    quiet: bool,
+}
+
+/// What [`Cursor::gather`] left in the cursor's buffer for
+/// [`Cursor::read_ahead`] and [`Cursor::move_on`]: `lead` frames before
+/// the place it gathered from, `span` frames from there that the reads
+/// may pass, then `tail` neighbours.
+#[derive(Clone, Copy, Debug, Default)]
+struct Span {
+    /// The source's channels; 0 when nothing was gathered (a source not
+    /// open, or no gather yet), and the reads play silence.
+    ch: usize,
+    lead: usize,
+    span: usize,
+    tail: usize,
+    /// Whole frames the reads have moved on since.
+    moved: usize,
+    /// The fastest the reads may go.
+    top: f64,
+    /// Where frames were missing, counted from the place gathered from.
+    gaps: Gaps,
 }
 
 impl Cursor {
@@ -128,6 +163,9 @@ impl Cursor {
             end: None,
             read: Read::default(),
             gathered: vec![0.0; GATHER * 2].into_boxed_slice(),
+            span: Span::default(),
+            missed: 0,
+            quiet: false,
         }
     }
 
@@ -150,15 +188,24 @@ impl Cursor {
         self.pos
     }
 
+    /// Whether it plays next from a whole frame (no fraction): at speed 1
+    /// its reads are then the frames themselves.
+    pub fn on_frame(&self) -> bool {
+        self.frac == 0.0
+    }
+
     /// Where it plays next, with the fraction.
     pub fn position(&self) -> f64 {
         self.pos as f64 + self.frac
     }
 
-    /// Play from `frame` next, exactly.
+    /// Play from `frame` next, exactly. What [`Cursor::gather`] gathered
+    /// is forgotten: the reads play silence until the next gather.
     pub fn seek(&mut self, frame: u64) {
         self.pos = frame;
         self.frac = 0.0;
+        self.span = Span::default();
+        self.quiet = false;
     }
 
     pub fn speed(&self) -> f64 {
@@ -226,7 +273,25 @@ impl Cursor {
 
     /// Gather file frames `first..first + n` (round the loop) into the
     /// buffer from `at` (frames), counting what's missed only if `count`.
-    fn gather(&mut self, p: &mut Player, first: u64, n: usize, at: usize, count: bool) -> u64 {
+    fn gather_run(&mut self, p: &mut Player, first: u64, n: usize, at: usize, count: bool) -> u64 {
+        self.gather_frames(
+            p,
+            first,
+            n,
+            at,
+            if count { Note::Count } else { Note::Peek },
+        )
+    }
+
+    /// [`Cursor::gather_run`], noting what's missed as `note` says.
+    fn gather_frames(
+        &mut self,
+        p: &mut Player,
+        first: u64,
+        n: usize,
+        at: usize,
+        mut note: Note,
+    ) -> u64 {
         let ch = match p.shape(self.source) {
             Some((c, _)) => usize::from(c),
             None => return 0,
@@ -251,10 +316,10 @@ impl Cursor {
             }
             run = run.min(usize::try_from(stop - f).unwrap_or(usize::MAX));
             let out = &mut self.gathered[(at + k) * ch..(at + k + run) * ch];
-            missed += if count {
-                p.read(self.source, f, out)
-            } else {
-                p.peek(self.source, f, out)
+            missed += match &mut note {
+                Note::Count => p.read(self.source, f, out),
+                Note::Peek => p.peek(self.source, f, out),
+                Note::Gaps(g) => p.peek_gaps(self.source, f, out, g, k),
             };
             k += run;
         }
@@ -284,8 +349,8 @@ impl Cursor {
             let r = reach(kernel(self.read), self.speed);
             let (lead, tail) = (r, r + 1);
             self.gather_before(p, lead);
-            missed += self.gather(p, self.pos, span, lead, true);
-            self.gather(p, self.pos + span as u64, tail, lead + span, false);
+            missed += self.gather_run(p, self.pos, span, lead, true);
+            self.gather_run(p, self.pos + span as u64, tail, lead + span, false);
             let g = &self.gathered[..(lead + span + tail) * ch];
             read_gathered(self.read, g, ch, lead, self.frac, self.speed, part);
             // Move on.
@@ -295,6 +360,190 @@ impl Cursor {
             self.pos = self.wrap(self.pos + whole as u64);
         }
         missed
+    }
+
+    /// The sound thread's half of [`Cursor::play`], for a voice read on
+    /// another thread: note where the cursor plays (for the coordinator)
+    /// and gather the file frames its next `frames` output frames (at
+    /// most [`PASS`]) pass at any speed up to `top` (at most
+    /// [`MAX_SPEED`]; anything else is that), round the loop, with the
+    /// neighbours its read looks at at that speed. Frames whose unit isn't
+    /// cached are silence, faded at the gap's edges ([`Gaps::smooth`]),
+    /// and count as missed only once a read passes them
+    /// ([`Cursor::move_on`]). A source not open gathers nothing, and the
+    /// reads play silence. Never allocates.
+    pub fn gather(&mut self, p: &mut Player, frames: usize, top: f64) {
+        self.span = Span::default();
+        let Some((channels, _)) = p.shape(self.source) else {
+            return;
+        };
+        if p.source(self.source).is_none_or(|(_, open)| !open) {
+            return;
+        }
+        p.playing(self.source, self.id, self.place());
+        let ch = usize::from(channels);
+        let top = if top.is_finite() && top > 0.0 {
+            top.min(MAX_SPEED)
+        } else {
+            MAX_SPEED
+        };
+        let frames = frames.min(PASS);
+        let last = self.frac + frames.saturating_sub(1) as f64 * top;
+        let span = last.floor() as usize + 1;
+        let r = reach(kernel(self.read), top);
+        let (lead, tail) = (r, r + 1);
+        self.gather_before(p, lead);
+        let mut gaps = Gaps::default();
+        self.gather_frames(p, self.pos, span, lead, Note::Gaps(&mut gaps));
+        self.gather_run(p, self.pos + span as u64, tail, lead + span, false);
+        // Sound going missing and coming back fades rather than clicks,
+        // from what played just before (the frame before the place).
+        let before = if self.quiet {
+            Lead::Quiet
+        } else if lead > 0 {
+            let f = &self.gathered[(lead - 1) * ch..lead * ch];
+            Lead::Sound([f[0], f[ch - 1]])
+        } else {
+            Lead::Clear
+        };
+        gaps.smooth(
+            &mut self.gathered[lead * ch..(lead + span) * ch],
+            ch,
+            before,
+        );
+        self.span = Span {
+            ch,
+            lead,
+            span,
+            tail,
+            moved: 0,
+            top,
+            gaps,
+        };
+    }
+
+    /// `out.len() / 2` frames (stereo, interleaved) read from the place at
+    /// `speed`, from what [`Cursor::gather`] gathered, without moving on:
+    /// on any thread, never touching the [`Player`]. `speed` is held to
+    /// the top the gather was for (and above 0); frames past what it
+    /// gathered are silence. With nothing gathered, all silence. At speed
+    /// 1 from a whole frame it is the source's frames, bit for bit; any
+    /// other way, as [`Cursor::play`] reads them. Never allocates.
+    pub fn read_ahead(&self, speed: f64, out: &mut [f32]) {
+        self.read_ahead_as(self.read, speed, out);
+    }
+
+    /// [`Cursor::read_ahead`] with another read than the cursor's own: for
+    /// a voice that changes read as its speed moves, and fades from one to
+    /// the other. `read` must reach no further either side than the read
+    /// the frames were gathered for ([`reach_of`]); one that does reads
+    /// silence past them. Never allocates.
+    pub fn read_ahead_as(&self, read: Read, speed: f64, out: &mut [f32]) {
+        if out.len() % 2 == 1 {
+            let n = out.len();
+            out[n - 1] = 0.0;
+        }
+        let s = &self.span;
+        if s.ch == 0 {
+            out.fill(0.0);
+            return;
+        }
+        let n = out.len() / 2;
+        let speed = held(speed, s.top);
+        let ok = within(self.frac, speed, s.span.saturating_sub(s.moved), n);
+        let g = &self.gathered[..(s.lead + s.span + s.tail) * s.ch];
+        let (read_out, rest) = out.split_at_mut(2 * ok);
+        // The frames it looks at either side, against what was gathered
+        // either side for the cursor's own read at the top speed.
+        let (before, after) = reach_of(read, speed);
+        if before > s.lead || after > s.tail {
+            out.fill(0.0);
+            return;
+        }
+        read_gathered(read, g, s.ch, s.lead + s.moved, self.frac, speed, read_out);
+        rest.fill(0.0);
+    }
+
+    /// Move on `frames` output frames at `speed`, as [`Cursor::read_ahead`]
+    /// read them (held the same way), round the loop. Gives the frames
+    /// passed that were missing (silence): those the gather found
+    /// missing, and any past what it gathered. They are counted for
+    /// [`Cursor::take_missed`] too. With nothing gathered (a source not
+    /// open), nothing is missed. Never allocates.
+    pub fn move_on(&mut self, frames: usize, speed: f64) -> u64 {
+        let s = self.span;
+        let speed = held(speed, if s.ch == 0 { MAX_SPEED } else { s.top });
+        let passed = if frames == 0 {
+            0
+        } else {
+            (self.frac + (frames - 1) as f64 * speed) as usize + 1
+        };
+        let mut missed = 0;
+        if s.ch > 0 && passed > 0 {
+            let (lo, hi) = (s.moved, s.moved + passed);
+            let mut last_missed = false;
+            for &(a, c) in s.gaps.runs() {
+                let (from, to) = (a.max(lo), (a + c).min(hi));
+                if from < to {
+                    missed += (to - from) as u64;
+                }
+                last_missed |= a < hi && hi <= a + c;
+            }
+            // Frames past the span were never gathered: silence.
+            let past = hi.saturating_sub(s.span);
+            missed += past as u64;
+            self.quiet = last_missed || past > 0;
+        }
+        let moved = self.frac + frames as f64 * speed;
+        let whole = moved.floor();
+        self.frac = moved - whole;
+        self.pos = self.wrap(self.pos + whole as u64);
+        self.span.moved = s.moved.saturating_add(whole as usize);
+        self.missed += missed;
+        missed
+    }
+
+    /// The file frame the `j`th output frame from the place reads at when
+    /// read at `speed` (held as [`Cursor::read_ahead`] holds it), round
+    /// the loop: the frame its read is centred on, worked out as the read
+    /// works it out. For a voice that keeps to a region's end or fades by
+    /// where it is.
+    pub fn frame_at(&self, j: usize, speed: f64) -> u64 {
+        let top = if self.span.ch == 0 {
+            MAX_SPEED
+        } else {
+            self.span.top
+        };
+        let x = self.frac + j as f64 * held(speed, top);
+        self.wrap(self.pos + x as u64)
+    }
+
+    /// The first and last file frames the next `n` output frames read at
+    /// when read at `speed` (held as [`Cursor::read_ahead`] holds it), if
+    /// they go straight from one to the other without going round the
+    /// loop: then every frame between is read in order, and a voice that
+    /// keeps to a region or fades by where it is can look at the two ends
+    /// instead of at each frame ([`Cursor::frame_at`]). None if they go
+    /// round, or for no frames.
+    pub fn straight(&self, n: usize, speed: f64) -> Option<(u64, u64)> {
+        let top = if self.span.ch == 0 {
+            MAX_SPEED
+        } else {
+            self.span.top
+        };
+        let last = n.checked_sub(1)?;
+        let (a, b) = (
+            self.pos + self.frac as u64,
+            self.pos + (self.frac + last as f64 * held(speed, top)) as u64,
+        );
+        (self.wrap(b) == b).then_some((a, b))
+    }
+
+    /// The frames [`Cursor::move_on`] found missing since the last take,
+    /// for the player's count on the sound thread
+    /// ([`Player::count_missed`]).
+    pub fn take_missed(&mut self) -> u64 {
+        std::mem::take(&mut self.missed)
     }
 
     fn gather_one(&mut self, p: &mut Player, frame: u64, at: usize) {
@@ -343,6 +592,45 @@ impl Cursor {
             }
         }
     }
+}
+
+/// How [`Cursor::gather_frames`] notes the frames it finds missing.
+enum Note<'a> {
+    /// Counted as missed (the player's count).
+    Count,
+    /// Not counted: neighbours a read looks at.
+    Peek,
+    /// Not counted yet; where they lie, from the run's first frame.
+    Gaps(&'a mut Gaps),
+}
+
+/// A read's `speed` held above 0 and to `top`.
+fn held(speed: f64, top: f64) -> f64 {
+    if speed.is_finite() && speed > 0.0 {
+        speed.min(top)
+    } else {
+        top.min(1.0)
+    }
+}
+
+/// How many of `n` frames read from `frac` at `speed` pass only frames
+/// inside the first `room`: the most `m` with the last one's place, worked
+/// out as [`read_gathered`] works it out, before frame `room`.
+fn within(frac: f64, speed: f64, room: usize, n: usize) -> usize {
+    let fits = |m: usize| m == 0 || ((frac + (m - 1) as f64 * speed) as usize) < room;
+    if fits(n) {
+        return n;
+    }
+    // A first guess from the division, then put right by a frame or two
+    // where it rounded the wrong way.
+    let mut m = (((room as f64 - frac) / speed).ceil().max(0.0) as usize).min(n);
+    while m > 0 && !fits(m) {
+        m -= 1;
+    }
+    while m < n && fits(m + 1) {
+        m += 1;
+    }
+    m
 }
 
 /// Reads `out.len() / 2` frames into `out` (stereo, interleaved) from
@@ -403,10 +691,15 @@ fn copy(g: &[f32], ch: usize, lead: usize, out: &mut [f32]) {
 /// least [`NEAR_HALF`]) into `out`, stereo, at the file's own speed or
 /// slower: each frame from the 8 round its place, with the weights the
 /// sampler's pads take from the same table for the same fraction
-/// ([`near_kernel`], a 32-bit fraction), summed the same way.
+/// ([`near_kernel`], a 32-bit fraction), summed the same way: a mono
+/// sound as the pads sum one channel ([`near_sum`]), a stereo one as they
+/// sum two at once ([`near_sum2`]), so a voice reading from the stick
+/// plays bit for bit what it plays from memory (sampler plan step 22b).
 fn near(g: &[f32], ch: usize, lead: usize, frac: f64, speed: f64, out: &mut [f32]) {
+    // A source is mono or stereo: the coordinator, the formats and the
+    // recorder refuse anything else.
+    debug_assert!(ch <= 2, "{ch} channels");
     let k = near_kernel();
-    let last = ch - 1;
     for (j, o) in out.chunks_exact_mut(2).enumerate() {
         // The same sum as `last` in play, so it never reads past it.
         let x = frac + j as f64 * speed;
@@ -414,13 +707,18 @@ fn near(g: &[f32], ch: usize, lead: usize, frac: f64, speed: f64, out: &mut [f32
         let c = k.weights(((x - i as f64) * 4_294_967_296.0) as u32);
         // Frames i - 3 to i + 4.
         let at = lead + i + 1 - NEAR_HALF;
-        let (mut a, mut b) = ([0.0f32; NEAR_TAPS], [0.0f32; NEAR_TAPS]);
-        for m in 0..NEAR_TAPS {
-            a[m] = g[(at + m) * ch];
-            b[m] = g[(at + m) * ch + last];
+        if ch == 2 {
+            let w: &[f32; 2 * NEAR_TAPS] =
+                g[2 * at..2 * (at + NEAR_TAPS)].try_into().expect("taps");
+            (o[0], o[1]) = near_sum2(&c, w);
+        } else {
+            let mut a = [0.0f32; NEAR_TAPS];
+            for (m, x) in a.iter_mut().enumerate() {
+                *x = g[(at + m) * ch];
+            }
+            let v = near_sum(&c, &a);
+            (o[0], o[1]) = (v, v);
         }
-        o[0] = near_sum(&c, &a);
-        o[1] = near_sum(&c, &b);
     }
 }
 

@@ -3052,6 +3052,28 @@ fn check_card_says_what_it_found_and_repair_asks_first() {
         ]
     );
     assert!(s.detail.note.contains("changes nothing"));
+    // Read only for read and write errors (B4b, screen 8d): its own note
+    // and why, the same Check card.
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: Some(Unclean::Errors),
+    });
+    let s = b.screen();
+    assert_eq!(s.list_buttons, [Button::CheckCard, Button::EjectCard]);
+    assert!(s
+        .list_note
+        .as_deref()
+        .is_some_and(|n| n.starts_with("The MPC couldn't read or write part of it.")));
+    assert_eq!(
+        s.detail.lines[1],
+        ("Why".to_string(), "read and write errors".to_string())
+    );
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: true,
+        unclean: Some(Unclean::Marked),
+    });
     // Inside a folder: no note, no Check card.
     b.input(Input::Row(0));
     let s = b.screen();
