@@ -102,6 +102,14 @@ pub fn to_text(
             w.ids.insert(s.id(), i);
             w.line(&format!("source.{i}.file"), one_line(&file_of(s)));
             w.line(&format!("source.{i}.name"), one_line(&s.name));
+            // Automatic, the default, isn't written: a kit saved before
+            // step 22 opens as it was.
+            if s.memory != MemoryRule::Automatic {
+                w.line(
+                    &format!("source.{i}.memory"),
+                    word_of(s.memory, MEMORY_RULES),
+                );
+            }
         }
         w.line("chops", p.chop_sets.len());
         for (i, c) in p.chop_sets.iter().enumerate() {
@@ -294,6 +302,10 @@ fn read_kit(
                 if let Some(n) = r.text(&format!("source.{i}.name")) {
                     s.name = n;
                 }
+                s.memory = r
+                    .text(&format!("source.{i}.memory"))
+                    .and_then(|m| from_word(&m, MEMORY_RULES))
+                    .unwrap_or_default();
                 ids.push(Some(p.add_source(s)));
             }
             Err(e) => {
@@ -705,6 +717,11 @@ fn from_word<T: Copy>(s: &str, words: &[(&str, T)]) -> Option<T> {
     words.iter().find(|(w, _)| *w == s).map(|(_, v)| *v)
 }
 
+const MEMORY_RULES: &[(&str, MemoryRule)] = &[
+    ("automatic", MemoryRule::Automatic),
+    ("keep", MemoryRule::Keep),
+    ("stream", MemoryRule::Stream),
+];
 const GRAIN_MODES: &[(&str, GrainMode)] = &[
     ("cloud", GrainMode::Cloud),
     ("stretch", GrainMode::Stretch),
