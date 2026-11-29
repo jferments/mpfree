@@ -2061,6 +2061,7 @@ fn open_card(b: &mut Browser, lib: &Library, card: &std::path::Path, dirty: bool
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty,
+        unclean: None,
     });
 }
 
@@ -2082,6 +2083,7 @@ fn the_sd_card_opens_when_its_place_shows_and_is_read_like_a_place() {
     b.set_card(CardState::Open {
         about: "exFAT, 63.9 GB".into(),
         dirty: false,
+        unclean: None,
     });
     assert_eq!(names(&b), ["Breaks", "Rhodes chord.wav"]);
     let s = b.screen();
@@ -2167,6 +2169,314 @@ fn the_sd_card_opens_when_its_place_shows_and_is_read_like_a_place() {
         names(&b)
     );
     assert_eq!(tree(&card), before, "nothing on the card changed");
+}
+
+/// The SD card plan's B3 (screens 3a to 3c): open for saving, the card's
+/// MPFree folder takes Paste, New folder, Rename, Cut and Delete (for
+/// good, asked first); elsewhere on the card things are only looked at,
+/// loaded and copied, and the MPFree folder itself stays as it is.
+#[test]
+fn an_sd_card_open_for_saving_changes_only_inside_its_mpfree_folder() {
+    let (mut b, lib) = browser();
+    let card = card_beside(&lib);
+    std::fs::create_dir_all(card.join("MPFree/Samples")).unwrap();
+    let elsewhere = |card: &std::path::Path| {
+        tree(card)
+            .into_iter()
+            .filter(|(p, _)| !p.starts_with(card.join("MPFree")))
+            .collect::<Vec<_>>()
+    };
+    let before = elsewhere(&card);
+    b.go_source(src("SD card"));
+    assert_eq!(b.take_actions(), [BrowseAction::OpenCard]);
+    assert_eq!(b.screen().detail.kind, "Opening the SD card, read only…");
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: None,
+    });
+    let s = b.screen();
+    assert_eq!(names(&b), ["Breaks", "MPFree", "Rhodes chord.wav"]);
+    assert_eq!(
+        s.path,
+        "SD card \u{b7} exFAT, 63.9 GB \u{b7} saves go in MPFree"
+    );
+    assert_eq!(s.list_buttons, [Button::EjectCard]);
+    assert_eq!(s.path_note, None);
+    // The MPFree folder itself: Rename, Cut and Delete faint, and a tap
+    // says why.
+    select(&mut b, "MPFree");
+    let d = b.screen().detail;
+    assert!(!d.off.is_empty());
+    assert!(d
+        .off
+        .iter()
+        .all(|o| matches!(o, Button::Rename | Button::Cut | Button::Delete)));
+    b.erase();
+    let s = b.screen();
+    assert_eq!(s.modal, Modal::None);
+    assert_eq!(
+        s.status.unwrap().0,
+        "The card's MPFree folder stays as it is: what's in it can change."
+    );
+    // Elsewhere on the card (screen 3b): look, load and copy only.
+    select(&mut b, "Breaks");
+    b.enter();
+    let s = b.screen();
+    assert_eq!(s.path, "SD card / Breaks");
+    assert_eq!(s.path_note.as_deref(), Some("look, load, copy"));
+    assert!(s.list_buttons.is_empty());
+    select(&mut b, "Amen.wav");
+    let d = b.screen().detail;
+    assert_eq!(d.off, [Button::Rename, Button::Cut, Button::Delete]);
+    assert!(d.buttons.contains(&Button::Copy) && d.buttons.contains(&Button::Load));
+    for what in [Button::Rename, Button::Cut, Button::Delete] {
+        b.input(Input::Button(what));
+        let s = b.screen();
+        assert_eq!(s.modal, Modal::None, "{what:?}");
+        assert!(s.clipboard.is_none(), "{what:?}");
+        assert_eq!(
+            s.status.unwrap().0,
+            "Only the card's MPFree folder can be changed. Copy puts \u{201c}Amen.wav\u{201d} in your library or in MPFree.",
+            "{what:?}"
+        );
+    }
+    b.input(Input::Button(Button::Copy));
+    // Inside MPFree (screen 3a): Paste and New folder, and Paste says
+    // where it went in the card's words.
+    b.back();
+    select(&mut b, "MPFree");
+    b.enter();
+    select(&mut b, "Samples");
+    b.enter();
+    let s = b.screen();
+    assert_eq!(s.path, "SD card / MPFree / Samples");
+    assert_eq!(s.path_note, None);
+    assert_eq!(s.list_buttons, [Button::Paste, Button::NewFolder]);
+    b.input(Input::Button(Button::Paste));
+    assert_eq!(names(&b), ["Amen.wav"]);
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Pasted \u{201c}Amen.wav\u{201d} into the card's MPFree / Samples."
+    );
+    assert_eq!(
+        std::fs::read(card.join("MPFree/Samples/Amen.wav")).unwrap(),
+        std::fs::read(card.join("Breaks/Amen.wav")).unwrap()
+    );
+    // Renamed, and a folder made there.
+    select(&mut b, "Amen.wav");
+    assert!(b.screen().detail.off.is_empty());
+    b.input(Input::Button(Button::Rename));
+    for _ in 0.."Amen.wav".len() {
+        b.input(Input::Key(Key::Backspace));
+    }
+    for c in "Break.wav".chars() {
+        b.input(Input::Key(Key::Char(c)));
+    }
+    b.input(Input::Key(Key::Done));
+    assert_eq!(names(&b), ["Break.wav"]);
+    b.input(Input::Button(Button::NewFolder));
+    b.input(Input::Key(Key::Done));
+    assert_eq!(names(&b), ["New folder", "Break.wav"]);
+    assert!(card.join("MPFree/Samples/New folder").is_dir());
+    // A library sound cut and pasted onto the card: copied there whole,
+    // then the library's own goes to the Trash.
+    b.go_source(src("Samples"));
+    select(&mut b, "Rhodes chord.wav");
+    b.input(Input::Button(Button::Cut));
+    b.go_source(src("SD card"));
+    select(&mut b, "MPFree");
+    b.enter();
+    select(&mut b, "Samples");
+    b.enter();
+    assert_eq!(b.screen().path, "SD card / MPFree / Samples");
+    b.input(Input::Button(Button::Paste));
+    assert_eq!(names(&b), ["New folder", "Break.wav", "Rhodes chord.wav"]);
+    assert!(card.join("MPFree/Samples/Rhodes chord.wav").is_file());
+    assert!(!lib.root().join("Samples/Rhodes chord.wav").exists());
+    assert!(lib
+        .trash()
+        .unwrap()
+        .iter()
+        .any(|t| t.name == "Rhodes chord.wav"));
+    // Delete there is for good, and asks first (screen 3c).
+    select(&mut b, "Break.wav");
+    b.erase();
+    match &b.screen().modal {
+        Modal::Confirm { text, .. } => {
+            assert_eq!(text, "Delete \u{201c}Break.wav\u{201d} for good?")
+        }
+        m => panic!("{m:?}"),
+    }
+    b.input(Input::ConfirmNo);
+    assert!(card.join("MPFree/Samples/Break.wav").is_file());
+    b.erase();
+    b.input(Input::ConfirmYes);
+    assert_eq!(names(&b), ["New folder", "Rhodes chord.wav"]);
+    assert!(!card.join("MPFree/Samples/Break.wav").exists());
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Deleted Break.wav from the SD card for good"
+    );
+    assert!(
+        lib.trash().unwrap().iter().all(|t| t.name != "Break.wav"),
+        "the card has no Trash"
+    );
+    // Read only again (the card reopened without its window): nothing
+    // changes, and it says so.
+    lib.set_card_saves(false);
+    b.refresh();
+    let s = b.screen();
+    assert_eq!(s.list_buttons, [Button::EjectCard]);
+    assert_eq!(s.path_note, None);
+    select(&mut b, "Rhodes chord.wav");
+    assert!(!b.screen().detail.buttons.contains(&Button::Rename));
+    b.erase();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.screen().status.unwrap().0.contains("read only"));
+    assert_eq!(elsewhere(&card), before, "nothing else on the card changed");
+}
+
+/// Moves the selection to the one row on the SD card (its name may match
+/// a stick project's).
+fn select_card_project(b: &mut Browser) {
+    let s = b.screen();
+    let i = s.rows.iter().position(|r| r.detail == "SD card").unwrap();
+    match s.selected {
+        Some(at) => b.dial(i as i32 - at as i32),
+        None => b.dial(i as i32 + 1),
+    }
+}
+
+/// The SD card plan's screen 5a: while the card is open, Projects lists
+/// its projects (in its MPFree / Projects) beside the stick's, each saying
+/// which drive it is on; a card project opens from there, and Copy to the
+/// stick copies it whole into the stick's Projects.
+#[test]
+fn projects_lists_the_sd_cards_projects_beside_the_sticks() {
+    let (mut b, lib) = browser();
+    let card = card_beside(&lib);
+    std::fs::create_dir_all(card.join("MPFree")).unwrap();
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    let tape = Library::card_projects().join("Tape loops").unwrap();
+    let snap = Snapshot {
+        meta: Meta {
+            name: "Tape loops".into(),
+            tempo: 84.0,
+            saved: 1_794_431_040,
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), "bpm = 84\n".into())],
+    };
+    lib.save_project(&tape, &snap, 10).unwrap();
+    // Before the card is open: the stick's alone, as before.
+    b.go_source(src("Projects"));
+    assert_eq!(names(&b), ["Live set", "Night drive", "Sunday chops"]);
+    assert_eq!(b.screen().list_note, None);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: None,
+    });
+    let s = b.screen();
+    assert_eq!(
+        names(&b),
+        ["Live set", "Night drive", "Sunday chops", "Tape loops"]
+    );
+    let wheres: Vec<&str> = s.rows.iter().map(|r| r.detail.as_str()).collect();
+    assert_eq!(wheres, ["USB stick", "USB stick", "USB stick", "SD card"]);
+    assert!(s.list_note.unwrap().contains("MPFree / Projects"));
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_PROJECTS_HINT));
+    select(&mut b, "Tape loops");
+    let d = b.screen().detail;
+    assert_eq!(
+        d.lines[0],
+        (
+            "On".to_string(),
+            "SD card \u{b7} MPFree / Projects".to_string()
+        )
+    );
+    assert!(d.lines.contains(&("Tempo".into(), "84 BPM".into())));
+    assert_eq!(
+        d.buttons,
+        [
+            Button::Versions,
+            Button::Rename,
+            Button::CopyToStick,
+            Button::Delete
+        ]
+    );
+    // Opened from the card: the app gets its parts, and it is the
+    // project now (a save goes back there).
+    b.take_actions();
+    b.push();
+    let a = b.take_actions();
+    assert!(a.iter().any(
+        |x| matches!(x, BrowseAction::ProjectOpened { snap, .. } if snap.part("transport") == Some("bpm = 84\n"))
+    ));
+    assert_eq!(b.project(), Some(&tape));
+    // Copy to the stick: whole, into the stick's Projects.
+    select(&mut b, "Tape loops");
+    b.input(Input::Button(Button::CopyToStick));
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Copied \u{201c}Tape loops\u{201d} to the USB stick"
+    );
+    let on_stick = Loc::new(Place::Projects, &["Tape loops"]).unwrap();
+    assert_eq!(
+        lib.open_project(&on_stick).unwrap().part("transport"),
+        Some("bpm = 84\n")
+    );
+    assert_eq!(
+        names(&b),
+        [
+            "Live set",
+            "Night drive",
+            "Sunday chops",
+            "Tape loops",
+            "Tape loops"
+        ]
+    );
+    // Delete on the card's copy is for good (the card has no Trash), and
+    // asks first.
+    select_card_project(&mut b);
+    b.erase();
+    match &b.screen().modal {
+        Modal::Confirm { text, .. } => {
+            assert_eq!(text, "Delete \u{201c}Tape loops\u{201d} for good?")
+        }
+        m => panic!("{m:?}"),
+    }
+    b.input(Input::ConfirmNo);
+    assert!(card
+        .join("MPFree/Projects/Tape loops/project.txt")
+        .is_file());
+    // Read only: it still lists and opens, with Earlier saves and Copy to
+    // the stick, and nothing that changes the card.
+    lib.set_card_saves(false);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB · read only".into(),
+        dirty: false,
+        unclean: None,
+    });
+    b.refresh();
+    select_card_project(&mut b);
+    assert_eq!(
+        b.screen().detail.buttons,
+        [Button::Versions, Button::CopyToStick]
+    );
+    // The card goes: its projects go from the list.
+    lib.set_card(None);
+    b.set_card(CardState::Closed);
+    assert_eq!(
+        names(&b),
+        ["Live set", "Night drive", "Sunday chops", "Tape loops"]
+    );
+    assert_eq!(b.screen().list_note, None);
+    assert_eq!(b.screen().rows[3].detail, "Project");
 }
 
 #[test]
@@ -2301,4 +2611,559 @@ fn the_sound_picker_offers_the_sd_card() {
     select(&mut b, "Rhodes chord.wav");
     assert!(b.screen().detail.buttons.contains(&Button::Load));
     assert!(!b.screen().detail.buttons.contains(&Button::Copy));
+}
+
+/// The SD card plan's screen 4a: while the card is open for saving, Save
+/// as asks where, the card first, with each drive's room; the project goes
+/// whole to the drive picked. The first save (no typing) goes to the card
+/// then too. With no card open for saving, Save as is as it was.
+#[test]
+fn save_as_saves_to_the_drive_picked_and_the_first_save_goes_to_the_card() {
+    use mpfree_browser_ui::state::{Purpose, SaveTo};
+    let (mut b, lib) = browser();
+    let snap = |bpm: f64| Snapshot {
+        meta: Meta {
+            tempo: bpm,
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), format!("bpm = {bpm}\n"))],
+    };
+    let t = 1_794_431_040; // 2026-11-11 21:04 UTC
+    fn room(p: &std::path::Path) -> Option<u64> {
+        Some(if p.ends_with("card") {
+            41_200_000_000
+        } else {
+            12_400_000_000
+        })
+    }
+    lib.set_room_probe(room);
+    // No card: no Save to, and Done says Done.
+    b.save_as(t);
+    match &b.screen().modal {
+        Modal::Keyboard { purpose, .. } => assert_eq!(*purpose, Purpose::SaveAs(None)),
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(b.card_hint(), None);
+    b.input(Input::Key(Key::Cancel));
+    // The card open for saving.
+    let card = card_beside(&lib);
+    std::fs::create_dir_all(card.join("MPFree")).unwrap();
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: None,
+    });
+    // The first save: on the card, named for the time, and said so.
+    b.save(snap(90.0), t);
+    let first = Library::card_projects()
+        .join("Project 2026-11-11 21.04")
+        .unwrap();
+    assert!(b
+        .take_actions()
+        .contains(&BrowseAction::ProjectSaved { loc: first.clone() }));
+    assert_eq!(b.project(), Some(&first));
+    assert!(card
+        .join("MPFree/Projects/Project 2026-11-11 21.04/project.txt")
+        .is_file());
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Saved Project 2026-11-11 21.04 on the SD card"
+    );
+    // Save as: Save to, the card picked, each drive's room.
+    b.save_as(t + 60);
+    let to = |b: &Browser| match &b.screen().modal {
+        Modal::Keyboard {
+            purpose: Purpose::SaveAs(Some(to)),
+            ..
+        } => *to,
+        m => panic!("{m:?}"),
+    };
+    assert_eq!(
+        to(&b),
+        SaveTo {
+            card: true,
+            rooms: mpfree_library::Rooms {
+                stick: Some(12_400_000_000),
+                card: Some(41_200_000_000),
+            },
+        }
+    );
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::SAVE_TO_HINT));
+    // A new name is free on both drives: the stick's Night drive is taken.
+    mpfree_browser_ui::sample::type_over(&mut b, "Night drive");
+    b.input(Input::Key(Key::Done));
+    assert_eq!(
+        b.project(),
+        Some(&Library::card_projects().join("Night drive").unwrap())
+    );
+    assert_eq!(lib.copy_project_name("Night drive"), "Night drive 2");
+    assert_eq!(
+        lib.copy_project_name("Project 2026-11-11 21.04"),
+        "Project 2026-11-11 21.04 2",
+        "a name on the card is taken too"
+    );
+    // The USB stick picked: the stick's Projects.
+    b.save_as(t + 120);
+    b.input(Input::SaveTo(false));
+    assert!(!to(&b).card);
+    mpfree_browser_ui::sample::type_over(&mut b, "Tape loops");
+    b.input(Input::Key(Key::Done));
+    let on_stick = Loc::new(Place::Projects, &["Tape loops"]).unwrap();
+    assert_eq!(b.project(), Some(&on_stick));
+    b.save(snap(84.0), t + 180);
+    assert_eq!(
+        lib.open_project(&on_stick).unwrap().part("transport"),
+        Some("bpm = 84\n")
+    );
+    assert_eq!(b.screen().status.unwrap().0, "Saved Tape loops");
+    // Closing the browser (BROWSE) cancels Save as.
+    b.save_as(t + 240);
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+}
+
+/// The SD card plan's screen 4b: a project on the card, saved while the
+/// card is out, asks first. Cancel keeps nothing new anywhere; Save on the
+/// USB stick saves it there, the card's copy as it was, with the takes
+/// still on the card waiting; once the same card is back, the next save
+/// copies them in.
+#[test]
+fn a_card_project_saves_on_the_stick_while_the_card_is_out() {
+    use mpfree_browser_ui::state::{CardOutAsk, Confirm};
+    use mpfree_library::NewSample;
+    let (mut b, lib) = browser();
+    let snap = |bpm: f64| Snapshot {
+        meta: Meta {
+            tempo: bpm,
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), format!("bpm = {bpm}\n"))],
+    };
+    let t = 1_794_431_040;
+    let card = card_beside(&lib);
+    let work = card.join("MPFree/.work/audiotracks");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("take_1.wav"), b"take one").unwrap();
+    let stick_work = lib.work_dir("audiotracks").unwrap();
+    std::fs::write(stick_work.join("take_2.wav"), b"take two").unwrap();
+    let takes = || {
+        vec![
+            NewSample::file("take_1.wav", work.join("take_1.wav")),
+            NewSample::file("take_2.wav", stick_work.join("take_2.wav")),
+        ]
+    };
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: None,
+    });
+    b.save_as(t);
+    mpfree_browser_ui::sample::type_over(&mut b, "Tape loops");
+    b.input(Input::Key(Key::Done));
+    b.save_with(snap(84.0), takes(), t);
+    let on_card = Library::card_projects().join("Tape loops").unwrap();
+    assert_eq!(b.project(), Some(&on_card));
+    let card_dir = card.join("MPFree/Projects/Tape loops");
+    assert!(card_dir.join("samples/take_1.wav").is_file());
+    let card_before = tree(&card_dir);
+    // The card comes out.
+    let gone = lib.root().parent().unwrap().join("card-out");
+    std::fs::rename(&card, &gone).unwrap();
+    lib.set_card(None);
+    lib.set_card_saves(false);
+    b.set_card(CardState::Closed);
+    b.take_actions();
+    b.save_with(snap(90.0), takes(), t + 60);
+    let s = b.screen();
+    match &s.modal {
+        Modal::Confirm { text, what } => {
+            assert_eq!(
+                text,
+                "\u{201c}Tape loops\u{201d} is on the SD card, which is out"
+            );
+            assert_eq!(
+                *what,
+                Confirm::SaveCardOut(CardOutAsk {
+                    read_only: false,
+                    on_card: 1,
+                    on_save: true,
+                })
+            );
+        }
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_OUT_HINT));
+    // The wheel to Cancel, and push: nothing saved anywhere.
+    b.dial(-1);
+    b.push();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b
+        .screen()
+        .status
+        .unwrap()
+        .0
+        .starts_with("Tape loops wasn't saved"));
+    let on_stick = Loc::new(Place::Projects, &["Tape loops"]).unwrap();
+    assert!(lib.open_project(&on_stick).is_err());
+    assert_eq!(b.project(), Some(&on_card));
+    // Again, and Save on the USB stick (+ then push).
+    b.save_with(snap(90.0), takes(), t + 60);
+    b.enter();
+    b.push();
+    assert_eq!(b.project(), Some(&on_stick));
+    assert_eq!(
+        lib.open_project(&on_stick).unwrap().part("transport"),
+        Some("bpm = 90\n")
+    );
+    let stick_dir = lib.root().join("Projects/Tape loops");
+    assert!(stick_dir.join("samples/take_2.wav").is_file());
+    assert!(!stick_dir.join("samples/take_1.wav").exists());
+    let said = b.screen().status.unwrap().0;
+    assert!(
+        said.starts_with("Saved Tape loops. A take is still on the SD card"),
+        "{said}"
+    );
+    // The same card back (read only is enough to read it): the next save
+    // copies the take in, and the card's copy is as it was.
+    std::fs::rename(&gone, &card).unwrap();
+    lib.set_card(Some(card.clone()));
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB · read only".into(),
+        dirty: false,
+        unclean: None,
+    });
+    b.save_with(snap(92.0), takes(), t + 120);
+    assert_eq!(b.screen().modal, Modal::None, "the stick's project saves");
+    assert_eq!(
+        std::fs::read(stick_dir.join("samples/take_1.wav")).unwrap(),
+        b"take one"
+    );
+    assert_eq!(b.screen().status.unwrap().0, "Saved Tape loops");
+    assert_eq!(tree(&card_dir), card_before, "the card's copy as it was");
+    // The card's copy opened from a card in read only: a save asks too,
+    // and says so; its takes can be read, so none waits.
+    b.go_source(src("Projects"));
+    select_card_project(&mut b);
+    b.push();
+    assert_eq!(b.project(), Some(&on_card));
+    b.save_with(snap(96.0), takes(), t + 180);
+    match &b.screen().modal {
+        Modal::Confirm { text, what } => {
+            assert_eq!(
+                text,
+                "\u{201c}Tape loops\u{201d} is on the SD card, which is read only"
+            );
+            assert_eq!(
+                *what,
+                Confirm::SaveCardOut(CardOutAsk {
+                    read_only: true,
+                    on_card: 0,
+                    on_save: true,
+                })
+            );
+        }
+        m => panic!("{m:?}"),
+    }
+    // BROWSE closes the browser: no save.
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert_eq!(tree(&card_dir), card_before);
+}
+
+/// The SD card plan's screen 5b: a project whose last save doesn't check
+/// (a card pulled, or the power cut, while it was written) opens from the
+/// save before, and the sheet says so. OK closes it; Earlier saves lists
+/// the project's saves. Nothing was deleted: the next save keeps the one
+/// that didn't check as an earlier save.
+#[test]
+fn a_last_save_that_doesnt_check_opens_the_save_before() {
+    use mpfree_browser_ui::state::{Confirm, EarlierOpened};
+    let (mut b, lib) = browser();
+    let night = Loc::new(Place::Projects, &["Night drive"]).unwrap();
+    let snap = |bpm: u32| Snapshot {
+        meta: Meta::default(),
+        parts: vec![("transport".into(), format!("bpm = {bpm}\n"))],
+    };
+    let t = 1_794_440_000;
+    b.go_source(src("Projects"));
+    select(&mut b, "Night drive");
+    b.push();
+    b.take_actions();
+    b.open_landed();
+    b.save(snap(90), t);
+    b.save(snap(91), t + 1500);
+    let dir = lib.root().join("Projects/Night drive");
+    // The last save's part, cut short.
+    std::fs::write(dir.join("parts/transport.txt"), "bpm").unwrap();
+    b.input(Input::Button(Button::NewProject));
+    b.take_actions();
+    select(&mut b, "Night drive");
+    b.push();
+    let opened: Vec<Snapshot> = b
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            BrowseAction::ProjectOpened { snap, .. } => Some(snap),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].part("transport"), Some("bpm = 90\n"));
+    assert_eq!(b.project(), Some(&night));
+    let s = b.screen();
+    match &s.modal {
+        Modal::Confirm { text, what } => {
+            assert_eq!(
+                text,
+                "\u{201c}Night drive\u{201d} opened from the save before"
+            );
+            assert_eq!(
+                *what,
+                Confirm::OpenedEarlier(EarlierOpened {
+                    loc: night.clone(),
+                    last: Some("2026-11-11 23:58 UTC".into()),
+                    saved: "2026-11-11 23:33 UTC".into(),
+                    from_stick: false,
+                    on_ok: true,
+                })
+            );
+        }
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(
+        b.card_hint(),
+        Some("Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose")
+    );
+    assert!(s.status.unwrap().1, "said as a warning");
+    // The wheel picks Earlier saves; the push opens them.
+    b.dial(-1);
+    b.push();
+    assert_eq!(b.screen().modal, Modal::None);
+    // The last save first, which didn't check, then the earlier ones.
+    let rows = names(&b);
+    assert_eq!(
+        rows.len(),
+        1 + lib.versions(&night).unwrap().len(),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows[0],
+        "Saved 2026-11-11 23:58 UTC \u{b7} doesn\u{2019}t check"
+    );
+    assert_eq!(rows[1], "Saved 2026-11-11 23:33 UTC");
+    // It opens as it is, said.
+    select(&mut b, &rows[0]);
+    b.input(Input::Button(Button::Open));
+    if matches!(b.screen().modal, Modal::Confirm { .. }) {
+        b.input(Input::ConfirmYes);
+    }
+    let opened: Vec<Snapshot> = b
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            BrowseAction::ProjectOpened { snap, .. } => Some(snap),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].part("transport"), Some("bpm"));
+    let (line, warn) = b.screen().status.unwrap();
+    assert!(
+        line.starts_with("Opened the last save of Night drive as it is"),
+        "{line}"
+    );
+    assert!(warn);
+    // Back, and the sheet again: OK closes it, and nothing else changes.
+    b.back();
+    b.input(Input::Button(Button::NewProject));
+    b.take_actions();
+    select(&mut b, "Night drive");
+    b.push();
+    b.take_actions();
+    b.input(Input::ConfirmYes);
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.take_actions().is_empty());
+    // A tap beside the sheet, or BROWSE, closes it as OK does.
+    b.input(Input::Button(Button::NewProject));
+    b.take_actions();
+    select(&mut b, "Night drive");
+    b.push();
+    b.take_actions();
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+    // Saved: the next save carries on from it, and keeps the one that
+    // didn't check as an earlier save.
+    b.open_landed();
+    let before = lib.versions(&night).unwrap().len();
+    b.save(snap(92), t + 3000);
+    assert_eq!(lib.open_project_checked(&night).unwrap().fell_back, None);
+    let v = lib.versions(&night).unwrap();
+    assert_eq!(v.len(), before + 1);
+    assert_eq!(v[0].saved, t + 1500, "the one that didn't check, kept");
+    // Earlier saves lists it as any other now.
+    b.input(Input::Button(Button::Versions));
+    let rows = names(&b);
+    assert_eq!(rows.len(), v.len(), "{rows:?}");
+}
+
+/// The SD card plan's screens 8a to 8c (B4a): a card open read only for
+/// its "in use" mark, on a stick that saves to cards, says why and offers
+/// Check card; what the check found comes on a sheet, Repair… asks again
+/// (on Cancel) before anything is asked of the app, and Not now or Cancel
+/// keep the card read only.
+#[test]
+fn check_card_says_what_it_found_and_repair_asks_first() {
+    use mpfree_browser_ui::state::Confirm;
+    use mpfree_browser_ui::{CardCheck, Unclean};
+    let (mut b, lib) = browser();
+    let card = card_beside(&lib);
+    let before = tree(&card);
+    b.go_source(src("SD card"));
+    b.take_actions();
+    lib.set_card(Some(card.clone()));
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: true,
+        unclean: Some(Unclean::Marked),
+    });
+    let s = b.screen();
+    assert_eq!(s.path, "SD card \u{b7} read only");
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_HINT));
+    assert_eq!(s.list_buttons, [Button::CheckCard, Button::EjectCard]);
+    assert!(s
+        .list_note
+        .as_deref()
+        .is_some_and(|n| n.starts_with("It wasn't put away cleanly last time")));
+    assert_eq!(s.status, None, "the note says why, not the status line");
+    assert_eq!(s.detail.title, "SD card, read only");
+    assert_eq!(
+        s.detail.lines,
+        [
+            ("Format".to_string(), "exFAT, 63.9 GB".to_string()),
+            ("Why".to_string(), "not put away cleanly".to_string()),
+            (
+                "Last checked".to_string(),
+                "not since MPFree started".to_string()
+            ),
+        ]
+    );
+    assert!(s.detail.note.contains("changes nothing"));
+    // Inside a folder: no note, no Check card.
+    b.input(Input::Row(0));
+    let s = b.screen();
+    assert_eq!(s.list_note, None);
+    assert_eq!(s.list_buttons, [Button::EjectCard]);
+    b.back();
+    // Check card: asked of the app, which closes the card meanwhile.
+    b.input(Input::Button(Button::CheckCard));
+    assert_eq!(b.take_actions(), [BrowseAction::CheckCard]);
+    lib.set_card(None);
+    b.set_card(CardState::Checking);
+    let s = b.screen();
+    assert_eq!(s.path, "SD card \u{b7} checking");
+    assert!(s.rows.is_empty() && s.list_buttons.is_empty());
+    assert_eq!(s.detail.kind, "Checking the SD card (about a minute)…");
+    // What it found: the files check clean, the mark is still set.
+    let found = CardCheck {
+        files: Some(4490),
+        marked: true,
+        ..Default::default()
+    };
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    lib.set_card(Some(card.clone()));
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: true,
+        unclean: Some(Unclean::Marked),
+    });
+    assert!(matches!(
+        &b.screen().modal,
+        Modal::Confirm { text, what: Confirm::CardChecked(k) }
+            if text == "The card\u{2019}s files check clean" && k.on_repair && k.files == Some(4490)
+    ));
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_CHECKED_HINT));
+    // Not now: read only, nothing asked.
+    b.input(Input::ConfirmNo);
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.take_actions().is_empty());
+    assert!(b
+        .screen()
+        .status
+        .is_some_and(|(m, _)| m.contains("stays read only")));
+    assert!(b.screen().detail.lines[2].1.ends_with(": mark set"));
+    // Repair…: screen 8c, on Cancel; a push there is Cancel.
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    b.push();
+    assert!(matches!(
+        &b.screen().modal,
+        Modal::Confirm { text, what: Confirm::RepairCard(false) } if text == "Repair the SD card?"
+    ));
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_OUT_HINT));
+    assert!(b.take_actions().is_empty(), "nothing asked of the app yet");
+    b.push();
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.take_actions().is_empty());
+    // BROWSE answers both sheets as Not now and Cancel.
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+    // Repair the card: the wheel to it, then the push.
+    b.card_checked(Ok(found.clone()), 1_794_440_000);
+    b.push();
+    b.dial(1);
+    b.push();
+    assert_eq!(b.take_actions(), [BrowseAction::RepairCard]);
+    b.set_card(CardState::Repairing);
+    assert_eq!(b.screen().path, "SD card \u{b7} repairing");
+    b.card_repaired(Ok(()));
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+        unclean: None,
+    });
+    let s = b.screen();
+    assert!(s
+        .status
+        .is_some_and(|(m, bad)| !bad && m.starts_with("The SD card is repaired")));
+    assert_eq!(s.list_note, None);
+    assert!(!s.list_buttons.contains(&Button::CheckCard));
+    // A clean check, or one that couldn't finish: no sheet.
+    b.card_checked(Ok(CardCheck::default()), 1_794_440_000);
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b
+        .screen()
+        .status
+        .is_some_and(|(m, _)| m.contains("checks clean")));
+    b.card_checked(
+        Ok(CardCheck {
+            unfinished: true,
+            ..Default::default()
+        }),
+        1_794_440_000,
+    );
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b
+        .screen()
+        .status
+        .is_some_and(|(m, bad)| bad && m.contains("couldn\u{2019}t finish")));
+    // Problems found: said so.
+    b.card_checked(
+        Ok(CardCheck {
+            problems: true,
+            ..Default::default()
+        }),
+        1_794_440_000,
+    );
+    assert!(matches!(
+        &b.screen().modal,
+        Modal::Confirm { text, .. } if text == "The check found problems on the card"
+    ));
+    // The card on disk is as it was: the browser never touched it.
+    assert_eq!(tree(&card), before);
 }

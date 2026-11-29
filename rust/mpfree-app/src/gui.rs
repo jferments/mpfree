@@ -14805,6 +14805,9 @@ impl Player {
         match mpfree_library::Library::at(dir) {
             Ok(lib) => {
                 let root = lib.root().display().to_string();
+                // Each drive's room, for Save as's Save to (statvfs; the
+                // library's worker asks, never the screen).
+                lib.set_room_probe(|p| crate::sys::drive_room(p).map(|(_, free, _)| free));
                 self.set_browser(mpfree_browser_ui::Browser::new(lib), lists);
                 self.say(format!("browser: the library is {root}"));
                 self.recover_audio_files();
@@ -15187,6 +15190,8 @@ impl Player {
             // thread; sd_card_tick gives the browser its answer.
             A::OpenCard => self.sd_card.open(),
             A::EjectCard => self.ask_eject(),
+            A::CheckCard => self.mend_card(false),
+            A::RepairCard => self.mend_card(true),
             // Projects (project.rs).
             A::SaveRequested => self.ask_save(),
             A::NewProject => {
@@ -15355,8 +15360,14 @@ impl Player {
     fn sd_card_tick(&mut self) {
         // The card is in use while takes record on it, and while takes play
         // from their files there (its opening counts them), too.
+        // And while the project open is on it, so its saves find it open
+        // (the SD card plan's B3).
         let using = self.browsing()
             || self.browser.as_ref().is_some_and(|b| b.busy())
+            || self.browser.as_ref().is_some_and(|b| {
+                b.project()
+                    .is_some_and(|l| l.place == mpfree_library::Place::Card)
+            })
             || self.card_takes.holds()
             || self.card_lease.as_ref().is_some_and(|l| l.users() > 0);
         let dos = self.card_takes.tick(std::time::Instant::now());
@@ -15364,12 +15375,18 @@ impl Player {
         for h in self.sd_card.tick(using) {
             use crate::sd_card::Heard;
             use mpfree_browser_ui::CardState;
+            // Whether the card's MPFree folder can change in the browser:
+            // only while the window has it writable, at the card's own
+            // MPFree folder (the SD card plan's B3).
+            let mut saves = false;
             let (mount, state) = match h {
                 Heard::Say(line) => {
                     self.say(line);
                     continue;
                 }
                 Heard::Open(card) => {
+                    saves = card.write.as_deref()
+                        == Some(card.mount.join(mpfree_library::CARD_FOLDER).as_path());
                     // The card is a drive of its own for the audio tracks,
                     // and this opening the one their takes there read on.
                     let lease = self.card_lease(&card.mount);
@@ -15390,6 +15407,16 @@ impl Player {
                         CardState::Open {
                             about: card.describe(),
                             dirty: card.dirty,
+                            // Screen 8a: Check card, when a repair can
+                            // mend what kept it read only.
+                            unclean: card.unclean.map(|u| match u {
+                                crate::sd_card::Unclean::Marked => {
+                                    mpfree_browser_ui::Unclean::Marked
+                                }
+                                crate::sd_card::Unclean::Problems => {
+                                    mpfree_browser_ui::Unclean::Problems
+                                }
+                            }),
                         },
                     )
                 }
@@ -15436,9 +15463,22 @@ impl Player {
                     self.tell("The SD card stays in: MPFree still had files open on it");
                     continue;
                 }
+                // Check card (B4a): what it found, on screen 8b's sheet;
+                // the card's opening again follows.
+                Heard::Checked(r) => {
+                    self.card_checked(r);
+                    continue;
+                }
+                // Repair the card (screen 8c): the card opens for saving
+                // next, or read only.
+                Heard::Repaired(r) => {
+                    self.card_repaired(r);
+                    continue;
+                }
             };
             if let Some(b) = self.browser.as_mut() {
                 b.library().set_card(mount);
+                b.library().set_card_saves(saves);
                 b.set_card(state);
                 if self.view == View::Browser {
                     mpfree_browser_ui::show(&mut self.ui, b);
@@ -15476,6 +15516,97 @@ impl Player {
     fn card_gone(&mut self) {
         if let Some(l) = self.card_lease.take() {
             l.revoke();
+        }
+    }
+
+    // ------------------------------------------- Check card, Repair the card
+
+    /// Check card (the SD card plan's screen 8a) or, chosen on screen 8c's
+    /// sheet, Repair the card (`repair`), from the Browser's SD card place:
+    /// the card's opening revoked first, so whatever plays from it lets go
+    /// (it is read only, so nothing records there), then the slot closes
+    /// it, hands it to the stick's write window and opens it again
+    /// ([`crate::sd_card::Slot::check`], [`crate::sd_card::Slot::repair`]).
+    /// Not while an Eject is asked for or under way.
+    fn mend_card(&mut self, repair: bool) {
+        use mpfree_browser_ui::CardState;
+        let what = if repair { "repair" } else { "check" };
+        if self.eject.is_some() || self.eject_asked || !self.sd_card.can_mend() {
+            self.say(format!("sd card: no {what} now: the card is busy"));
+            self.tell("The SD card can't be checked or repaired just now");
+            return;
+        }
+        self.say(format!("sd card: {what} asked for"));
+        self.card_gone();
+        let dos = self.card_takes.closed();
+        self.card_do(dos);
+        if repair {
+            self.sd_card.repair();
+        } else {
+            self.sd_card.check();
+        }
+        if let Some(b) = self.browser.as_mut() {
+            b.library().set_card(None);
+            b.library().set_card_saves(false);
+            b.set_card(if repair {
+                CardState::Repairing
+            } else {
+                CardState::Checking
+            });
+            if self.view == View::Browser {
+                mpfree_browser_ui::show(&mut self.ui, b);
+            }
+        }
+    }
+
+    /// What Check card found, or why there was no check: for the log, and
+    /// screen 8b's sheet (or the status line) in the Browser. The card's
+    /// opening again follows.
+    fn card_checked(&mut self, r: Result<crate::sd_card::Checked, String>) {
+        let r = match r {
+            Ok(k) => {
+                self.say(format!(
+                    "sd card: checked: {} (fsck.exfat -n exit code {}, {} files, in-use mark {}, disk-error bit {})",
+                    k.message,
+                    k.problems,
+                    k.files.map_or_else(|| "?".to_string(), |n| n.to_string()),
+                    if k.marked { "set" } else { "clear" },
+                    if k.diskerror { "set" } else { "clear" }
+                ));
+                Ok(mpfree_browser_ui::CardCheck {
+                    problems: k.problems != 0 && !k.unfinished(),
+                    unfinished: k.unfinished(),
+                    files: k.files,
+                    marked: k.marked,
+                    diskerror: k.diskerror,
+                    on_repair: true,
+                })
+            }
+            Err(why) => {
+                self.say(format!("sd card: not checked: {why}"));
+                Err(why)
+            }
+        };
+        if let Some(b) = self.browser.as_mut() {
+            b.card_checked(r, now_utc());
+            if self.view == View::Browser {
+                mpfree_browser_ui::show(&mut self.ui, b);
+            }
+        }
+    }
+
+    /// Repair the card's answer: for the log and the Browser's status
+    /// line. The card's opening follows (for saving once repaired).
+    fn card_repaired(&mut self, r: Result<(), String>) {
+        match &r {
+            Ok(()) => self.say("sd card: repaired, as asked; it opens for saving".to_string()),
+            Err(why) => self.say(format!("sd card: not repaired: {why}")),
+        }
+        if let Some(b) = self.browser.as_mut() {
+            b.card_repaired(r);
+            if self.view == View::Browser {
+                mpfree_browser_ui::show(&mut self.ui, b);
+            }
         }
     }
 
@@ -18305,6 +18436,10 @@ impl Player {
         if v != View::Browser {
             self.leave_preset_picker();
             self.leave_xy_browse();
+            // BROWSE cancels Save as (its hint line says so).
+            if let Some(b) = self.browser.as_mut() {
+                b.closed();
+            }
         }
         if v != View::Synth && self.synth_pick.is_some() {
             // The app closed it too (another page keeps the pick).
@@ -25167,8 +25302,32 @@ fn browser_set_soundcheck(fonts: Fonts) -> Result<Player, String> {
 /// a scratch library, open read only as the pad player opens the real one
 /// (nothing is asked of the stick), Rhodes chord picked. Removed again once
 /// the browser has read what it shows. For the manual's Saving chapter.
-fn browser_sd_card(fonts: Fonts) -> Result<Player, String> {
-    use mpfree_browser_ui::sample::{fill, fill_card, select, source};
+/// Which of the SD card's manual shots [`browser_sd_card`] draws.
+#[derive(Clone, Copy, PartialEq)]
+enum CardShot {
+    /// The card open read only, Rhodes chord.wav picked.
+    ReadOnly,
+    /// Open for saving: a sound pasted in its MPFree folder.
+    Saving,
+    /// Projects with the card's beside the stick's (screen 5a).
+    Projects,
+    /// Save as with Save to, the card picked (screen 4a).
+    SaveAs,
+    /// A card not put away cleanly, read only: Check card (screen 8a).
+    Check,
+    /// What Check card found (screen 8b).
+    Checked,
+}
+
+fn browser_sd_card(fonts: Fonts, shot: CardShot) -> Result<Player, String> {
+    use mpfree_browser_ui::sample::{
+        fill, fill_card, fill_card_folder, into, sample_room, save_card_project, select, source,
+        type_over,
+    };
+    let saving = !matches!(
+        shot,
+        CardShot::ReadOnly | CardShot::Check | CardShot::Checked
+    );
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -25178,6 +25337,9 @@ fn browser_sd_card(fonts: Fonts) -> Result<Player, String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let lib = fill(&dir)?;
         let card = fill_card(&lib, &dir.join("card"))?;
+        if saving {
+            fill_card_folder(&lib, &dir.join("card"))?;
+        }
         let mut p = sample_sampler(fonts);
         p.set_browser(mpfree_browser_ui::Browser::inline(lib), "");
         p.take_actions();
@@ -25187,11 +25349,55 @@ fn browser_sd_card(fonts: Fonts) -> Result<Player, String> {
         // OpenCard: the stand-in is opened here, not asked of the stick.
         b.take_actions();
         b.library().set_card(Some(card));
+        b.library().set_card_saves(saving);
         b.set_card(mpfree_browser_ui::CardState::Open {
             about: "exFAT, 63.9 GB".into(),
-            dirty: false,
+            dirty: shot == CardShot::Check || shot == CardShot::Checked,
+            unclean: (shot == CardShot::Check || shot == CardShot::Checked)
+                .then_some(mpfree_browser_ui::Unclean::Marked),
         });
-        select(b, "Rhodes chord.wav");
+        if shot == CardShot::Checked {
+            // What Check card found (screen 8b): the files check clean,
+            // the mark Akai's system leaves still set.
+            b.card_checked(
+                Ok(mpfree_browser_ui::CardCheck {
+                    files: Some(4490),
+                    marked: true,
+                    ..Default::default()
+                }),
+                1_794_440_000,
+            );
+        } else if shot == CardShot::Check {
+            // Screen 8a: nothing picked, the Selected column says why.
+        } else if shot == CardShot::SaveAs {
+            // Save as over Projects, Save to with each drive's room.
+            b.library().set_room_probe(sample_room);
+            b.go_source(source("Projects"));
+            b.save_as(1_794_431_040);
+            type_over(b, "Night drive 2");
+        } else if shot == CardShot::Projects {
+            // Tape loops saved on the card, then Projects (screen 5a).
+            save_card_project(b.library()).map_err(|e| format!("Tape loops: {e}"))?;
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+        } else if saving {
+            // Open for saving (the SD card plan's screen 3a): a sound
+            // copied from the card's Breaks and pasted in its MPFree
+            // folder's Samples.
+            into(b, "Breaks");
+            select(b, "Kick 01.wav");
+            b.input(mpfree_browser_ui::Input::Button(
+                mpfree_browser_ui::Button::Copy,
+            ));
+            b.back();
+            into(b, mpfree_library::CARD_FOLDER);
+            into(b, "Samples");
+            b.input(mpfree_browser_ui::Input::Button(
+                mpfree_browser_ui::Button::Paste,
+            ));
+        } else {
+            select(b, "Rhodes chord.wav");
+        }
         p.step_browser();
         p.take_actions();
         Ok(p)
@@ -25265,6 +25471,7 @@ fn browser_midi(fonts: Fonts, sheet: bool) -> Result<Player, String> {
         b.set_card(mpfree_browser_ui::CardState::Open {
             about: "exFAT, 63.9 GB".into(),
             dirty: false,
+            unclean: None,
         });
         select(b, "Bassline.mid");
         p.step_browser();
@@ -25412,7 +25619,7 @@ fn place_hint(b: &mpfree_browser_ui::Browser) -> Option<&'static str> {
     } else if b.sets_shown() {
         Some(mpfree_browser_ui::SETS_HINT)
     } else {
-        None
+        b.card_hint()
     }
 }
 
@@ -29427,9 +29634,47 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         Err(e) => eprintln!("browser-samples-standard: not drawn ({e})"),
     }
     // The browser's SD card place, a stand-in card open read only.
-    match browser_sd_card(fonts()) {
+    match browser_sd_card(fonts(), CardShot::ReadOnly) {
         Ok(card) => out.push(("browser-sd-card", card)),
         Err(e) => eprintln!("browser-sd-card: not drawn ({e})"),
+    }
+    // The card open for saving: a sound pasted in its MPFree folder.
+    match browser_sd_card(fonts(), CardShot::Saving) {
+        Ok(card) => out.push(("browser-sd-card-saving", card)),
+        Err(e) => eprintln!("browser-sd-card-saving: not drawn ({e})"),
+    }
+    // Projects with the card in: Tape loops on the card beside the stick's.
+    match browser_sd_card(fonts(), CardShot::Projects) {
+        Ok(card) => out.push(("browser-projects-card", card)),
+        Err(e) => eprintln!("browser-projects-card: not drawn ({e})"),
+    }
+    // Save as with the card open for saving: Save to, the card picked.
+    match browser_sd_card(fonts(), CardShot::SaveAs) {
+        Ok(card) => out.push(("browser-save-as-card", card)),
+        Err(e) => eprintln!("browser-save-as-card: not drawn ({e})"),
+    }
+    // A card not put away cleanly, read only: why, and Check card.
+    match browser_sd_card(fonts(), CardShot::Check) {
+        Ok(card) => out.push(("browser-sd-card-check", card)),
+        Err(e) => eprintln!("browser-sd-card-check: not drawn ({e})"),
+    }
+    // What Check card found: Repair… or Not now.
+    match browser_sd_card(fonts(), CardShot::Checked) {
+        Ok(card) => out.push(("browser-sd-card-checked", card)),
+        Err(e) => eprintln!("browser-sd-card-checked: not drawn ({e})"),
+    }
+    // The card's notes at Prefs' Standard Text size (touch A10): the head's
+    // note while saving, Projects' line at the list's foot and the card's
+    // mark, and why Check card helps.
+    for (name, shot) in [
+        ("browser-sd-card-saving-standard", CardShot::Saving),
+        ("browser-projects-card-standard", CardShot::Projects),
+        ("browser-sd-card-check-standard", CardShot::Check),
+    ] {
+        match browser_sd_card(fonts(), shot) {
+            Ok(card) => out.push((name, standard(card))),
+            Err(e) => eprintln!("{name}: not drawn ({e})"),
+        }
     }
     // A MIDI file on the SD card picked (step 3 of the phrases, board F):
     // Make a phrase beside Load and Copy; then its sheet over the Selected
@@ -44388,7 +44633,8 @@ mod tests {
             state(&p),
             CardState::Open {
                 about: "exFAT, 63.9 GB".into(),
-                dirty: true
+                dirty: true,
+                unclean: None,
             }
         );
         let b = p.browser.as_ref().unwrap();
@@ -44415,6 +44661,152 @@ mod tests {
         until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
         assert!(p.browser.as_ref().unwrap().library().card().is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Check card and Repair the card (the SD card plan's B4a), on the
+    /// stand-in windows: a card Akai's system had (marked in use) opens
+    /// read only with Check card; the check's sheet (screen 8b), Repair…
+    /// and screen 8c's Repair the card; then the card opens for saving.
+    /// Not now and the check itself leave it as it was.
+    #[test]
+    fn check_card_and_repair_the_card_open_a_marked_card_for_saving() {
+        use crate::sd_card::tests::stand_in::StandIn;
+        use mpfree_browser_ui::sample::source;
+        use mpfree_browser_ui::state::{Confirm, Modal};
+        use mpfree_browser_ui::{Button, CardState, Input, Unclean};
+        use std::time::Duration;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("mpfree-card-mend-{}-{nanos}", std::process::id()));
+        let windows = StandIn::start(&dir);
+        windows.mark(Some("marked"));
+        let mut p = browser_samples(Fonts::embedded()).unwrap();
+        p.sd_card = windows.slot();
+        let state = |p: &Player| p.browser.as_ref().unwrap().card().clone();
+        let until = |p: &mut Player, done: &dyn Fn(&Player) -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !done(p) {
+                assert!(
+                    Instant::now() < end,
+                    "not yet: {:?} {:?}",
+                    state(p),
+                    p.said_all
+                );
+                p.tick(0.01);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let modal = |p: &Player| p.browser.as_ref().unwrap().screen().modal;
+        let read_only_marked = CardState::Open {
+            about: "exFAT, 63.9 GB".into(),
+            dirty: true,
+            unclean: Some(Unclean::Marked),
+        };
+        p.browser.as_mut().unwrap().go_source(source("SD card"));
+        p.step_browser();
+        until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
+        assert_eq!(state(&p), read_only_marked);
+        let tap = |p: &mut Player, b: Button| {
+            p.browser.as_mut().unwrap().input(Input::Button(b));
+            p.step_browser();
+        };
+        // Check card: closed, checked, the sheet, opened read only again.
+        assert!(p
+            .browser
+            .as_ref()
+            .unwrap()
+            .screen()
+            .list_buttons
+            .contains(&Button::CheckCard));
+        tap(&mut p, Button::CheckCard);
+        assert_eq!(state(&p), CardState::Checking);
+        assert!(p.browser.as_ref().unwrap().library().card().is_none());
+        until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
+        assert_eq!(state(&p), read_only_marked);
+        assert!(matches!(
+            modal(&p),
+            Modal::Confirm { what: Confirm::CardChecked(k), .. }
+                if k.marked && !k.problems && k.files == Some(4490)
+        ));
+        assert!(p
+            .said_all
+            .iter()
+            .any(|l| l.starts_with("sd card: checked: ") && l.contains("in-use mark set")));
+        assert!(
+            windows.dir.join("marked").exists(),
+            "the check changed nothing"
+        );
+        // Not now: as it was.
+        p.browser.as_mut().unwrap().input(Input::ConfirmNo);
+        p.step_browser();
+        assert_eq!(state(&p), read_only_marked);
+        // Check card again, Repair…, Repair the card.
+        tap(&mut p, Button::CheckCard);
+        until(&mut p, &|p| matches!(modal(p), Modal::Confirm { .. }));
+        p.browser.as_mut().unwrap().input(Input::ConfirmYes);
+        assert!(matches!(
+            modal(&p),
+            Modal::Confirm {
+                what: Confirm::RepairCard(false),
+                ..
+            }
+        ));
+        p.browser.as_mut().unwrap().input(Input::ConfirmYes);
+        p.step_browser();
+        assert_eq!(state(&p), CardState::Repairing);
+        until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
+        assert_eq!(
+            state(&p),
+            CardState::Open {
+                about: "exFAT, 63.9 GB".into(),
+                dirty: false,
+                unclean: None,
+            }
+        );
+        assert!(!windows.dir.join("marked").exists(), "repaired");
+        let b = p.browser.as_ref().unwrap();
+        assert!(b.library().card_saves(), "open for saving");
+        assert!(b
+            .status_line()
+            .is_some_and(|(t, bad)| !bad && t.starts_with("The SD card is repaired")));
+        assert!(p
+            .said_all
+            .iter()
+            .any(|l| l == "sd card: repaired, as asked; it opens for saving"));
+        drop(windows);
+    }
+
+    /// Train 220's control sweep: on the Save as shot, the card picked in
+    /// Save to (the SD card plan's screen 4a), the stick's choice does
+    /// something and the card's, picked already, is off rather than dead;
+    /// nothing else on the screen is dead either.
+    #[test]
+    fn save_to_has_no_dead_choice_on_the_save_as_shot() {
+        use crate::smoke::{on_big_stack, sweep, Outcome};
+        let rows = on_big_stack(|| {
+            let make = || browser_sd_card(Fonts::embedded(), CardShot::SaveAs).unwrap();
+            let mut p = make();
+            let mut fresh = make;
+            sweep("browser-save-as-card", &mut p, &mut fresh)
+        });
+        let save_to: Vec<&crate::smoke::Row> =
+            rows.iter().filter(|r| r.target.id == "save-to").collect();
+        assert_eq!(save_to.len(), 2, "both drives swept");
+        assert_eq!(save_to[0].outcome, Outcome::Off, "the card, picked");
+        assert!(
+            !matches!(save_to[1].outcome, Outcome::Dead | Outcome::Off),
+            "the stick: {:?}",
+            save_to[1].outcome
+        );
+        let dead: Vec<String> = rows
+            .iter()
+            .filter(|r| r.outcome == Outcome::Dead)
+            .map(|r| format!("{} #{}", r.key(), r.target.index))
+            .collect();
+        assert!(dead.is_empty(), "dead: {dead:?}");
     }
 
     /// S2b phase B2a: the card opened is a drive of its own for the audio

@@ -12,8 +12,11 @@ abletown arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page;
 abletown arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 abletown arrange-instruments 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+abletown browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 abletown browser-samples 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+abletown browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 abletown browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 abletown browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 abletown chain 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
@@ -112,8 +115,11 @@ console arrange-song-takes 4 # touch A9 (29 Nov): a performance page, so words c
 console arrange-song-tempo 7 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console arrange-song-tracks 3 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console browser 2 # before the theme refactor (phase 0 baseline)
+console browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+console browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 console browser-samples 6 # before the theme refactor (phase 0 baseline)
 console browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+console browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 console browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 console browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 console chain 1 # before the theme refactor (phase 0 baseline)
@@ -208,8 +214,11 @@ default arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 default arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 default arrange-song-picks-drag 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 default browser 2 # before the theme refactor (phase 0 baseline)
+default browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+default browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 default browser-samples 6 # before the theme refactor (phase 0 baseline)
 default browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+default browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 default browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 default browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 default chain 1 # before the theme refactor (phase 0 baseline)
@@ -270,8 +279,11 @@ light arrange-show 4 # touch A9 (29 Nov): a performance page, so words count und
 light arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light browser 2 # Light (phase 4): faint text, under 3:1 in Default too
+light browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+light browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 light browser-samples 6 # Light (phase 4): faint text, under 3:1 in Default too
 light browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+light browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 light browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 light browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 light chain 1 # Light (phase 4): faint text, under 3:1 in Default too
@@ -346,8 +358,11 @@ slate arrange-instruments 1 # Slate (22 Nov): faded off-state labels and small m
 slate arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate browser 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+slate browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 slate browser-samples 6 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+slate browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 slate browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 slate browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 slate chain 2 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
@@ -420,8 +435,11 @@ spaceship arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 N
 spaceship arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 spaceship arrange-show 2 # the transport bar's faint Undo, as on every Arrange page in this theme (live shows B1); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 spaceship browser 2 # before the theme refactor (phase 0 baseline)
+spaceship browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+spaceship browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 spaceship browser-samples 6 # before the theme refactor (phase 0 baseline)
 spaceship browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+spaceship browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 spaceship browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 spaceship browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 spaceship chain 1 # before the theme refactor (phase 0 baseline)
@@ -514,8 +532,11 @@ synthwave arrange-show 2 # touch A9 (29 Nov): a performance page, so words count
 synthwave arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave browser 2 # before the theme refactor (phase 0 baseline)
+synthwave browser-projects-card 3 # each stick row's star while not starred, as browser; the SD card's row has none (SD card plan B3b, screen 5a)
+synthwave browser-projects-card-standard 3 # touch A10 (29 Nov): as browser-projects-card at Standard text (each stick row's star while not starred; the SD card's row has none)
 synthwave browser-samples 6 # before the theme refactor (phase 0 baseline)
 synthwave browser-samples-standard 6 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
+synthwave browser-save-as-card 2 # the stars of the Projects rows under the Save as sheet, as browser; none of the sheet's own (SD card plan B3b, screen 4a)
 synthwave browser-standard 2 # touch A10 (29 Nov): as browser at Standard text (the same runs: each row's star while not starred)
 synthwave browser-xy-layouts 2 # as browser (the same runs: each row's star while not starred)
 synthwave chain 1 # before the theme refactor (phase 0 baseline)

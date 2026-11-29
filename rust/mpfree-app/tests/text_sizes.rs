@@ -414,6 +414,25 @@ fn the_browser_at_standard_draws_names_at_twenty_and_titles_at_twenty_four() {
     assert_eq!(at("36 KB"), [16.0], "a row's size");
     assert_eq!(at("Break 92"), [16.0], "a pad on the map");
     assert_eq!(at("Next pad hit"), [20.0], "a button");
+    // The SD card's places: Projects' line at the list's foot and the
+    // card's mark, and why Check card helps.
+    let lines = standard_page("browser-projects-card-standard");
+    let at = |w: &str| sizes_of(&lines, w);
+    assert_eq!(at("Tape loops"), [20.0, 24.0]);
+    assert_eq!(at("Copy to the stick"), [20.0], "a button");
+    let lines = standard_page("browser-sd-card-check-standard");
+    let at = |w: &str| sizes_of(&lines, w);
+    assert_eq!(at("Last checked"), [16.0], "a fact's name");
+    assert_eq!(at("not since MPFree started"), [20.0], "a fact");
+    // While saving, a status line too long for 16 px steps down to
+    // Compact's 14 rather than be cut short.
+    let text = std::fs::read_to_string(dump().join("browser-sd-card-saving-standard.text.tsv"))
+        .expect("browser-sd-card-saving-standard");
+    let small: Vec<Small> = read_lines(&text)
+        .into_iter()
+        .filter(|l| l.px < 16.0 && !(l.text.starts_with("Pasted") && l.px >= 14.0))
+        .collect();
+    assert!(small.is_empty(), "under 16 px:\n{}", show(&small));
 }
 
 #[test]
