@@ -20648,6 +20648,7 @@ impl Player {
                 | time_view::RECORD
                 | time_view::CLIP_CARD
                 | time_view::TAKES
+                | time_view::FOLD
                 | time_view::MORPH
                 | time_view::SONG
                 | time_view::SONG_LIST
@@ -21761,6 +21762,27 @@ pub fn sample_kits() -> Vec<KitView> {
         kit("Techno", [0x3F, 0x00, 0x00], 16),
         kit("Afrobeat", [0x3B, 0x3B, 0x09], 14),
     ]
+}
+
+/// Perform's Clips grid as the `clips-perform` sample has it (sequencer
+/// S4's mockup C; the touch plan's A8): the chords queued, the glitch
+/// ending, clips over the song, the scenes named, the Record column
+/// folded or, with `open`, open.
+pub fn sample_clips_perform(fonts: Fonts, open: bool) -> Result<Player, String> {
+    let s = mpfree_time_ui::sample::playing()?;
+    let mut p = quiet_player(fonts);
+    let mut st = s.state();
+    st.perform = true;
+    st.song_on = true;
+    st.saved = st.focus().into_iter().collect();
+    st.scenes = ["Intro", "Verse", "Break", "Drop"]
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+    st.record_open = open;
+    p.apply(ToUi::Time(Box::new(st)));
+    p.apply(ToUi::Show(View::Arrange));
+    Ok(p)
 }
 
 /// The pad player in a busy moment, for screenshots: a few pads lit, a
@@ -26833,23 +26855,14 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     // Perform's grid (sequencer S4, mockup C): five big rows, the chords
     // queued for the next bar with a countdown, the glitch ending there,
     // NEXT on the transport bar, and the clips played over the song, so
-    // "Back to song" shows.
-    match mpfree_time_ui::sample::playing() {
-        Ok(s) => {
-            let mut p = quiet_player(fonts());
-            let mut st = s.state();
-            st.perform = true;
-            st.song_on = true;
-            st.saved = st.focus().into_iter().collect();
-            st.scenes = ["Intro", "Verse", "Break", "Drop"]
-                .iter()
-                .map(|n| n.to_string())
-                .collect();
-            p.apply(ToUi::Time(Box::new(st)));
-            p.apply(ToUi::Show(View::Arrange));
-            out.push(("clips-perform", p));
+    // "Back to song" shows. The Record column folded to its tab, the
+    // scene buttons 96 px with their names (A8); then the same grid with
+    // the column open, the Fold bar over it.
+    for (name, open) in [("clips-perform", false), ("clips-perform-open", true)] {
+        match sample_clips_perform(fonts(), open) {
+            Ok(p) => out.push((name, p)),
+            Err(e) => eprintln!("{name} sample: {e}"),
         }
-        Err(e) => eprintln!("clips-perform sample: {e}"),
     }
     // Perform's Capture scene (the Arrange refactor's 5.3) with a set
     // open: Show left of it, and nothing playing, so it is faint.
@@ -30921,6 +30934,72 @@ mod tests {
         assert_eq!(
             a.into_iter().chain(p.take_actions()).collect::<Vec<_>>(),
             deleted
+        );
+    }
+
+    /// Perform's clip grid (the touch usability plan's A8): a clip plays
+    /// as the finger lands, its lift does nothing more; the folded Record
+    /// column's tab opens it, and its Fold bar folds it again.
+    #[test]
+    fn perform_launches_on_the_press_and_the_record_column_folds() {
+        let mut st = mpfree_time_ui::sample::playing().unwrap().state();
+        st.perform = true;
+        let mut p = quiet_player(Fonts::embedded());
+        p.apply(ToUi::Time(Box::new(st.clone())));
+        p.apply(ToUi::Show(View::Arrange));
+        let mut c = SoftCanvas::new(1280, 800);
+        p.ui.paint(&mut c);
+        p.take_actions();
+        let target = |p: &Player, widget: &str, id: &str, index: Option<usize>| {
+            p.ui.targets()
+                .into_iter()
+                .find(|t| {
+                    t.widget == widget
+                        && t.target.id == id
+                        && index.is_none_or(|i| t.target.index == i)
+                })
+                .unwrap_or_else(|| panic!("{widget} {id}"))
+                .target
+                .rect
+        };
+        // Track 2's clip in row 1 (the sample's Hats), not playing yet in
+        // its slot: launched on the press.
+        let (track, slot) = (1, 0);
+        let cell = target(
+            &p,
+            time_view::CLIPS,
+            "slot",
+            Some(track * mpfree_seq::ROWS + slot),
+        );
+        let (x, y) = (cell.x + cell.w / 2, cell.y + cell.h / 2);
+        let want = mpfree_time_ui::view::cell_tap(&st, track, slot).map(FromUi::Time);
+        assert!(want.is_some());
+        let down = p.touch(1, Touch::Down, x, y);
+        let acts: Vec<_> = down.into_iter().chain(p.take_actions()).collect();
+        assert_eq!(acts, want.into_iter().collect::<Vec<_>>());
+        let up = p.touch(1, Touch::Up, x, y);
+        assert!(up.is_none() && p.take_actions().is_empty());
+        // The tab: a tap opens the column.
+        let tab = target(&p, time_view::FOLD, "fold", None);
+        let (x, y) = (tab.x + tab.w / 2, tab.y + tab.h / 2);
+        let a = p.touch(2, Touch::Down, x, y);
+        let a = a.or(p.touch(2, Touch::Up, x, y));
+        assert_eq!(
+            a.into_iter().chain(p.take_actions()).collect::<Vec<_>>(),
+            [FromUi::Time(TimeAction::RecordColumn(true))]
+        );
+        // Open (as the engine says back): the Fold bar folds it.
+        st.record_open = true;
+        p.apply(ToUi::Time(Box::new(st)));
+        p.ui.paint(&mut c);
+        let bar = target(&p, time_view::FOLD, "fold", None);
+        assert!(bar.w > bar.h, "{bar:?}");
+        let (x, y) = (bar.x + bar.w / 2, bar.y + bar.h / 2);
+        let a = p.touch(3, Touch::Down, x, y);
+        let a = a.or(p.touch(3, Touch::Up, x, y));
+        assert_eq!(
+            a.into_iter().chain(p.take_actions()).collect::<Vec<_>>(),
+            [FromUi::Time(TimeAction::RecordColumn(false))]
         );
     }
 

@@ -441,7 +441,6 @@ size clips/chord-root 32 normal # before the touch audit (25 Nov 2026 baseline);
 size clips/edit 30 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clips/pager 30 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clips/rec-song 30 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
-size clips/scene 48 performance # in Perform; the Perform clip grid (touch plan A8) makes it 96 px
 size clips/scene-after 42 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clips/scene-before 42 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone
 size clips/scene-cell 50 normal # before the touch audit (25 Nov 2026 baseline); until its screen is redone

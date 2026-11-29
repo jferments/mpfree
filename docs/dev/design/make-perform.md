@@ -12,6 +12,7 @@ Make and Perform change how MPFree answers your hands, never what is in the proj
 - `Project::launch` (sequencer S4's second part) saves as a `launch now|ticks N|bars N` line in the same place, only when it isn't one bar; a clip's own `launch` and `legato` lines go in its body. An older build skips them all.
 - `TimeAction::Perform(bool)` sets it on the control half, which says what changed in place of the hint (`perform_line`). Switching changes nothing playing, waiting or recorded, and is not an undo step.
 - `TimeState::perform` for the screens, `TimeHost::perform` for the app: the main loop and the smoke session pass it to `App::set_perform` each period, after `set_rolling`.
+- `Project::record_open` (the touch plan's A8): Perform's Record column open beside the Clips grid; false, a new project's, folds it to a tab. Saved as a `recordopen` line after `perform`, only when open; an older build skips it. `TimeAction::RecordColumn(bool)` sets it, says nothing and is not an undo step; `TimeState::record_open` carries it to the screens.
 
 ## What it switches, as built
 
@@ -23,10 +24,21 @@ Make and Perform change how MPFree answers your hands, never what is in the proj
 | TRACK MUTE's pads | At once; SHIFT waits for the launch line | Wait for the launch line; SHIFT acts at once (below) |
 | Rec song | Off until turned on | On with REC's take (below) |
 | Delete and clear buttons | One tap; UNDO brings it back | A half-second hold (Perform's guard, below) |
-| The Clips grid | 8 compact rows (`ROW_MIN_H_MAKE`): names and lengths, a small ring | 5 big rows (`ROW_MIN_H`), and a queued cell's countdown (below) |
+| The Clips grid | 8 compact rows (`ROW_MIN_H_MAKE`): names and lengths, a small ring; 48 px scene buttons, 6 px gaps; a clip acts on the lift | 5 big rows (`ROW_MIN_H`), and a queued cell's countdown (below); 96 px scene buttons with the scene's name (`LABEL_W_PERFORM`), 12 px dead gaps between columns where the cells stay over 100 px wide (`PERFORM_GAP`); a clip launches on the press (A8, below) |
+| The Record column | Always beside the grid | Folded to a 48 px tab (`fold::FoldTab`, `CLIPS_FOLD_LAYOUT`) unless `record_open`; open, a Fold bar over it (`CLIPS_PERFORM_*_LAYOUT`). The Song view and the list keep it |
 | The transport bar | As before | NEXT after WAITING (below) |
 
 The switch: a tap on the chip (`header/chip`, the leftmost; `perform_chip` in `gui.rs`) or **SHIFT + MAIN** (`App::mode_button`). Both send `TimeAction::Perform` with the other mode; the chip follows the next `TimeState`, and the hint line says what changed (`perform_line`: "Perform: mutes land on the bar, deletes need a hold, MAIN goes to the Clips grid").
+
+## The Perform clip grid, as built (the touch plan's A8)
+
+Joshi's card of 29 Nov 2026 06:00Z ("Yes, as drawn"); the touch design set's tab 5; layout spec 4f, "Perform's clip grid".
+
+- **The press.** `ClipGrid::touch`, with `big` on, answers a finger landing on a filled cell with `Select` at once and keeps nothing of the finger, so its moves and lift do nothing more; `cell_tap` turns it into a launch, a stop or a cue taken back, as a lift did. The engine lands it on the first launch line still ahead of the action (the timing contract of Arrange 2.5). An empty cell is the app's half-second hold first (`watch_guard`), and a row's number still acts on the lift, its hold opening the scene card. The targets declare `Commit::Press` for Perform's filled cells.
+- **The frame.** `Geo` carries `label_w` (48, or 96 in Perform) and `gap`, the column gap: 12 in Perform where the cells stay at least `PERFORM_GAP_MIN_W` (100 px) wide with it, else 6. Row gaps stay 6, so five rows of `ROW_MIN_H` fit. `ClipGrid::scene_names` (the page's copy of `TimeState::scenes`) names Perform's scene buttons.
+- **The fold.** `TimePage::update` picks `CLIPS_FOLD_LAYOUT` (the grid, then `fold:48`) in Perform with `record_open` off, else `CLIPS_PERFORM_LAYOUT`, `CLIPS_PERFORM_CARD_LAYOUT` or `CLIPS_PERFORM_CHORDS_LAYOUT` (the column with `fold:48` at its top) for the Record panel's tabs; Add a part, Make a phrase and Make a style keep their own layouts. `update_fold` gives `FoldTab` its `open` and `armed` ("Stab · Replace"). A tap lifting on it gives `Toggle(0)`, `action` turns it into `TimeAction::RecordColumn(!record_open)`. The tab's words are drawn turned a quarter clockwise (`PaintCx::text_down`, `Fonts::draw_down_in`). The wheel still steps the record settings while the column is folded; the tab shows the Armed and Mode they change.
+- **Make's drops.** `cell_at` and `Geo::row_at` split a gap at its middle, so a clip dropped in a gap lands in the nearer cell.
+- *Tests:* `in_perform_clips_launch_on_the_press_and_nothing_drags`, `perform_widens_the_scene_buttons_and_the_gaps_where_there_is_room`, `a_drop_in_a_gap_lands_in_the_nearer_cell`, `fold::tests`, `performs_record_column_folds_to_a_tab_and_opens_again` (view.rs), `performs_record_column_is_kept_with_the_project` (time.rs), `perform_launches_on_the_press_and_the_record_column_folds` (gui.rs), `an_empty_project_and_a_new_one_round_trip` (save.rs). Sample screens `clips-perform`, `clips-perform-capture`, `clips-perform-open`.
 
 ## When mutes land, as built (the third part)
 

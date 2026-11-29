@@ -142,6 +142,40 @@ impl Face {
         (pen - x as f32).round() as i32
     }
 
+    /// Draw `text` turned a quarter clockwise, reading down the screen:
+    /// its baseline the vertical line `baseline_x`, from `y` down. Returns
+    /// the advance in pixels (down the screen).
+    pub fn draw_down(
+        &mut self,
+        canvas: &mut dyn Canvas,
+        px: f32,
+        baseline_x: i32,
+        y: i32,
+        color: Color,
+        text: &str,
+    ) -> i32 {
+        let mut pen = y as f32;
+        for c in text.chars() {
+            let g = self.glyph(c, px);
+            if g.width > 0 && g.height > 0 {
+                // The glyph turned clockwise: its rows become columns,
+                // its top row the rightmost column.
+                let (w, h) = (g.height, g.width);
+                let mut turned = vec![0u8; w * h];
+                for gy in 0..g.height {
+                    for gx in 0..g.width {
+                        turned[gx * w + (g.height - 1 - gy)] = g.bitmap[gy * g.width + gx];
+                    }
+                }
+                let top = baseline_x + g.ymin;
+                let gy = pen.round() as i32 + g.xmin;
+                canvas.blend_mask(top, gy, w, h, &turned, color);
+            }
+            pen += g.advance;
+        }
+        (pen - y as f32).round() as i32
+    }
+
     /// The longest start of `text` that fits in `width` pixels, with "…"
     /// added when something was cut.
     pub fn fit(&mut self, px: f32, text: &str, width: i32) -> String {
@@ -264,6 +298,43 @@ impl Fonts {
         face.draw(canvas, px, x, baseline, color, &shown);
         canvas.set_clip(old);
         w
+    }
+    /// One line of text turned a quarter clockwise in the tall `r`,
+    /// reading down: centred across `r` on its capital letters, aligned
+    /// along it as asked (Left is its top), cut with "…" if it does not
+    /// fit. Returns the length drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_down_in(
+        &mut self,
+        canvas: &mut dyn Canvas,
+        id: FontId,
+        px: f32,
+        r: Rect,
+        align: Align,
+        color: Color,
+        text: &str,
+    ) -> i32 {
+        let face = self.face(id);
+        let shown = face.fit(px, text, r.h);
+        let len = face.measure(px, &shown);
+        let y = match align {
+            Align::Left => r.y,
+            Align::Center => r.y + (r.h - len) / 2,
+            Align::Right => r.bottom() - len,
+        };
+        let old = canvas.clip();
+        let clip = old.intersect(r.inset_xy(-(px as i32), 0));
+        if clip.is_empty() {
+            return len;
+        }
+        let cap = face.cap_height(px);
+        // Turned clockwise, the letters' tops face right: the baseline
+        // sits left of the middle by half the capitals.
+        let baseline = r.x + (r.w - cap) / 2;
+        canvas.set_clip(clip);
+        face.draw_down(canvas, px, baseline, y, color, &shown);
+        canvas.set_clip(old);
+        len
     }
 }
 
