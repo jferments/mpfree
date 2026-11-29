@@ -293,6 +293,12 @@ pub struct LooperView {
     /// 4c.3, with recordings on: [`LoopHost::unsaved_layers`]): its ring's
     /// dot.
     pub unsaved: [bool; MAX_LOOPS],
+    /// The tempo copy (print) being made, if any: its loop and how far it
+    /// has got, 0 to 1 (5d.4b, the Tempo chip's "copy 40 %").
+    pub copy_making: Option<(usize, f32)>,
+    /// Each loop's copy had no room in the budget for derived audio and
+    /// waits for room.
+    pub copy_no_room: [bool; MAX_LOOPS],
 }
 
 /// A free clock as a transport span: playing, straight (no swing), on its
@@ -378,6 +384,8 @@ impl Default for LooperView {
             ids: [0; MAX_LOOPS],
             listening: None,
             unsaved: [false; MAX_LOOPS],
+            copy_making: None,
+            copy_no_room: [false; MAX_LOOPS],
             clock: Clock::Song,
             free: None,
             free_now: 0.0,

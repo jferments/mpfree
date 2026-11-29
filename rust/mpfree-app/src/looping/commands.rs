@@ -127,6 +127,18 @@ impl LoopHost {
         self.steps_left = 0;
         let s = self.looper.status();
         let moved = self.moved_text(c, &s);
+        let history = self.looper.history();
+        let tempo_top = |c: Command| {
+            match c {
+                Command::Undo => history.done().last(),
+                Command::Redo => history.redo().first(),
+                _ => None,
+            }
+            .and_then(|s| match *s {
+                Step::Tempo(t) => Some(t),
+                _ => None,
+            })
+        };
         let what = match (c, s.phase) {
             (Command::Undo | Command::Redo, Phase::Playing) if moved.is_some() => {
                 moved.unwrap_or_default()
@@ -205,6 +217,15 @@ impl LoopHost {
             }
             (Command::Undo, Phase::Overdubbing) => {
                 "Undo: the overdub in progress fades out".to_string()
+            }
+            // A Tempo step (5d.4b).
+            (Command::Undo | Command::Redo, Phase::Playing) if tempo_top(c).is_some() => {
+                let step = crate::looper_page::tempo_step_text(tempo_top(c).expect("above"));
+                if c == Command::Undo {
+                    format!("Undo: {step} taken back")
+                } else {
+                    format!("Redo: {step} again")
+                }
             }
             (Command::Undo, Phase::Playing) if s.layers > 1 => {
                 format!("Undo: layer {} fades out", s.layers)
@@ -344,6 +365,7 @@ impl LoopHost {
             (Command::AbSeam(true), _) => "A/B on the seam".to_string(),
             (Command::AbSeam(false), _) => "A/B off".to_string(),
             (Command::AbMove(_), _) => "A/B against your move".to_string(),
+            (Command::SetTempo(t), _) => format!("tempo: {}", tempo_words(t)),
         };
         if !self.looper.command(c) {
             return format!("looper: {what}: NOT done, the command queue is full");
@@ -559,5 +581,19 @@ impl LoopHost {
             && !self.looper.step_waits(n, redo)
             && self.looper.away_for(n, redo).is_some();
         waits.then_some((n, redo))
+    }
+}
+
+/// How a loop follows the song's tempo (5d.4), as the log says it.
+pub(crate) fn tempo_words(t: mpfree_looper::LoopTempo) -> &'static str {
+    use mpfree_looper::TempoFollow;
+    match (t.follow, t.keep_pitch) {
+        (TempoFollow::Repitch, _) => "Repitch, like tape: its pitch goes with the tempo",
+        (TempoFollow::Stretch, false) => {
+            "Stretch, on time: like tape until its copy at the tempo is ready"
+        }
+        (TempoFollow::Stretch, true) => {
+            "Stretch, keep pitch: its copy at the tempo comes in the moment it is ready"
+        }
     }
 }

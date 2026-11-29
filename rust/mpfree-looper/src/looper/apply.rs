@@ -39,9 +39,18 @@ impl Looper {
                     self.loops[s].print_wait = false;
                     continue;
                 }
+                let lent = l.adding || l.lend.is_some();
+                // On time (5d.4): a print change waiting for the loop point
+                // comes in now, and the overdub waits for it (a fade) and
+                // fits to it, so it never records over the tape speed.
+                if l.p_wrap && l.phase == Phase::Playing && !l.od_open && !lent {
+                    let l = &mut self.loops[s];
+                    l.p_wrap = false;
+                    l.print_wait = true;
+                    continue;
+                }
                 let p = self.prints[s].now.as_ref();
                 let live = p.filter(|p| l.print_live(p, self.prints[s].next.is_some()));
-                let lent = l.adding || l.lend.is_some();
                 if let Some(frames) = live.filter(|_| l.print_on > 0.0 && !lent).map(|p| p.frames) {
                     let l = &mut self.loops[s];
                     l.start_fit(&mut self.store, &mut self.stats, s, frames, self.now);

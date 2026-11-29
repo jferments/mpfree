@@ -113,12 +113,25 @@ Arm an audio track (its name on the grid, or its arm dot on the Song view) and t
 | **Length** | A loop's length in bars and beats. **-** and **+** step a beat, **SHIFT** a bar. Shorter, the clip stops its sound there; longer again, what was cut comes back, and past its sound it is silent. A once clip shows its time (3:17) and doesn't step. |
 | **Tempo** | What the clip does when the song plays at another tempo than its audio was made at. **Off**: as recorded, each pass at its own speed from its start (so it can leave a gap or cut its end). **Repitch**: on its bars, faster and higher (or slower and lower), like tape. **Stretch**: on its bars at its own pitch, from a copy of its audio made for that tempo. Where the song has a tempo point coming up, the copy for the tempo after it is made ahead, and the clip changes to it right on the point, in the middle of a pass if need be. Through a ramp it plays **Repitch**, and keeps its pitch again where the ramp ends. Every new clip starts on **Off**: it follows the tempo only when you set it here. If nothing says what tempo its audio was made at, it stays **Off** until you set that too (below). |
 | **Until ready** | Only with **Stretch** (otherwise "—"): what the clip does while its copy for a new tempo is still being made. **on time** (the default) plays it **Repitch** meanwhile, on the bars, and it comes back to its own pitch at the start of its next pass. **keep pitch** never plays it off pitch: a launch waits for its copy, for 2 launch lines at most, then is cancelled; a clip already playing when the tempo changes plays on in pitch and rejoins the bars on the next bar line once its copy is ready. |
+| **Slip** | Moves the audio inside the clip, earlier or later, while its length stays: every part of the clip moves by the same musical amount. **-** and **+** step a 16th, **SHIFT** a millisecond. It reads "0", "+1 beat", "–3/16" or "+12 ms", as on the Song view (see [Slip and Reverse](#slip-and-reverse)). |
+| **Reverse** | **Off** or **On**: the clip plays backwards. A clip made of several parts (a comp of takes) can't reverse as one: the row is grey, and a tap says "Consolidate it first (Tools)". A long recording played from the drive can't reverse either, and a tap says so. |
 | **Mode** | **Restart**, **Legato** or **Once**: as for a clip of notes. A once clip plays its sound to the end. |
 | **Launch**, **Follow**, **After** | As for a clip of notes. |
 | **Gain** | The clip's own level, from off to +12 dB, in 0.5 dB steps (**SHIFT**: 0.1 dB), on top of each region's gain. |
 | **Name** | Tap it to rename the clip on the keyboard. |
+| **Tools ›** | Opens the clip's tools over the grid (below). |
 
 Each row you turn is one step **UNDO** takes back.
+
+**The clip's tools.** Tap **Tools ›** (or pick it with the wheel and press **-** or **+**) and the clip's tools open over the Clips grid, each a button with what it would do in words. One that can't run now is grey, and a tap on it says why. Tap anywhere off them, or **Tools** again, to close them.
+
+- **Consolidate** makes the clip one recording, with each part's gain, fades, slip and reverse as you hear them now. A clip that follows the tempo is made at its own tempo, and parts made at another tempo are fitted to it ("One recording at the clip's own tempo, 120 BPM, from its 3 regions with their gains, fades, slip and reverse. 2 regions fitted to 120 BPM."); a clip on **Off** is made as it plays at the tempo now. It takes a moment: the button counts up ("Consolidating: 40 %"), then the clip is one part on the new recording, and **UNDO** brings its parts back in one step. Your takes are all still there. A clip of one part can reverse, so consolidate a comp first to reverse it.
+- Consolidate is grey while another run is being consolidated or a stretch committed (MPFree makes one at a time), when a recording the clip plays is missing or played from the drive rather than from memory, when its parts don't all follow the tempo the same way, or on **Stretch** when a part was made at another tempo. If you change the clip while it is being made, the clip stays as you left it.
+- **Commit stretch** keeps a clip of one part on **Stretch** as it sounds at the tempo now, as a new recording made at that tempo ("Keep it stretched to 100 BPM as a new recording"), as for a region below ([Commit stretch and Stretch from the original](#commit-stretch-and-stretch-from-the-original)). It counts up while it is made ("Committing: 40 %"), then the clip plays the new recording, sounding the same, and **UNDO** takes it back in one step. It is grey for a clip of several parts (consolidate it first), off **Stretch** or at the tempo it was made at (there is no stretch to keep), at a tempo further from its own than a stretch goes, or while something else is being made.
+- Once a clip's stretch is committed, if the tempo moves, the same button becomes **Stretch from the original** ("Back to its original, made at 120 BPM, with the stretch"): the clip plays its original recording again, stretched to the tempo now, never a stretch of a stretch. One step for **UNDO**.
+- **Overdub** will join them.
+
+{{shot: arrange-clips-audio-tools | Riff's tools open over the grid: Consolidate would make its three regions one recording at 120 BPM.}}
 
 **The tempo it was made at.** Under the rows, two lines say the tempo the clip's audio was made at and what its **Tempo** does with it at the tempo now:
 
@@ -167,7 +180,7 @@ If the sound you picked goes away (its channel is taken out of the mix), the tra
 
 ## Editing regions
 
-Tap a region to pick it. The buttons along the bottom become **Split**, **Erase**, **Fades**, **Gain**, **Tempo**, **Takes** and **To a cell** for that region; tap empty space to go back to the song's own buttons. (**To a cell** makes the region an audio clip: see [Audio clips](#audio-clips). **Tempo** is below: [A region's tempo](#a-regions-tempo).)
+Tap a region to pick it. The buttons along the bottom become **Split**, **Erase**, **Fades**, **Gain**, **Tempo**, **Edit**, **Takes** and **To a cell** for that region; tap empty space to go back to the song's own buttons. (**To a cell** makes the region an audio clip: see [Audio clips](#audio-clips). **Tempo** and **Edit** are below: [A region's tempo](#a-regions-tempo), [Slip and Reverse](#slip-and-reverse), [Consolidate](#consolidate) and [Commit stretch](#commit-stretch-and-stretch-from-the-original).)
 
 - **Split** cuts the region at the playhead, so put the playhead inside it first. Nothing you hear changes: a fade the cut goes through carries on across it, each part showing its share of the slope.
 - **Erase** takes the region out.
@@ -193,6 +206,50 @@ Under the rows a line says what it does at the song's tempo there ("Stretch: the
 {{shot: arrange-song-region-tempo | The vocal's take 2 at 92 BPM: made at 120, on Stretch, its card open. The guitar's recording on Repitch carries its tag.}}
 
 A region on **Repitch** or **Stretch** carries a small tag after its name. **Split**, **Takes** and **To a cell** keep a region's setting: a part comped from another take keeps the setting of what it plays over, at its own take's tempo.
+
+### Slip and Reverse
+
+Pick a region and tap **Edit**. Its Edit card opens where the Tempo card would, with the region's name, take and bars, and two rows:
+
+| Row | What it does |
+|---|---|
+| **Slip** | Moves the audio inside the region, earlier or later, while the region, its length and its fades stay where they are. It reads "0" where it was recorded, then "+1 beat", "–3/16" or, after a fine step, "+12 ms". |
+| **Reverse** | **Off** or **On**: the region plays backwards, at once, whatever its length. |
+
+The wheel picks a row, and **-** and **+** change it; you can also tap a row's **‹** and **›**. Each change is one step **UNDO** takes back.
+
+- **Slip** steps a 16th at a time, and **SHIFT + -** or **+** a millisecond. With the Slip row picked you can also drag along the region: the audio moves inside it a 16th at a time, and a chip under the region says how far and how long that is at the song's tempo ("Slip +1 beat · 652 ms later"). One drag is one step for **UNDO**. **SHIFT + drag** still moves the whole region freely, as it always does, and with the card closed or the Reverse row picked a drag moves the region.
+- Where you slip the audio past the start or end of its recording, that part of the region plays silence. It is hatched, and the card says "Silent where hatched: past its recording".
+- **Reverse** turns the region round where it is: it still starts and ends on the same bars, and plays its audio from the end back to the start. It works on a region following the tempo too. A long recording that MPFree plays from the drive rather than from memory can't be reversed: the row stays a faint **Off** and the card says "Plays from its file, so it can't reverse" in amber.
+
+Tap **Edit** again, or anywhere off the card, to close it. Tapping the region itself leaves it open.
+
+{{shot: arrange-song-region-edit | The vocal's take 2 slipped a beat later: its first beat, before the recording starts, is hatched. Its Edit card is open on Slip.}}
+
+### Consolidate
+
+Under the Edit card's rows, **Consolidate** makes the region and every region touching it on its lane one recording, played where they were. A comp from your take lanes is such a run: Consolidate turns its pieces of takes 1, 2 and 3 into one region, with each piece's gain, fades, slip and reverse as you hear them now. The button says what it joins, such as "Bars 5–12: takes 1, 2 and 3 as one region", or "this region as a recording of its own" for a region on its own.
+
+- It takes a moment: MPFree plays the run into a new recording a few times faster than it plays. The button says how far it has got ("Consolidating: 40 %"), and a line says when it's done. Keep playing and editing meanwhile, but an edit on that track before it's done means nothing changes (the line says so).
+- It sounds the same afterwards. **UNDO** brings back the regions as they were, in one step. Your takes and their lanes are all still there, so you can comp again, and the new recording joins them as the newest take.
+- A run on **Off** stays on Off. A run following the tempo comes back following it, made at the first region's tempo; a region on **Repitch** made at another tempo is fitted to it.
+- The button is faint, and a tap says why, while another run is being consolidated or a stretch committed (MPFree makes one at a time), when a take it plays is played from the drive rather than from memory, when its regions don't all follow the tempo the same way, or when a region on **Stretch** was made at another tempo than the first (commit its stretch first, below).
+
+{{shot: arrange-song-region-consolidating | The vocal's run of takes being consolidated: Consolidate's line says it is 40 % done.}}
+
+### Commit stretch and Stretch from the original
+
+Under Consolidate, **Commit stretch** keeps a region on **Stretch** as it sounds at the tempo now, as a new recording made at that tempo. The button says so: "Keep it stretched to 92 BPM as a new recording".
+
+- It takes a moment, as Consolidate does: the button counts up ("Committing: 40 %"), and a line says when it's done. An edit on that track meanwhile, or a change of tempo, means nothing changes (the line says so).
+- It sounds the same afterwards, sample for sample, with the same place, gain, fades and **Tempo**. The region is now made at the tempo it was committed at, so it plays the new recording as it is, with no copy to make. Its Tempo card says "Stretch committed: from its original at 120 BPM". **UNDO** brings the stretch back in one step, and the original recording stays in the project.
+- The button is faint, and a tap says why, when the region isn't on **Stretch**, plays at the tempo it was made at (there is no stretch to keep), sits where the tempo changes (a tempo point or a ramp over it: commit it where the tempo holds), or the tempo is further from its own than a stretch goes (it plays Repitch there). It is faint too while its take is played from the drive, or while something else is being made.
+
+{{shot: arrange-song-region-commit | The vocal's take 2 on Stretch at 92 BPM, made at 120: Commit stretch would keep it stretched to 92 as a new recording.}}
+
+If you change the tempo after committing, the region's Tempo card offers **Stretch from the original** in place of **From its length**. It puts the region back on its original recording, stretched to the tempo now: one stretch from the original audio, never a stretch of a stretch. It is one step **UNDO** takes back. It is faint, and a tap says why, if the original recording isn't in the project any more, or the region plays backwards (turn **Reverse** off first).
+
+{{shot: arrange-song-region-original | The vocal's take committed at 100 BPM, the song now at 92: its Tempo card offers Stretch from the original.}}
 
 ## Comping with take lanes
 

@@ -183,6 +183,34 @@ impl LoopHost {
         )
     }
 
+    /// How loop `n` follows the tempo (its cell's Clip tab, 5d.4c),
+    /// leaving the picked loop picked. On a loop that plays it is a step of
+    /// its history, which UNDO takes back, as the Tempo chip's tap is.
+    pub fn set_tempo_of(&mut self, n: usize, t: mpfree_looper::LoopTempo) -> String {
+        let picked = self.picked;
+        let n = n.min(MAX_LOOPS - 1);
+        // Pick it, set it, pick the old one back: all three or none.
+        let need = if n == picked { 1 } else { 3 };
+        if self.looper.room() < need {
+            return format!(
+                "looper: loop {} tempo: NOT set, the command queue is full",
+                n + 1
+            );
+        }
+        if n != picked {
+            self.looper.select_loop(n);
+        }
+        self.looper.command(Command::SetTempo(t));
+        if n != picked {
+            self.looper.select_loop(picked);
+        }
+        format!(
+            "looper: loop {} tempo: {}",
+            n + 1,
+            super::commands::tempo_words(t)
+        )
+    }
+
     /// Loop `n`'s solo turned over, leaving the picked loop picked. An
     /// empty loop has nothing to solo.
     pub fn toggle_solo(&mut self, n: usize) -> String {

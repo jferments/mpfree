@@ -91,7 +91,7 @@ use std::f32::consts::TAU;
 pub use apart::Say;
 use apart::{Apart, Told};
 pub use audio::TimeAudio;
-pub use audio_wait::{AudioNeed, CopyNeed, CueKey};
+pub use audio_wait::{AudioNeed, CopyNeed, CueKey, LoopNeed};
 pub use control::EXACT;
 pub use control::{edits_steps, MuteLight, PadTap, SongAudio, TimeControl};
 pub use follow::Follow;
@@ -1324,6 +1324,12 @@ impl TimeHost {
         self.with(|c| c.copy_needs().to_vec())
     }
 
+    /// The loops' tempo copies the waiting cues need ready (5d.4d; see
+    /// `TimeControl::loop_needs`), with the same `needs_rev`.
+    pub fn loop_needs(&mut self) -> Vec<LoopNeed> {
+        self.with(|c| c.loop_needs().to_vec())
+    }
+
     /// Every copy `key`'s cues need is ready (`ok`), or not (see
     /// `TimeControl::copies_ready`). False when nothing waits for copies
     /// under `key`.
@@ -1351,6 +1357,12 @@ impl TimeHost {
     /// phase 5; see `TimeControl::set_rec_tempos`).
     pub fn set_rec_tempos(&mut self, tempos: Vec<(mpfree_seq::RecId, f64)>) {
         self.with(|c| c.set_rec_tempos(tempos));
+    }
+
+    /// The loops on Stretch, keep pitch, with the tempo each was made at
+    /// (5d.4d; see `TimeControl::set_loop_keeps`).
+    pub fn set_loop_keeps(&mut self, keeps: Vec<(u128, f64)>) {
+        self.with(|c| c.set_loop_keeps(keeps));
     }
 
     /// Audio track `track` armed or disarmed by its own arm: the Clip tab
@@ -16067,6 +16079,30 @@ mod tests {
             );
         }
 
+        /// Audio tracks phase 6.1: a clip region played backwards needs
+        /// its recording's frames turned round: from its start it plays
+        /// the end of its stretch.
+        #[test]
+        fn a_clip_played_backwards_needs_the_end_of_its_stretch_first() {
+            let (mut h, _pads) = host(true);
+            let a = h.control.project.tracks[VOCAL].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap();
+            // Its second region, a bar at 120 BPM: two seconds of
+            // recording 9 from frame 100,000.
+            a.regions[1].reverse_about(2 * SECOND);
+            launch(&mut h, VOCAL, 0);
+            let got: Vec<_> = h
+                .audio_needs()
+                .iter()
+                .map(|n| (n.rec, n.from, n.to))
+                .collect();
+            assert_eq!(got[1], (RecId(9), 100_000 + SECOND, 100_000 + 2 * SECOND));
+        }
+
         #[test]
         fn a_loop_jump_aims_a_waiting_cue_at_the_next_line_without_a_move() {
             let (mut h, mut pads) = host(true);
@@ -16288,6 +16324,85 @@ mod tests {
             run(&mut h, &mut pads, BAR + BAR / 8, &[]);
             assert_eq!(playing(&h, VOCAL), Some((0, TICKS)));
             assert_eq!(copy_counts(&h), (1, 0, 0, 0, 0));
+        }
+
+        // A loop's cell waiting for its loop's tempo copy (5d.4d).
+
+        /// Vocal's row 3 a loop's cell (Loop 1, lasting id 77, 2 bars),
+        /// copy waits on, and the loops on keep pitch as `keeps` says.
+        fn loop_cell(h: &mut TimeHost, keeps: Vec<(u128, f64)>) {
+            h.control.project.tracks[VOCAL].slots[2] = Some(Clip::new_audio_loop(
+                mpfree_seq::LoopId(77),
+                "Loop 1",
+                2 * TICKS,
+            ));
+            h.set_copy_waits(true);
+            h.set_loop_keeps(keeps);
+        }
+
+        /// Board 5b: a loop on Stretch, keep pitch, made at 100 BPM, its
+        /// cell launched at 120. The cue waits for the loop's copy, one
+        /// key for the looper to answer, its audio needing nothing (the
+        /// looper's, in memory, streaming on or not); once ready it lands
+        /// on its line. Late, it is cancelled after two moves, as a clip
+        /// on Keep pitch is. On time, or made at 120, it goes as it did.
+        #[test]
+        fn a_loop_cells_launch_on_keep_pitch_waits_for_its_loops_copy() {
+            for streaming in [false, true] {
+                let (mut h, mut pads) = host(streaming);
+                loop_cell(&mut h, vec![(77, 100.0)]);
+                launch(&mut h, VOCAL, 2);
+                assert!(h.audio_needs().is_empty(), "no audio of its own to hold");
+                assert!(h.copy_needs().is_empty());
+                let needs = h.loop_needs();
+                let key = needs[0].cue;
+                let got: Vec<_> = needs.iter().map(|n| (n.cue, n.id, n.bpm)).collect();
+                assert_eq!(got, vec![(key, 77, 120.0)]);
+                assert_eq!(cued_in_view(&h, VOCAL), None, "out of the view");
+                assert_eq!(h.state().audio_waits.waiting, 1);
+                run(&mut h, &mut pads, BAR / 2, &[]);
+                assert!(h.copies_ready(key, true));
+                assert_eq!(cued_in_view(&h, VOCAL), Some(Some(2)));
+                run(&mut h, &mut pads, BAR + BAR / 8, &[]);
+                assert_eq!(playing(&h, VOCAL), Some((2, TICKS)), "on its line");
+                assert!(h.loop_needs().is_empty());
+                assert_eq!(copy_counts(&h), (1, 1, 0, 0, 0));
+                assert_eq!(counts(&h), (0, 0, 0, 0, 0, 0), "no audio kept");
+            }
+            // Its copy late: two moves, then cancelled.
+            let (mut h, mut pads) = host(false);
+            loop_cell(&mut h, vec![(77, 100.0)]);
+            launch(&mut h, VOCAL, 2);
+            run(&mut h, &mut pads, BAR + BAR / 8, &[]);
+            assert!(h.take_later_note().unwrap().contains("moves to bar 3"));
+            assert_eq!(
+                mpfree_time_ui::view::cell_of(&h.state(), VOCAL, 2).foot,
+                "waits copy"
+            );
+            run(&mut h, &mut pads, 2 * BAR + BAR / 8, &[]);
+            assert!(h.take_later_note().unwrap().contains("moves to bar 4"));
+            run(&mut h, &mut pads, 3 * BAR + BAR / 8, &[]);
+            let said = h.take_later_note().unwrap();
+            assert!(
+                said.contains("copy not ready: Vocal: Loop 1 cancelled after 2 moves"),
+                "{said}"
+            );
+            assert!(h.loop_needs().is_empty());
+            run(&mut h, &mut pads, 5 * BAR, &[]);
+            assert_eq!(playing(&h, VOCAL), None, "never launched");
+            assert_eq!(copy_counts(&h), (1, 0, 2, 0, 1));
+            // On time (not on the list), or made at the song's tempo (to a
+            // hundredth of a BPM, as its frames say it): it goes as it did.
+            for keeps in [vec![], vec![(77, 120.0)], vec![(77, 119.995)]] {
+                let (mut h, mut pads) = host(false);
+                loop_cell(&mut h, keeps);
+                launch(&mut h, VOCAL, 2);
+                assert!(h.loop_needs().is_empty());
+                assert_eq!(cued_in_view(&h, VOCAL), Some(Some(2)));
+                run(&mut h, &mut pads, BAR + BAR / 8, &[]);
+                assert_eq!(playing(&h, VOCAL), Some((2, TICKS)));
+                assert_eq!(copy_counts(&h), (0, 0, 0, 0, 0));
+            }
         }
     }
 

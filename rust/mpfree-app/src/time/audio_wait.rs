@@ -41,8 +41,20 @@
 //!   on Keep pitch it is cancelled after its second move. At Now, Play on
 //!   time goes in after [`NOW_BARS`] bars where Keep pitch is cancelled.
 //!
+//! - **A loop's copy** (5d.4d, board 5b). A cue that launches a loop's
+//!   cell waits for the loop's tempo copy (its print) at the tempo at its
+//!   line when the loop is on Stretch, keep pitch, and that tempo isn't
+//!   the one it was made at ([`TimeControl::set_loop_keeps`] says which
+//!   loops are, by their lasting ids). Its needs gain the loop
+//!   ([`LoopNeed`]), and the app says when every copy the cue needs, the
+//!   tracks' and the loops', is ready, with one answer. Keep pitch, it is
+//!   cancelled after its second move, as a region on Keep pitch is. A loop
+//!   on time plays like tape until its copy comes, at its loop point, so
+//!   it never waits.
+//!
 //! [`TimeControl::audio_held`]: super::control::TimeControl::audio_held
 //! [`TimeControl::set_copy_waits`]: super::control::TimeControl::set_copy_waits
+//! [`TimeControl::set_loop_keeps`]: super::control::TimeControl::set_loop_keeps
 //! [`TimeControl::copies_ready`]: super::control::TimeControl::copies_ready
 //! [`TimeControl::set_audio_waits`]: super::control::TimeControl::set_audio_waits
 //! [`TimeControl::audio_given_back`]: super::control::TimeControl::audio_given_back
@@ -90,6 +102,16 @@ pub struct CopyNeed {
     pub track: usize,
     pub slot: usize,
     pub region: usize,
+    pub bpm: f64,
+}
+
+/// A loop's tempo copy a waiting cue needs ready before it goes (5d.4d):
+/// the loop by its lasting id (the cell's `loop_id`), at `bpm`, the tempo
+/// at the cue's line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoopNeed {
+    pub cue: CueKey,
+    pub id: u128,
     pub bpm: f64,
 }
 
@@ -142,6 +164,9 @@ pub(super) struct Ctx<'a> {
     /// The tempo each recording was made at, 0 for none: where a region
     /// following the tempo at its recording's is in it (phase 5).
     pub tempos: &'a [(RecId, f64)],
+    /// The loops on Stretch, keep pitch, by lasting id, with the tempo each
+    /// was made at (5d.4d): a launch of one's cell waits for its copy.
+    pub loops: &'a [(u128, f64)],
 }
 
 /// The waits, and what the control half saw at its last compile to tell
@@ -154,6 +179,7 @@ pub(super) struct AudioWaits {
     waits: Vec<Wait>,
     needs: Vec<AudioNeed>,
     copy_needs: Vec<CopyNeed>,
+    loop_needs: Vec<LoopNeed>,
     /// The cues at the last compile.
     seen: Vec<Cue>,
     /// Each track's scene program change at the last compile, by id.
@@ -204,6 +230,26 @@ fn copies_of<'a>(cx: &'a Ctx, c: &Cue, bpm: f64) -> impl Iterator<Item = (usize,
         let (_, made) = per_tick(cx, r)?;
         (made != bpm && valid_bpm(bpm)).then_some((i, r.keep_pitch))
     })
+}
+
+/// The loop cue `c` launches, if it needs its tempo copy at `bpm`
+/// (5d.4d): a loop's cell whose loop is on Stretch, keep pitch, made at
+/// another tempo.
+fn loop_copy_of(cx: &Ctx, c: &Cue, bpm: f64) -> Option<u128> {
+    let id = c
+        .slot
+        .and_then(|s| cx.project.clip(c.track, s))
+        .and_then(|clip| clip.loop_id())?
+        .0;
+    let &(_, made) = cx.loops.iter().find(|(i, _)| *i == id && id != 0)?;
+    // Its made-at tempo is worked out from its frames: within a hundredth
+    // of a BPM it is the tempo's own.
+    ((made - bpm).abs() >= 0.01 && valid_bpm(bpm) && valid_bpm(made)).then_some(id)
+}
+
+/// Whether cue `c` needs a tempo copy at `bpm`: a region's or its loop's.
+fn needs_copy(cx: &Ctx, c: &Cue, bpm: f64) -> bool {
+    copies_of(cx, c, bpm).next().is_some() || loop_copy_of(cx, c, bpm).is_some()
 }
 
 impl Wait {
@@ -304,7 +350,13 @@ impl AudioWaits {
             .filter(|n| self.waits.iter().any(|w| w.copies && keys(w, n.cue)))
             .copied()
             .collect();
-        self.set_needs(needs, copies);
+        let loops: Vec<LoopNeed> = self
+            .loop_needs
+            .iter()
+            .filter(|n| self.waits.iter().any(|w| w.copies && keys(w, n.cue)))
+            .copied()
+            .collect();
+        self.set_needs(needs, copies, loops);
     }
 
     pub fn needs(&self) -> &[AudioNeed] {
@@ -315,6 +367,10 @@ impl AudioWaits {
         &self.copy_needs
     }
 
+    pub fn loop_needs(&self) -> &[LoopNeed] {
+        &self.loop_needs
+    }
+
     /// The counts, with how many wait now, for the screens' state.
     pub fn counts(&self) -> AudioWaitCounts {
         AudioWaitCounts {
@@ -323,10 +379,11 @@ impl AudioWaits {
         }
     }
 
-    fn set_needs(&mut self, needs: Vec<AudioNeed>, copies: Vec<CopyNeed>) {
-        if needs != self.needs || copies != self.copy_needs {
+    fn set_needs(&mut self, needs: Vec<AudioNeed>, copies: Vec<CopyNeed>, loops: Vec<LoopNeed>) {
+        if needs != self.needs || copies != self.copy_needs || loops != self.loop_needs {
             self.needs = needs;
             self.copy_needs = copies;
+            self.loop_needs = loops;
             self.counts.needs_rev += 1;
         }
     }
@@ -360,9 +417,14 @@ impl AudioWaits {
         // Each fresh cue's regions that need a tempo copy at the tempo
         // at its line (one steady tempo in 5b), when copy waits are on.
         let bpm = cx.info.bpm;
-        let copies = self.copy_on && fresh.iter().any(|c| copies_of(cx, c, bpm).next().is_some());
+        let copies = self.copy_on && fresh.iter().any(|c| needs_copy(cx, c, bpm));
         if self.on || copies {
-            if let Some(first) = fresh.iter().find(|c| launches_audio(cx.project, c)) {
+            // A loop's cell waits only for its copy (its audio is the
+            // looper's, in memory).
+            let first = fresh.iter().find(|c| {
+                launches_audio(cx.project, c) || copies && loop_copy_of(cx, c, bpm).is_some()
+            });
+            if let Some(first) = first {
                 let new_programs = programs
                     .iter()
                     .enumerate()
@@ -377,17 +439,19 @@ impl AudioWaits {
                     .collect();
                 let scene = scene.filter(|_| scene != self.seen_scene);
                 let mut w = self.wait(cx, &fresh, *first, new_programs, mutes, scene);
-                // Streaming off, its audio needs nothing.
-                w.held = !self.on;
+                // Streaming off, its audio needs nothing; nor does a wait
+                // that launches no audio clip (a loop's cell only, 5d.4d).
+                w.held = !self.on || !fresh.iter().any(|c| launches_audio(cx.project, c));
                 if copies {
                     w.copies = true;
                     w.ready = false;
-                    w.keep = fresh
-                        .iter()
-                        .any(|c| copies_of(cx, c, bpm).any(|(_, keep)| keep));
+                    w.keep = fresh.iter().any(|c| {
+                        copies_of(cx, c, bpm).any(|(_, keep)| keep)
+                            || loop_copy_of(cx, c, bpm).is_some()
+                    });
                     self.counts.copy_kept += 1;
                 }
-                if self.on {
+                if !w.held {
                     self.counts.kept += 1;
                 }
                 self.waits.push(w);
@@ -469,6 +533,7 @@ impl AudioWaits {
     fn make_needs(&mut self, cx: &Ctx) {
         let mut needs = Vec::new();
         let mut copies = Vec::new();
+        let mut loops = Vec::new();
         let bpm = cx.info.bpm;
         for w in &self.waits {
             for c in &w.cues {
@@ -486,10 +551,13 @@ impl AudioWaits {
                         region,
                         bpm,
                     }));
+                    if let Some(id) = loop_copy_of(cx, c, bpm) {
+                        loops.push(LoopNeed { cue, id, bpm });
+                    }
                 }
             }
         }
-        self.set_needs(needs, copies);
+        self.set_needs(needs, copies, loops);
     }
 
     /// The view leaves out what waits: the cues of each wait not held or
@@ -750,11 +818,18 @@ fn needs_of(cx: &Ctx, w: &Wait, c: &Cue, out: &mut Vec<AudioNeed>) {
                 second,
             ),
         };
+        let (from, to) = (
+            r.src + into_region,
+            r.src + len.min(into_region + second).max(into_region + 1),
+        );
+        // Played backwards (phase 6.1): its frames `from..to` are its
+        // recording's `-to..-from`.
+        let (from, to) = if r.reverse { (-to, -from) } else { (from, to) };
         out.push(AudioNeed {
             cue: w.key,
             rec: r.rec,
-            from: r.src + into_region,
-            to: r.src + len.min(into_region + second).max(into_region + 1),
+            from,
+            to,
         });
     }
 }

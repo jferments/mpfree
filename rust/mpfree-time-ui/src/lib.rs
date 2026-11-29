@@ -38,6 +38,7 @@
 pub mod add_view;
 pub mod adding;
 pub mod chord_strip;
+pub mod clip_tools;
 pub mod continuing;
 pub mod editor;
 pub mod fold;

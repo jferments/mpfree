@@ -236,6 +236,7 @@ impl Loop {
             link: None,
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
     }
@@ -295,6 +296,7 @@ impl Loop {
             }
             Kind::Added => self.slots[a.slot as usize].leaving = true,
             Kind::Edit | Kind::Snap | Kind::Bars => self.swap_shape(a.slot as usize, a.fades()),
+            Kind::Tempo => self.set_tempo(a.tempos[0]),
             Kind::Merge => self.unmerge(a),
             Kind::Fit => self.start_swap(a.index as usize),
         }
@@ -310,6 +312,7 @@ impl Loop {
             Kind::Delete => self.slots[a.slot as usize].leaving = true,
             Kind::Overdub | Kind::Added => self.restore(a),
             Kind::Edit | Kind::Snap | Kind::Bars => self.swap_shape(a.slot as usize, a.fades()),
+            Kind::Tempo => self.set_tempo(a.tempos[1]),
             Kind::Merge => self.remerge(a),
             Kind::Fit => self.start_swap(a.index as usize),
         }

@@ -27,6 +27,9 @@ pub enum Step {
     /// Read as: the loop was read as this many bars, its length and its
     /// sound kept, with the song's tempo, on its downbeat ([`Snap::Bars`]).
     Bars(u32),
+    /// How the loop follows the song's tempo was set to this
+    /// ([`Command::SetTempo`], 5d.4b): its sound and layers stay.
+    Tempo(LoopTempo),
 }
 
 /// A loop's history: the steps Undo takes back and the ones Redo brings
@@ -173,6 +176,8 @@ pub struct Status {
     /// during it, or the loop is set to ([`After::Overdub`]).
     pub overdub_next: bool,
     pub after: After,
+    /// How it plays at another tempo ([`Command::SetTempo`]).
+    pub tempo: LoopTempo,
     /// Fade old ([`Command::SetFadeOld`]).
     pub fade_old: f32,
     pub latency: u32,

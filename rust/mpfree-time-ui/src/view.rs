@@ -56,11 +56,12 @@ use crate::list::{
 };
 use crate::report::{ReportCard, REPORT_DONE, REPORT_UNDO};
 use crate::song::{
-    card_row, AudioBlock, AudioLane, LaneOver, RegionCard, SongBlocks, SongLanes, ADD_AUDIO,
-    AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE, INPUTS, INPUT_CHIP, MONITORS, NONE, PANEL,
+    card_row, edit_row, AudioBlock, AudioLane, CardButton, CardKind, Committed, LaneOver,
+    RegionCard, SongBlocks, SongLanes, ADD_AUDIO, AUDIO_TABS, BARS_BACK, BARS_ON, DUPLICATE,
+    EDIT_CARD, EDIT_COMMIT, EDIT_CONSOLIDATE, EDIT_ROWS, INPUTS, INPUT_CHIP, MONITORS, NONE, PANEL,
     PANEL_CLOSE, PANEL_INPUT, PANEL_MONITOR, PANEL_MUTE, PANEL_SOLO, PANEL_TAKES, REC,
-    REGION_CLOSE, REGION_FROM, REGION_ROWS, REGION_SLOTS, RULER_ROW, SECTION_TAP, SLIDE_ROW,
-    START_ROW, TEMPO_CARD, TEMPO_ROW,
+    REGION_CLOSE, REGION_FROM, REGION_ORIGINAL, REGION_ROWS, REGION_SLOTS, RULER_ROW, SECTION_TAP,
+    SLIDE_ROW, SLIP_ROW, START_ROW, TEMPO_CARD, TEMPO_ROW,
 };
 use crate::style_sheet::{StyleSheetView, STYLE_SHEET};
 use crate::widgets::{
@@ -228,16 +229,40 @@ pub const CLIPS_CARD_HINT: &str =
 /// (layout spec 4j, phase 5c): what each Tempo does.
 pub const AUDIO_CARD_HINT: &str = "Tempo: Off as recorded   ·   Repitch faster and higher, like tape   ·   Stretch the same pitch, from a copy   ·   UNDO goes back";
 
+/// The hint line under the Clips grid with a loop cell's card showing
+/// (audio tracks 5d.4c, board 5b): a loop has no Off.
+pub const LOOP_CARD_HINT: &str = "Tempo: Repitch faster and higher, like tape   ·   Stretch the same pitch, from a copy   ·   UNDO goes back";
+
+/// The hint line under the Clips grid with an audio clip's Slip or
+/// Reverse row picked (phase 6.1, board 1a).
+pub const AUDIO_EDIT_HINT: &str =
+    "Slip: - / + a 16th, SHIFT 1 ms   ·   Reverse: On or Off   ·   each one step, UNDO goes back";
+
+/// The hint line under the Clips grid with an audio clip's Tools row
+/// picked, or its tools open (phase 6.1.3, layout spec 4j).
+pub const AUDIO_TOOLS_HINT: &str =
+    "Tools: what can be made from the clip   ·   each one step, UNDO goes back   ·   a tap off it, or Tools again: closed";
+
 /// The hint line under the Clips grid with the Clip tab: Convert to
 /// notes' preview while it is open on the focused clip (E1); an audio
 /// clip's card says what each Tempo does (layout spec 4j); else
 /// [`CLIPS_CARD_HINT`].
 pub fn clip_card_hint(st: &TimeState) -> String {
+    clip_card_row_hint(st, 0)
+}
+
+/// [`clip_card_hint`] with the card's row `row` picked: an audio clip's
+/// Slip and Reverse have their own ([`AUDIO_EDIT_HINT`]), and its Tools
+/// ([`AUDIO_TOOLS_HINT`]; pass [`AUDIO_TOOLS`] while they are open).
+pub fn clip_card_row_hint(st: &TimeState, row: usize) -> String {
     if let Some(c) = st.converting() {
         return c.line.clone();
     }
     match focused_audio(st) {
+        Some(_) if matches!(row, AUDIO_SLIP | AUDIO_REVERSE) => AUDIO_EDIT_HINT.to_string(),
+        Some(_) if row == AUDIO_TOOLS => AUDIO_TOOLS_HINT.to_string(),
         Some(_) => AUDIO_CARD_HINT.to_string(),
+        None if focused_loop(st).is_some() => LOOP_CARD_HINT.to_string(),
         None => CLIPS_CARD_HINT.to_string(),
     }
 }
@@ -268,6 +293,22 @@ pub fn made_at_hint(st: &TimeState) -> Option<String> {
 /// open (phase 5c.3, board 4).
 pub const REGION_CARD_HINT: &str = "Tempo: wheel picks a row, - / + change it   ·   each change one region edit, UNDO goes back   ·   Tempo again or a tap off it: closed";
 
+/// The hint line under the Song view while a song region's Edit card is
+/// open (phase 6.1, boards 1b and 6a), by the row picked: Slip, Reverse.
+pub const SLIP_HINT: &str = "Slip: drag on the region, or - / + a 16th (SHIFT 1 ms)   ·   one drag one region edit, UNDO goes back   ·   Edit again or a tap off it: closed";
+pub const REVERSE_HINT: &str = "Reverse: - / + On or Off   ·   one region edit, UNDO goes back   ·   Edit again or a tap off it: closed";
+/// The Edit card's hint line for its row `row`.
+pub fn edit_card_hint(row: usize) -> &'static str {
+    if row == 0 {
+        SLIP_HINT
+    } else {
+        REVERSE_HINT
+    }
+}
+/// Why Reverse can't turn a region whose take plays from its file (phase
+/// 6.1.2: a region plays backwards from memory).
+pub const REVERSE_ON_FILE: &str = "Plays from its file, so it can't reverse";
+
 /// The picked song region, its lane and its block, while it is there.
 fn picked_region(st: &TimeState) -> Option<(RegionId, &AudioLane, &AudioBlock)> {
     let r = st.region?;
@@ -292,19 +333,8 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
     let lane = st.audio.iter().find(|l| l.track == r.track)?;
     let b = lane.blocks.get(r.index)?;
     let meter = st.transport.meter;
-    let bar = meter.bar_ticks().max(1);
-    let first = b.start.div_euclid(bar) + 1;
-    let last = (b.end - 1).max(b.start).div_euclid(bar) + 1;
-    let mut title = lane.name.to_uppercase();
-    if b.number > 0 {
-        title += &format!(" · TAKE {}", b.number);
-    }
-    title += &if first == last {
-        format!(" · BAR {first}")
-    } else {
-        format!(" · BARS {first}–{last}")
-    };
-    let values = [
+    let title = region_title(lane, b, meter);
+    let values = vec![
         (region_tempo_word(b.follow).to_string(), NoteTone::Plain),
         if b.follow == FollowTempo::Stretch {
             (until_word(b.keep_pitch).to_string(), NoteTone::Plain)
@@ -318,7 +348,11 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
         },
     ];
     let (line, tone, progress) = region_line(b);
+    // Its stretch committed and the tempo moved since (phase 6.1.4):
+    // From its length gives way to Stretch from the original.
+    let original = b.committed.is_some() && (b.bpm - b.at_bpm).abs() >= 0.05;
     Some(RegionCard {
+        kind: CardKind::Tempo,
         region: (r.track, r.index),
         title,
         values,
@@ -326,8 +360,585 @@ pub fn region_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard
         line,
         tone,
         progress,
-        from_ok: region_from_length(&lane.name, b, meter).is_ok(),
+        from_ok: if original {
+            original_why(b).is_none()
+        } else {
+            region_from_length(&lane.name, b, meter).is_ok()
+        },
+        button_line: String::new(),
+        commit: CardButton::default(),
+        original,
     })
+}
+
+/// Why Stretch from the original (phase 6.1.4) can't put region `b`, on
+/// a committed stretch, back on its original recording now, if it can't:
+/// the original isn't here, or the region plays backwards (its frames are
+/// the committed take's turned round).
+pub fn original_why(b: &AudioBlock) -> Option<String> {
+    match b.committed {
+        None => Some("Its stretch isn't committed: it plays its original already".to_string()),
+        Some(c) if !c.original => Some("Its original recording isn't here".to_string()),
+        Some(_) if b.reverse => Some("It plays backwards: turn Reverse off first".to_string()),
+        Some(_) => None,
+    }
+}
+
+/// A song region's card's title: "VOCAL · TAKE 2 · BARS 5–8".
+fn region_title(lane: &AudioLane, b: &AudioBlock, meter: Meter) -> String {
+    let bar = meter.bar_ticks().max(1);
+    let first = b.start.div_euclid(bar) + 1;
+    let last = (b.end - 1).max(b.start).div_euclid(bar) + 1;
+    let mut title = lane.name.to_uppercase();
+    if b.number > 0 {
+        title += &format!(" · TAKE {}", b.number);
+    }
+    title += &if first == last {
+        format!(" · BAR {first}")
+    } else {
+        format!(" · BARS {first}–{last}")
+    };
+    title
+}
+
+/// A song region's Edit card (phase 6.1, board 6a) for region `r`, with
+/// row `row` picked: its name, take and bars, its Slip ("0", "+1 beat",
+/// "–3/16", "+12 ms") and Reverse (Off or On), and a line: in amber why
+/// Reverse can't turn it while its take plays from its file, or that it
+/// is silent where it is slipped past its recording. None when the
+/// region is gone.
+pub fn edit_card(st: &TimeState, r: RegionId, row: usize) -> Option<RegionCard> {
+    let lane = st.audio.iter().find(|l| l.track == r.track)?;
+    let b = lane.blocks.get(r.index)?;
+    let stuck = b.on_file && !b.reverse;
+    let slip = if b.slip.is_empty() { "0" } else { &b.slip };
+    let values = vec![
+        (slip.to_string(), NoteTone::Plain),
+        (
+            if b.reverse { "On" } else { "Off" }.to_string(),
+            if stuck {
+                NoteTone::Dim
+            } else {
+                NoteTone::Plain
+            },
+        ),
+    ];
+    let src = b.src as f64;
+    let past = b.rec.1 > b.rec.0 && (src < b.rec.0 || src + b.frames > b.rec.1);
+    let (line, tone) = if stuck {
+        (REVERSE_ON_FILE.to_string(), NoteTone::Warn)
+    } else if past {
+        (
+            "Silent where hatched: past its recording".to_string(),
+            NoteTone::Dim,
+        )
+    } else {
+        (String::new(), NoteTone::Dim)
+    };
+    let (join, why) = consolidate_words(st, r);
+    let now = st
+        .consolidating
+        .filter(|n| n.track == r.track && consolidate_span(lane, r.index) == Some((n.from, n.to)));
+    let button_line = match now {
+        Some(n) => format!("Consolidating: {:.0} %", 100.0 * n.progress.clamp(0.0, 1.0)),
+        None => join,
+    };
+    let (keep, no_commit) = commit_words(st, r);
+    let committing = st
+        .committing
+        .filter(|n| n.track == r.track && (n.from, n.to) == (b.start, b.end));
+    let commit = CardButton {
+        ok: no_commit.is_none(),
+        line: match committing {
+            Some(n) => format!("Committing: {:.0} %", 100.0 * n.progress.clamp(0.0, 1.0)),
+            None => keep,
+        },
+        progress: committing.map(|n| n.progress),
+    };
+    Some(RegionCard {
+        kind: CardKind::Edit,
+        region: (r.track, r.index),
+        title: region_title(lane, b, st.transport.meter),
+        values,
+        row: row.min(EDIT_ROWS.len() - 1),
+        line,
+        tone,
+        progress: now.map(|n| n.progress),
+        from_ok: why.is_none(),
+        button_line,
+        commit,
+        original: false,
+    })
+}
+
+/// A render under way that isn't the one asked for (phase 6.1.3 and
+/// 6.1.4: the host makes one at a time), in words, if one is.
+fn other_render(st: &TimeState) -> Option<String> {
+    if st.consolidating.is_some() || clip_consolidating(st).is_some() {
+        Some("A run is being consolidated: one at a time".to_string())
+    } else if st.committing.is_some() || clip_committing(st).is_some() {
+        Some("A stretch is being committed: one at a time".to_string())
+    } else {
+        None
+    }
+}
+
+/// What the Edit card's Commit stretch (phase 6.1.4, board 1b) does with
+/// region `r`, in words ("Keep it stretched to 100 BPM as a new
+/// recording"), and why it can't now, if it can't (its button faint, a
+/// tap saying so): it isn't on Stretch away from the tempo it was made
+/// at, the tempo changes over it, the tempo is further from its own than
+/// a stretch goes, its take plays from its file, or a render is under
+/// way.
+pub fn commit_words(st: &TimeState, r: RegionId) -> (String, Option<String>) {
+    let Some(b) = st
+        .audio
+        .iter()
+        .find(|l| l.track == r.track)
+        .and_then(|l| l.blocks.get(r.index))
+    else {
+        return (String::new(), Some("That region is gone".to_string()));
+    };
+    let words = format!(
+        "Keep it stretched to {} BPM as a new recording",
+        tempo_short(b.at_bpm)
+    );
+    let speed = b.at_bpm / b.bpm;
+    let why = if st
+        .committing
+        .is_some_and(|n| n.track == r.track && (n.from, n.to) == (b.start, b.end))
+    {
+        Some("Committing it now".to_string())
+    } else if let Some(other) = other_render(st) {
+        Some(other)
+    } else if b.follow != FollowTempo::Stretch || b.bpm <= 0.0 {
+        Some("It isn't on Stretch: there's no stretch to commit".to_string())
+    } else if b.changes {
+        Some("The tempo changes over it: commit its stretch where the tempo holds".to_string())
+    } else if (b.bpm - b.at_bpm).abs() < 0.05 {
+        Some("It plays at the tempo it was made at: there's no stretch to commit".to_string())
+    } else if !(STRETCH_SPEEDS.0..=STRETCH_SPEEDS.1).contains(&speed) {
+        Some("The tempo is further from its own than a stretch goes: it plays Repitch".to_string())
+    } else if b.on_file {
+        Some("Its take is on its file: Commit stretch reads it from memory".to_string())
+    } else {
+        None
+    };
+    (words, why)
+}
+
+/// The speeds a stretch makes and a region plays at (the stretch's
+/// tenfold either way, and `MAX_SPEED`): past them a region on Stretch
+/// plays Repitch, with no copy to commit.
+const STRETCH_SPEEDS: (f64, f64) = (0.1, mpfree_audiotracks::MAX_SPEED);
+
+/// The run Consolidate joins from song region `index` of `lane` (phase
+/// 6.1.3, board 1b): it and every region touching it, end to start, as
+/// block indexes `first..=last`. None when the region is gone.
+pub fn consolidate_run(lane: &AudioLane, index: usize) -> Option<(usize, usize)> {
+    let b = &lane.blocks;
+    b.get(index)?;
+    let (mut first, mut last) = (index, index);
+    while first > 0 && b[first - 1].end == b[first].start {
+        first -= 1;
+    }
+    while last + 1 < b.len() && b[last].end == b[last + 1].start {
+        last += 1;
+    }
+    Some((first, last))
+}
+
+/// That run's song ticks.
+pub fn consolidate_span(lane: &AudioLane, index: usize) -> Option<(Tick, Tick)> {
+    let (first, last) = consolidate_run(lane, index)?;
+    Some((lane.blocks[first].start, lane.blocks[last].end))
+}
+
+/// What the Edit card's Consolidate joins from region `r`, in words
+/// ("Bars 5–12: takes 1, 2 and 3 as one region"; "Bar 3: this region as
+/// a recording of its own"), and why it can't now, if it can't (its
+/// button faint, a tap saying so): a run being consolidated already, a
+/// take on its file, regions that don't follow the tempo alike, or a
+/// region on Stretch made at another tempo than the first.
+pub fn consolidate_words(st: &TimeState, r: RegionId) -> (String, Option<String>) {
+    let Some(lane) = st.audio.iter().find(|l| l.track == r.track) else {
+        return (String::new(), Some("That region is gone".to_string()));
+    };
+    let Some((first, last)) = consolidate_run(lane, r.index) else {
+        return (String::new(), Some("That region is gone".to_string()));
+    };
+    let run = &lane.blocks[first..=last];
+    let bar = st.transport.meter.bar_ticks().max(1);
+    let (a, z) = (run[0].start, run[run.len() - 1].end);
+    let (b0, b1) = (a.div_euclid(bar) + 1, (z - 1).max(a).div_euclid(bar) + 1);
+    let bars = if b0 == b1 {
+        format!("Bar {b0}")
+    } else {
+        format!("Bars {b0}\u{2013}{b1}")
+    };
+    let mut takes: Vec<usize> = run.iter().map(|b| b.number).collect();
+    let numbered = takes.iter().all(|&n| n > 0);
+    takes.sort_unstable();
+    takes.dedup();
+    let what = match (run.len(), numbered, takes.as_slice()) {
+        (1, _, _) => "this region as a recording of its own".to_string(),
+        (n, true, [t]) => format!("take {t}'s {n} regions as one region"),
+        (_, true, ts) => format!("takes {} as one region", and_list(ts)),
+        (n, false, _) => format!("{n} regions as one region"),
+    };
+    let follows = |b: &AudioBlock| b.follow != FollowTempo::Off && b.bpm > 0.0;
+    let why = if let Some(n) = st.consolidating {
+        Some(if n.track == r.track && (n.from, n.to) == (a, z) {
+            "Consolidating it now".to_string()
+        } else {
+            "Another run is being consolidated: one at a time".to_string()
+        })
+    } else if clip_consolidating(st).is_some() {
+        Some("Another run is being consolidated: one at a time".to_string())
+    } else if st.committing.is_some() || clip_committing(st).is_some() {
+        Some("A stretch is being committed: one at a time".to_string())
+    } else if run.iter().any(|b| b.on_file) {
+        Some("A take it plays is on its file: Consolidate reads its takes from memory".to_string())
+    } else if run.iter().any(follows)
+        && !run.iter().all(|b| follows(b) && b.follow == run[0].follow)
+    {
+        Some("Its regions don't all follow the tempo alike: set them the same first".to_string())
+    } else if run[0].follow == FollowTempo::Stretch
+        && run.iter().any(|b| b.bpm != run[0].bpm)
+        && run.iter().all(follows)
+    {
+        Some("A region on Stretch was made at another tempo: commit its stretch first".to_string())
+    } else {
+        None
+    };
+    (format!("{bars}: {what}"), why)
+}
+
+/// The audio clip whose Tools' Consolidate is under way (phase 6.1.3),
+/// if one is: its track and cell.
+pub fn clip_consolidating(st: &TimeState) -> Option<(usize, usize)> {
+    st.tracks.iter().enumerate().find_map(|(t, tr)| {
+        tr.slots
+            .iter()
+            .position(|c| {
+                c.as_ref()
+                    .and_then(|c| c.audio.as_ref())
+                    .is_some_and(|a| a.consolidating.is_some())
+            })
+            .map(|s| (t, s))
+    })
+}
+
+/// The audio clip whose Tools' Commit stretch is under way (phase
+/// 6.1.4), if one is: its track and cell.
+pub fn clip_committing(st: &TimeState) -> Option<(usize, usize)> {
+    st.tracks.iter().enumerate().find_map(|(t, tr)| {
+        tr.slots
+            .iter()
+            .position(|c| {
+                c.as_ref()
+                    .and_then(|c| c.audio.as_ref())
+                    .is_some_and(|a| a.committing.is_some())
+            })
+            .map(|s| (t, s))
+    })
+}
+
+/// An audio clip's stretch committed and the tempo moved from it since
+/// (phase 6.1.4): its Tools offer Stretch from the original in the place
+/// of Commit stretch.
+fn clip_original(st: &TimeState, a: &AudioCellInfo) -> bool {
+    a.committed.is_some() && a.tempos.len() == 1 && (a.tempos[0] - st.transport.bpm).abs() >= 0.05
+}
+
+/// What an audio clip's Tools' Commit stretch (phase 6.1.4) does, in
+/// words, and why it can't now when it can't: it has several regions
+/// (Consolidate first), isn't on Stretch away from the tempo it was made
+/// at, the tempo is further from its own than a stretch goes, a recording
+/// isn't here or is on its file, or a render is under way.
+pub fn clip_commit_words(st: &TimeState, c: &ClipInfo) -> (String, Option<String>) {
+    use mpfree_seq::FollowTempo as F;
+    let Some(a) = &c.audio else {
+        return (
+            String::new(),
+            Some("That cell holds no audio clip".to_string()),
+        );
+    };
+    let bpm = st.transport.bpm;
+    let words = format!(
+        "Keep it stretched to {} BPM as a new recording",
+        tempo_short(bpm)
+    );
+    let made = a.tempos.first().copied().unwrap_or(0.0);
+    let why = if a.committing.is_some() {
+        Some("Committing it now".to_string())
+    } else if let Some(other) = other_render(st) {
+        Some(other)
+    } else if a.tempos.len() != 1 {
+        Some("It has several regions: consolidate it first (Tools)".to_string())
+    } else if let Some(m) = &a.missing {
+        Some(format!("A recording it plays isn't here: {m}"))
+    } else if a.follow().is_none_or(|f| f.0 != F::Stretch) || made <= 0.0 {
+        Some("It isn't on Stretch: there's no stretch to commit".to_string())
+    } else if (made - bpm).abs() < 0.05 {
+        Some("It plays at the tempo it was made at: there's no stretch to commit".to_string())
+    } else if !(STRETCH_SPEEDS.0..=STRETCH_SPEEDS.1).contains(&(bpm / made)) {
+        Some("The tempo is further from its own than a stretch goes: it plays Repitch".to_string())
+    } else if a.on_file {
+        Some("Its take is on its file: Commit stretch reads it from memory".to_string())
+    } else {
+        None
+    };
+    (words, why)
+}
+
+/// Why an audio clip's Tools' Stretch from the original (phase 6.1.4)
+/// can't put it back on its original recording now, if it can't.
+pub fn clip_original_why(st: &TimeState, c: &ClipInfo) -> Option<String> {
+    let Some(a) = &c.audio else {
+        return Some("That cell holds no audio clip".to_string());
+    };
+    match a.committed {
+        _ if a.tempos.len() != 1 => {
+            Some("It has several regions: Stretch from the original takes one".to_string())
+        }
+        None => Some("Its stretch isn't committed: it plays its original already".to_string()),
+        Some(k) if !k.original => Some("Its original recording isn't here".to_string()),
+        Some(_) if a.reverse => Some("It plays backwards: turn Reverse off first".to_string()),
+        Some(_) if !clip_original(st, a) => {
+            Some("It plays at the tempo its stretch was committed at".to_string())
+        }
+        Some(_) => None,
+    }
+}
+
+/// What an audio clip's Tools' Consolidate would make, in words (phase
+/// 6.1.3, board 1a), and why it can't now when it can't: one recording
+/// from all its regions with their gains, fades, slip and reverse, at
+/// the clip's own tempo when they follow the tempo (those made at
+/// another fitted to it) or as it plays at the tempo now when they are
+/// Off. It can't while it or another run is consolidated, while a
+/// recording it plays isn't here or a take is on its file, while its
+/// regions follow the tempo differently, or on Stretch with a region
+/// made at another tempo (a copy can't be fitted).
+pub fn clip_consolidate_words(st: &TimeState, c: &ClipInfo) -> (String, Option<String>) {
+    use mpfree_seq::FollowTempo as F;
+    let Some(a) = &c.audio else {
+        return (
+            String::new(),
+            Some("That cell holds no audio clip".to_string()),
+        );
+    };
+    let n = a.tempos.len();
+    let regions = match n {
+        0 => "its regions with their gains".to_string(),
+        1 => "its region with its gain".to_string(),
+        n => format!("its {n} regions with their gains"),
+    };
+    let follow = a.follow();
+    let following = follow.is_some_and(|f| f.0 != F::Off);
+    let fitted = a
+        .tempos
+        .iter()
+        .filter(|&&t| (t - a.bpm).abs() >= 0.05)
+        .count();
+    let mut words = if following {
+        format!(
+            "One recording at the clip's own tempo, {} BPM, from {regions}, fades, slip and reverse.",
+            tempo_short(a.bpm)
+        )
+    } else {
+        format!(
+            "One recording as it plays at the tempo now, {} BPM, from {regions}, fades, slip and reverse.",
+            tempo_short(st.transport.bpm)
+        )
+    };
+    if following && fitted > 0 {
+        words.push_str(&format!(
+            " {fitted} region{} fitted to {} BPM.",
+            if fitted == 1 { "" } else { "s" },
+            tempo_short(a.bpm)
+        ));
+    }
+    let why = if a.consolidating.is_some() {
+        Some("Consolidating it now".to_string())
+    } else if st.consolidating.is_some() || clip_consolidating(st).is_some() {
+        Some("Another run is being consolidated: one at a time".to_string())
+    } else if st.committing.is_some() || clip_committing(st).is_some() {
+        Some("A stretch is being committed: one at a time".to_string())
+    } else if let Some(m) = &a.missing {
+        Some(format!("A recording it plays isn't here: {m}"))
+    } else if a.on_file {
+        Some("A take it plays is on its file: Consolidate reads its takes from memory".to_string())
+    } else if follow.is_none() {
+        Some("Its regions don't all follow the tempo alike: set its Tempo first".to_string())
+    } else if follow.is_some_and(|f| f.0 == F::Stretch) && fitted > 0 {
+        Some("A region on Stretch was made at another tempo: commit its stretch first".to_string())
+    } else {
+        None
+    };
+    (words, why)
+}
+
+/// The audio clip in cell `slot` of `track`'s tools (phase 6.1.3, board
+/// 1a), as they open over the grid from its card's Tools ›: Consolidate,
+/// its line saying what it would make, or while it runs how far it has
+/// got. None for a cell holding no audio clip.
+pub fn clip_tools(
+    st: &TimeState,
+    track: usize,
+    slot: usize,
+) -> Option<crate::clip_tools::ClipTools> {
+    use crate::clip_tools::{ClipTools, ToolButton};
+    let c = st.clip(track, slot)?;
+    let a = c.audio.as_ref()?;
+    let consolidate = match a.consolidating {
+        Some(p) => ToolButton {
+            name: "Consolidate".to_string(),
+            line: format!(
+                "Consolidating: {} %",
+                (p.clamp(0.0, 1.0) * 100.0).floor() as u32
+            ),
+            ok: false,
+            progress: Some(p),
+        },
+        None => {
+            let (line, why) = clip_consolidate_words(st, c);
+            ToolButton {
+                name: "Consolidate".to_string(),
+                line,
+                ok: why.is_none(),
+                progress: None,
+            }
+        }
+    };
+    // Commit stretch (phase 6.1.4), or once committed and the tempo
+    // moved, Stretch from the original.
+    let second = match (a.committing, a.committed) {
+        (Some(p), _) => ToolButton {
+            name: "Commit stretch".to_string(),
+            line: format!(
+                "Committing: {} %",
+                (p.clamp(0.0, 1.0) * 100.0).floor() as u32
+            ),
+            ok: false,
+            progress: Some(p),
+        },
+        (None, Some(k)) if clip_original(st, a) => ToolButton {
+            name: "Stretch from the original".to_string(),
+            line: format!(
+                "Back to its original, made at {} BPM, with the stretch",
+                tempo_short(k.bpm)
+            ),
+            ok: clip_original_why(st, c).is_none(),
+            progress: None,
+        },
+        (None, _) => {
+            let (line, why) = clip_commit_words(st, c);
+            ToolButton {
+                name: "Commit stretch".to_string(),
+                line,
+                ok: why.is_none(),
+                progress: None,
+            }
+        }
+    };
+    Some(ClipTools {
+        title: format!("{} \u{b7} TOOLS", c.name.to_uppercase()),
+        tools: vec![consolidate, second],
+    })
+}
+
+/// What a tap on tool `k` of the focused audio clip's tools asks for
+/// (phase 6.1.3 and 6.1.4): Consolidate's [`AudioSet::Consolidate`];
+/// Commit stretch's [`AudioSet::CommitStretch`], or in its place once
+/// committed and the tempo moved, Stretch from the original's
+/// [`AudioSet::Unstretch`]; or why it can't run now.
+pub fn tool_action(st: &TimeState, k: usize) -> Result<TimeAction, String> {
+    let (track, slot, c) = focused_audio(st).ok_or("Pick an audio clip first")?;
+    let why = match k {
+        0 => clip_consolidate_words(st, c).1,
+        1 if c.audio.as_ref().is_some_and(|a| clip_original(st, a)) => clip_original_why(st, c),
+        1 => clip_commit_words(st, c).1,
+        _ => return Err(String::new()),
+    };
+    if let Some(why) = why {
+        return Err(format!("{}: {why}", c.name));
+    }
+    let set = match k {
+        0 => AudioSet::Consolidate,
+        _ if c.audio.as_ref().is_some_and(|a| clip_original(st, a)) => AudioSet::Unstretch,
+        _ => AudioSet::CommitStretch,
+    };
+    Ok(TimeAction::AudioClip {
+        track,
+        slot,
+        row: AUDIO_TOOLS as u8,
+        set,
+    })
+}
+
+/// Whether `k` is a tool's tap (`Toggle(TOOLS_TAP + k)`, phase 6.1.3).
+fn is_tool(k: usize) -> bool {
+    use crate::clip_tools::{TOOLS_MAX, TOOLS_TAP};
+    (TOOLS_TAP..TOOLS_TAP + TOOLS_MAX).contains(&k)
+}
+
+/// "1", "1 and 2", "1, 2 and 3".
+fn and_list(v: &[usize]) -> String {
+    match v {
+        [] => String::new(),
+        [a] => a.to_string(),
+        [rest @ .., z] => format!(
+            "{} and {z}",
+            rest.iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// A step of the open Edit card's row `row` (phase 6.1): Slip `delta`
+/// 16ths later (fewer than 0, earlier), or with SHIFT `delta` ms; Reverse
+/// On (above 0) or Off. Err says why nothing changes ("" for nothing to
+/// say).
+pub fn edit_step(
+    st: &TimeState,
+    row: usize,
+    delta: i32,
+    shift: bool,
+) -> Result<TimeAction, String> {
+    let (region, lane, b) = picked_region(st).ok_or("Pick a region first")?;
+    let d = delta.signum();
+    if d == 0 {
+        return Err(String::new());
+    }
+    match row {
+        0 => Ok(TimeAction::Audio(AudioAction::Slip {
+            region,
+            steps: d,
+            fine: shift,
+        })),
+        _ => {
+            let on = d > 0;
+            if on == b.reverse {
+                return Err(format!(
+                    "{}'s region's Reverse is {} already: {}",
+                    lane.name,
+                    if on { "On" } else { "Off" },
+                    if on { "its last" } else { "its first" }
+                ));
+            }
+            if b.on_file && on {
+                return Err(format!(
+                    "{}'s region plays from its file, so it can't reverse",
+                    lane.name
+                ));
+            }
+            Ok(TimeAction::Audio(AudioAction::Reverse(region)))
+        }
+    }
 }
 
 /// The line on a song region's Tempo card (phase 5c.3): what its Tempo
@@ -344,6 +955,17 @@ fn region_line(b: &AudioBlock) -> (String, NoteTone, Option<f32>) {
         );
     }
     if (b.bpm - now).abs() < 0.05 {
+        // A committed stretch (phase 6.1.4) at the tempo it was made at.
+        if let Some(c) = b.committed {
+            return (
+                format!(
+                    "Stretch committed: from its original at {} BPM",
+                    tempo_short(c.bpm)
+                ),
+                NoteTone::Dim,
+                None,
+            );
+        }
         return ("Made at the song's tempo here".into(), NoteTone::Dim, None);
     }
     if b.follow != FollowTempo::Off && now / b.bpm > mpfree_audiotracks::MAX_SPEED {
@@ -831,17 +1453,21 @@ pub const CLIP_MELODY: usize = 13;
 
 /// An audio clip's card's rows, top to bottom (layout spec 4j): Speed,
 /// Swing, Quantise, Strength, Program, Bank, Direction and Mutate don't
-/// apply to audio. Tempo and Until ready are phase 5's (5c, board 1).
-pub const AUDIO_CLIP_ROWS: [&str; 9] = [
+/// apply to audio. Tempo and Until ready are phase 5's (5c, board 1);
+/// Slip, Reverse and Tools phase 6's (6.1, board 1a).
+pub const AUDIO_CLIP_ROWS: [&str; 12] = [
     "Length",
     "Tempo",
     "Until ready",
+    "Slip",
+    "Reverse",
     "Mode",
     "Launch",
     "Follow",
     "After",
     "Gain",
     "Name",
+    "Tools",
 ];
 /// The audio card's Tempo row (phase 5c): Off (as recorded), Repitch or
 /// Stretch, for every region at once.
@@ -849,14 +1475,25 @@ pub const AUDIO_TEMPO: usize = 1;
 /// The audio card's Until ready row: what Stretch does while its copy is
 /// made, on time or keep pitch; "—" unless Tempo is Stretch.
 pub const AUDIO_UNTIL: usize = 2;
+/// The audio card's Slip row (phase 6.1, board 1a): every region's audio
+/// moved inside it by the same musical amount, a 16th a step (SHIFT 1
+/// ms).
+pub const AUDIO_SLIP: usize = 3;
+/// The audio card's Reverse row (phase 6.1): Off or On, for a clip of one
+/// region; a clip of several can't reverse as one, so its row is faint.
+pub const AUDIO_REVERSE: usize = 4;
 /// The audio card's Gain row: off to +12 dB, in 0.5 dB steps (SHIFT 0.1).
-pub const AUDIO_GAIN: usize = 7;
+pub const AUDIO_GAIN: usize = 9;
 /// The audio card's Name row: a tap or a turn opens the naming keyboard
 /// (the app's).
-pub const AUDIO_NAME: usize = 8;
-/// The audio card's foot, picked by a tap as a row past Name (phase 5c,
+pub const AUDIO_NAME: usize = 10;
+/// The audio card's Tools › row (phase 6.1.3, board 1a): a tap, or - / +
+/// with it picked, opens the clip's tools over the grid
+/// ([`crate::clip_tools`]), or closes them.
+pub const AUDIO_TOOLS: usize = 11;
+/// The audio card's foot, picked by a tap as a row past Tools (phase 5c,
 /// board 2): the wheel and - / + set the tempo it was made at.
-pub const AUDIO_MADE_AT: usize = 9;
+pub const AUDIO_MADE_AT: usize = 12;
 /// The Tempo row's settings, in the order its arrows step them.
 pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
     mpfree_seq::FollowTempo::Off,
@@ -865,16 +1502,50 @@ pub const AUDIO_TEMPOS: [mpfree_seq::FollowTempo; 3] = [
 ];
 /// The longest name the naming keyboard takes for a clip.
 pub const MAX_CLIP_NAME: usize = 24;
+/// A loop cell's card's rows, top to bottom (audio tracks 5d.4c, board
+/// 5b): its length (its loop's bars), Tempo and Until ready as an audio
+/// clip's (a loop has no Off: it is as long as its bars), the note
+/// clip's settings a loop cell plays by, and its loop's level as Gain.
+pub const LOOP_CLIP_ROWS: [&str; 8] = [
+    "Length",
+    "Tempo",
+    "Until ready",
+    "Mode",
+    "Launch",
+    "Follow",
+    "After",
+    "Gain",
+];
+/// A loop cell's card's Tempo row: Repitch or Stretch.
+pub const LOOP_TEMPO: usize = 1;
+/// A loop cell's card's Until ready row: on time or keep pitch; "—" on
+/// Repitch.
+pub const LOOP_UNTIL: usize = 2;
+/// A loop cell's card's Gain row: its loop's level, off to +6 dB, in 0.5
+/// dB steps (SHIFT 0.1), as the Looper tab's deck and Q-Links set it.
+pub const LOOP_GAIN: usize = 7;
+/// A loop's Tempo row's settings, in the order its arrows step them.
+pub const LOOP_TEMPOS: [mpfree_seq::FollowTempo; 2] = [
+    mpfree_seq::FollowTempo::Repitch,
+    mpfree_seq::FollowTempo::Stretch,
+];
+/// The note card's row each of a loop cell's rows 3 to 6 steps as.
+const LOOP_AS_NOTES: [usize; 4] = [8, 7, 5, 6];
+/// A loop's level at its most, +6 dB (the looper's 2.0).
+const LOOP_LEVEL_MAX_DB: f32 = 6.0;
 /// The note card's row each audio card row steps as: Mode, Launch,
 /// Follow and After are a note clip's settings.
-const AUDIO_AS_NOTES: [usize; 9] = [
+const AUDIO_AS_NOTES: [usize; 12] = [
     0,
+    usize::MAX,
+    usize::MAX,
     usize::MAX,
     usize::MAX,
     8,
     7,
     5,
     6,
+    usize::MAX,
     usize::MAX,
     usize::MAX,
 ];
@@ -900,10 +1571,54 @@ pub enum AudioSet {
         region: usize,
         bpm: f64,
     },
+    /// The Slip row (phase 6.1): every region's audio `steps` 16ths later
+    /// (fewer than 0, earlier), or with `fine` (SHIFT) `steps` ms. The app
+    /// works it out with the takes it holds and sends [`AudioSet::Audio`].
+    Slip {
+        steps: i32,
+        fine: bool,
+    },
+    /// The Reverse row (phase 6.1): its one region played backwards, or
+    /// forwards again. The app works it out and sends [`AudioSet::Audio`].
+    Reverse,
+    /// The clip's audio as the app worked it out for Slip or Reverse, and
+    /// what the line says it set ("Slip +1 beat", "Reverse On").
+    Audio(Box<mpfree_seq::AudioClip>, String),
     /// The tempo every region was made at (the card's foot and From its
     /// length, phase 5c): a tempo MPFree plays. A region whose recording
     /// was made at it keeps 0, its recording's.
     MadeAt(f64),
+    /// Its Tools' Consolidate (phase 6.1.3, board 1a): the app renders its
+    /// regions as one recording, a moment, and sends
+    /// [`AudioSet::Consolidated`] once it is in.
+    Consolidate,
+    /// The clip consolidated: its audio `was` as it was rendered from, and
+    /// `now`, one region on the new recording. Set, as one step UNDO takes
+    /// back, only if its audio is still `was`.
+    Consolidated {
+        was: Box<mpfree_seq::AudioClip>,
+        now: Box<mpfree_seq::AudioClip>,
+    },
+    /// Its Tools' Commit stretch (phase 6.1.4): the app renders its one
+    /// region as it plays at the tempo now, a moment, and sends
+    /// [`AudioSet::Committed`] once it is in.
+    CommitStretch,
+    /// The clip's stretch committed: as [`AudioSet::Consolidated`], its
+    /// one region on the new recording made at the tempo now.
+    Committed {
+        was: Box<mpfree_seq::AudioClip>,
+        now: Box<mpfree_seq::AudioClip>,
+    },
+    /// Its Tools' Stretch from the original (phase 6.1.4): its one region
+    /// back on the original recording with the stretch. The app works it
+    /// out and sends [`AudioSet::Unstretched`].
+    Unstretch,
+    /// The clip back on its original: as [`AudioSet::Consolidated`], its
+    /// one region on the original recording with the stretch.
+    Unstretched {
+        was: Box<mpfree_seq::AudioClip>,
+        now: Box<mpfree_seq::AudioClip>,
+    },
 }
 /// The clip card's Continue row (composing tools, phase 1 step 4): either
 /// arrow opens the note editor on the clip with Continue open.
@@ -1129,6 +1844,30 @@ pub struct AudioCellInfo {
     /// Repitch for want of its copy, or on in pitch off the bars. The app
     /// sets it.
     pub stretch_now: StretchNow,
+    /// How far its audio is slipped inside its regions (phase 6.1, the
+    /// card's Slip row): "0", "+1 beat", "–3/16", "+12 ms". The app sets
+    /// it; empty reads "0".
+    pub slip: String,
+    /// It plays backwards (its one region does: phase 6.1).
+    pub reverse: bool,
+    /// Why its Reverse row can't turn it, when it can't: several regions
+    /// ("Consolidate it first (Tools)") or a take playing from its file.
+    /// The app sets it; the row is faint while it is set.
+    pub no_reverse: Option<String>,
+    /// A take one of its regions plays is on its file, not in memory
+    /// (phase 6.1.3): its Tools' Consolidate, which reads its takes from
+    /// memory, can't run. The app sets it.
+    pub on_file: bool,
+    /// Its Tools' Consolidate under way (phase 6.1.3, board 1a), this far,
+    /// 0 to 1. The app sets it.
+    pub consolidating: Option<f32>,
+    /// Its Tools' Commit stretch under way (phase 6.1.4), this far, 0 to
+    /// 1. The app sets it.
+    pub committing: Option<f32>,
+    /// Its one region plays a take Commit stretch made (phase 6.1.4): the
+    /// tempo its original was made at, and whether the original is here,
+    /// for its Tools' Stretch from the original. The app sets it.
+    pub committed: Option<Committed>,
 }
 
 impl AudioCellInfo {
@@ -1168,7 +1907,7 @@ pub enum StretchNow {
 
 /// What the looper says of a loop, for its cells on the Clips grid: the
 /// app fills it from the Looper's view ([`TimeState::loops`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoopFacts {
     /// It records a layer now.
     pub overdubbing: bool,
@@ -1181,11 +1920,35 @@ pub struct LoopFacts {
     /// layer soon after it closes): its cells show an amber dot and
     /// "writing" (layout spec 4f).
     pub writing: bool,
+    /// How it follows the tempo, for its cell's card (5d.4c).
+    pub tempo: LoopTempoFacts,
+    /// Its level (the looper's: 1.0 is 0 dB), its cell card's Gain.
+    pub level: f32,
+}
+
+/// How a loop follows the song's tempo, for its cell's card (audio
+/// tracks 5d.4c, board 5b): the app fills it from the looper's status.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoopTempoFacts {
+    /// Stretch or Repitch (a loop has no Off).
+    pub follow: mpfree_seq::FollowTempo,
+    /// Until ready: keep pitch, or on time.
+    pub keep_pitch: bool,
+    /// The tempo it was recorded at, at its speed: where it plays sample
+    /// for sample. 0 before it has a length.
+    pub made_at: f64,
+    /// Its length in frames at its speed, so a tempo within a frame of
+    /// its own counts as its own.
+    pub frames: u64,
+    /// A free loop plays at its free clock's tempo, whatever the song's.
+    pub free: Option<f64>,
+    /// On Stretch, its copy at the tempo it plays at now.
+    pub copy: CopyState,
 }
 
 /// The loops for the grid: each loop's facts, how many hold a loop, and
 /// the share of the loop memory in use, in percent. The app fills it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoopsInfo {
     pub loops: [LoopFacts; mpfree_seq::LOOPS],
     pub in_use: usize,
@@ -1517,6 +2280,17 @@ pub struct AudioCopies {
     pub whose: Vec<String>,
 }
 
+/// A run of an audio track's song regions being consolidated (phase
+/// 6.1.3): engine track `track`, song ticks `from..to`, and how far it
+/// has got, 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RunNow {
+    pub track: usize,
+    pub from: Tick,
+    pub to: Tick,
+    pub progress: f32,
+}
+
 /// Everything the time engine's screens show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TimeState {
@@ -1692,6 +2466,13 @@ pub struct TimeState {
     /// The audio region picked on the Song view. The app sets it; it and
     /// `selected` are never both set (see [`TimeState::pick`]).
     pub region: Option<RegionId>,
+    /// A run of song regions being consolidated (phase 6.1.3), for the
+    /// Edit card's Consolidate. The app sets it.
+    pub consolidating: Option<RunNow>,
+    /// A song region's stretch being committed (phase 6.1.4): its track,
+    /// its ticks and how far, for the Edit card's Commit stretch. The app
+    /// sets it.
+    pub committing: Option<RunNow>,
     /// The audio tracks' memory: seconds free and seconds in all, for the
     /// Song view's legend. The app sets it.
     pub audio_free: Option<(f64, f64)>,
@@ -2068,6 +2849,8 @@ impl TimeState {
             audio: Vec::new(),
             waves: Vec::new(),
             region: None,
+            consolidating: None,
+            committing: None,
             audio_free: None,
             audio_copies: AudioCopies::default(),
             audio_counts: Vec::new(),
@@ -2157,6 +2940,15 @@ pub enum LinkFrom {
     /// List from the song: the song's marked parts become the list, as
     /// they are.
     Song,
+}
+
+/// What a loop cell's card sets on its loop (audio tracks 5d.4c).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoopSet {
+    /// Stretch or Repitch, and Until ready: keep pitch (true) or on time.
+    Tempo(mpfree_seq::FollowTempo, bool),
+    /// Its level (1.0 is 0 dB, up to 2.0).
+    Level(f32),
 }
 
 /// What a touch on the time engine's screens asks for. The app applies it.
@@ -2345,6 +3137,14 @@ pub enum TimeAction {
         slot: usize,
         row: u8,
         set: AudioSet,
+    },
+    /// A loop cell's card (audio tracks 5d.4c, board 5b): its loop's
+    /// Tempo and Until ready, or its level, by the loop's lasting id. The
+    /// app answers it (the loop is the looper's): a Tempo set on a loop
+    /// that plays is a step of its history the one UNDO takes back.
+    LoopCard {
+        id: u128,
+        set: LoopSet,
     },
     /// The clip card's Phrase row (composing tools, step 3 of the
     /// phrases): the Make a phrase sheet opens on the clip's notes. The
@@ -2783,6 +3583,44 @@ pub enum AudioAction {
         region: RegionId,
         centi_bpm: u32,
     },
+    /// Slip the region's audio inside it (audio tracks phase 6.1,
+    /// `mpfree_audiotracks::Command::Slip`): `steps` 16ths later (fewer
+    /// than 0, earlier) by its own mapping, or with `fine` (SHIFT held)
+    /// `steps` ms. The region and its fades stay put; one region edit.
+    Slip {
+        region: RegionId,
+        steps: i32,
+        fine: bool,
+    },
+    /// Play the region backwards, or forwards again (audio tracks phase
+    /// 6.1, `mpfree_audiotracks::Command::Reverse`): the Edit card's
+    /// Reverse row, Off or On. One region edit.
+    Reverse(RegionId),
+    /// Consolidate (audio tracks phase 6.1.3, board 1b): the region and
+    /// every region touching it on its lane, end to start, made one
+    /// recording played where they were. The app renders it, a moment, and
+    /// it commits as one region edit.
+    Consolidate(RegionId),
+    /// Commit stretch (audio tracks phase 6.1.4, board 1b): the region on
+    /// Stretch kept as it plays at the tempo now, a new recording made at
+    /// that tempo. The app renders it, a moment, and it commits as one
+    /// region edit.
+    CommitStretch(RegionId),
+    /// Stretch from the original (phase 6.1.4): the region on a committed
+    /// stretch back on its original recording with the stretch
+    /// (`mpfree_audiotracks::Command::Unstretch`). One region edit.
+    Unstretch(RegionId),
+    /// A drag along the region while its Edit card's Slip row is picked
+    /// (phase 6.1, board 6a): its audio slipped `steps` whole 16ths (a
+    /// [`AudioAction::Slip`]), or with `fine` (SHIFT held: the app sets
+    /// it) the region moved to start at `to`, off the grid, as SHIFT +
+    /// drag moves it with the card closed.
+    SlipDrag {
+        region: RegionId,
+        steps: i32,
+        to: Tick,
+        fine: bool,
+    },
     /// UNDO on Arrange while the region edits changed last (the app sends
     /// it, layout spec 4c): take back the last.
     Undo,
@@ -3094,6 +3932,12 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
             .focus()
             .filter(|f| st.saved.contains(f))
             .map(|(track, slot)| TimeAction::Reload { track, slot }),
+        // An audio clip's tools, over the grid (phase 6.1.3): a tool
+        // tapped. A touch off them is the page's ([`TimePage::page_tracks`]).
+        (CLIPS, EventKind::Toggle(k)) if is_tool(*k) => {
+            tool_action(st, *k - crate::clip_tools::TOOLS_TAP).ok()
+        }
+        (CLIPS, EventKind::Toggle(crate::clip_tools::TOOLS_CLOSE)) => None,
         // The scene card, over the grid or the list (5.2).
         (CLIPS | SONG_LIST, EventKind::Toggle(k)) if st.scene_open.is_some() => {
             scene_card_action(st, *k).ok()
@@ -3479,6 +4323,30 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
                 _ => AudioAction::ToCell(r),
             }))
         }
+        // Consolidate on a song region's Edit card (phase 6.1.3).
+        (SONG, EventKind::Tab(EDIT_CONSOLIDATE)) => {
+            let r = st.region?;
+            consolidate_words(st, r)
+                .1
+                .is_none()
+                .then_some(TimeAction::Audio(AudioAction::Consolidate(r)))
+        }
+        // Commit stretch on a song region's Edit card, and Stretch from
+        // the original in From its length's place on its Tempo card
+        // (phase 6.1.4).
+        (SONG, EventKind::Tab(EDIT_COMMIT)) => {
+            let r = st.region?;
+            commit_words(st, r)
+                .1
+                .is_none()
+                .then_some(TimeAction::Audio(AudioAction::CommitStretch(r)))
+        }
+        (SONG, EventKind::Tab(REGION_ORIGINAL)) => {
+            let (r, _, b) = picked_region(st)?;
+            original_why(b)
+                .is_none()
+                .then_some(TimeAction::Audio(AudioAction::Unstretch(r)))
+        }
         // From its length on a song region's Tempo card (phase 5c.3).
         (SONG, EventKind::Tab(REGION_FROM)) => {
             let (region, lane, b) = picked_region(st)?;
@@ -3493,6 +4361,30 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
             Some(TimeAction::PickSection(
                 (st.section != Some(k)).then_some(k),
             ))
+        }
+        // A drag along the region with its Edit card's Slip row picked
+        // (phase 6.1): its audio slipped by whole 16ths, or with SHIFT
+        // (the app's) the region moved off the grid.
+        (
+            SONG,
+            EventKind::Place {
+                index,
+                row: SLIP_ROW,
+                at,
+            },
+        ) => {
+            let region = RegionId {
+                track: index / REGION_SLOTS,
+                index: index % REGION_SLOTS,
+            };
+            let lane = st.audio.iter().find(|l| l.track == region.track)?;
+            let b = lane.blocks.get(region.index)?;
+            Some(TimeAction::Audio(AudioAction::SlipDrag {
+                region,
+                steps: i32::try_from(crate::song::slip_steps(*at)).ok()?,
+                to: (b.start + at).max(0),
+                fine: false,
+            }))
         }
         // One of several picked blocks dragged: they all go with it
         // (6.5).
@@ -3603,6 +4495,10 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
         // A song region's Tempo card's arrows (phase 5c.3).
         (SONG, EventKind::Step { index, delta }) if card_row(*index).is_some() => {
             region_step(st, card_row(*index)?, *delta, false).ok()
+        }
+        // Its Edit card's arrows (phase 6.1).
+        (SONG, EventKind::Step { index, delta }) if edit_row(*index).is_some() => {
+            edit_step(st, edit_row(*index)?, *delta, false).ok()
         }
         (SONG, EventKind::Step { index, delta }) => {
             let track = st.audio_panel?;
@@ -3881,10 +4777,20 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
                 .err()
                 .filter(|w| !w.is_empty())
         }
+        // Its Edit card (phase 6.1): Reverse at its end, or on a take that
+        // plays from its file.
+        (SONG, EventKind::Step { index, delta }) if edit_row(*index).is_some() => {
+            edit_step(st, edit_row(*index)?, *delta, false)
+                .err()
+                .filter(|w| !w.is_empty())
+        }
         (SONG, EventKind::Tab(REGION_FROM)) => {
             let (_, lane, b) = picked_region(st)?;
             region_from_length(&lane.name, b, st.transport.meter).err()
         }
+        (SONG, EventKind::Tab(EDIT_CONSOLIDATE)) => consolidate_words(st, st.region?).1,
+        (SONG, EventKind::Tab(EDIT_COMMIT)) => commit_words(st, st.region?).1,
+        (SONG, EventKind::Tab(REGION_ORIGINAL)) => original_why(picked_region(st)?.2),
         (MORPH, EventKind::Tab(3)) | (CLIP_CARD, EventKind::Toggle(1)) => Some(match st.focus() {
             None => "Arm a track with a clip: Reload clip reloads its clip".to_string(),
             Some(_) => {
@@ -3977,6 +4883,12 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
             transpose_step(st, *index, *delta).err()
         }
         (CLIP_CARD, EventKind::Step { index, delta }) => card_step(st, *index, *delta).err(),
+        // A tool that can't run now, tapped (phase 6.1.3): why.
+        (CLIPS, EventKind::Toggle(k)) if is_tool(*k) => {
+            tool_action(st, *k - crate::clip_tools::TOOLS_TAP)
+                .err()
+                .filter(|why| !why.is_empty())
+        }
         (CLIPS | SONG_LIST, EventKind::Toggle(k)) if st.scene_open.is_some() => {
             scene_card_action(st, *k)
                 .err()
@@ -4596,6 +5508,7 @@ fn bank_next(p: ClipProgram, delta: i32, by: i32) -> Result<Option<u16>, String>
 pub fn clip_rows(st: &TimeState) -> Vec<OptionRow> {
     match st.focus().and_then(|(t, s)| st.clip(t, s)) {
         Some(c) if c.audio.is_some() => audio_rows(c, st.transport.meter),
+        Some(_) if focused_loop(st).is_some() => loop_rows(st),
         Some(c) => {
             let mut rows = card_rows(c.length, c.settings);
             rows.push(OptionRow {
@@ -4700,6 +5613,11 @@ pub fn card_buttons(st: &TimeState) -> Vec<OptionButton> {
     }
     if let Some(b) = from_length_button(st) {
         return vec![b];
+    }
+    // A loop cell's foot is its two lines alone (5d.4c, board 5b): its
+    // settings are its loop's, with no state of the clip's to keep.
+    if focused_loop(st).is_some() {
+        return Vec::new();
     }
     let mut reload = OptionButton::new("Reload", st.saved.contains(&(track, slot)));
     reload.waiting = st.reload_waiting((track, slot));
@@ -4816,6 +5734,9 @@ pub fn card_action(
     if let Some((track, slot, c)) = focused_audio(st) {
         return audio_step(st, track, slot, c, index, delta, shift);
     }
+    if focused_loop(st).is_some() {
+        return loop_step(st, index, delta, shift);
+    }
     if shift && index == 10 {
         return bank_step(st, delta, 128);
     }
@@ -4913,7 +5834,217 @@ fn card_step(st: &TimeState, index: usize, delta: i32) -> Result<TimeAction, Str
     if let Some((track, slot, c)) = focused_audio(st) {
         return audio_step(st, track, slot, c, index, delta, false);
     }
+    if focused_loop(st).is_some() {
+        return loop_step(st, index, delta, false);
+    }
     settings_step(st, index, delta)
+}
+
+/// The focused clip, if it is a loop cell whose loop is in the looper
+/// (5d.4c): its cell, the clip and its loop's facts.
+pub fn focused_loop(st: &TimeState) -> Option<(usize, usize, &ClipInfo, LoopFacts)> {
+    let (track, slot) = st.focus()?;
+    let c = st.clip(track, slot)?;
+    let facts = *st.loops.loops.get(st.loop_slot(c)?)?;
+    Some((track, slot, c, facts))
+}
+
+/// A loop cell's card rows (audio tracks 5d.4c, board 5b): its length,
+/// Tempo and Until ready ("—", faint, on Repitch), Mode, Launch, Follow
+/// and After as a note clip's, and its loop's level.
+fn loop_rows(st: &TimeState) -> Vec<OptionRow> {
+    let Some((_, _, c, f)) = focused_loop(st) else {
+        return Vec::new();
+    };
+    let notes = card_rows(c.length, c.settings);
+    let shared = |k: usize| {
+        notes
+            .get(LOOP_AS_NOTES[k - 3])
+            .map_or_else(String::new, |r| r.value.clone())
+    };
+    let stretch = f.tempo.follow == mpfree_seq::FollowTempo::Stretch;
+    let values = [
+        bars_beats(c.length, st.transport.meter),
+        tempo_word(f.tempo.follow).to_string(),
+        if stretch {
+            until_word(f.tempo.keep_pitch)
+        } else {
+            "—"
+        }
+        .to_string(),
+        shared(3),
+        shared(4),
+        shared(5),
+        shared(6),
+        gain_words(f.level),
+    ];
+    LOOP_CLIP_ROWS
+        .iter()
+        .zip(values)
+        .enumerate()
+        .map(|(k, (name, value))| OptionRow {
+            name: name.to_string(),
+            // Its length is its loop's bars, set on the Looper tab.
+            faint: k == 0 || (k == LOOP_UNTIL && !stretch),
+            value,
+            ..OptionRow::default()
+        })
+        .collect()
+}
+
+/// What a step of a loop cell's card row `index` asks for, or why it
+/// asks for nothing (5d.4c). Its length is its loop's bars (the Looper
+/// tab's ½ and × 2); Tempo steps Repitch and Stretch, keeping Until
+/// ready; Gain steps its loop's level 0.5 dB (SHIFT 0.1), off under -60
+/// dB, up to +6 dB.
+fn loop_step(st: &TimeState, index: usize, delta: i32, shift: bool) -> Result<TimeAction, String> {
+    use mpfree_seq::FollowTempo as F;
+    let (_, _, c, f) = focused_loop(st).ok_or("No loop to set")?;
+    let id = c.loop_id.map_or(0, |i| i.0);
+    let d = delta.signum();
+    let set = |set: LoopSet| Ok(TimeAction::LoopCard { id, set });
+    match index {
+        0 => Err(format!(
+            "{}'s length is its loop's bars: the Looper tab's ½ and × 2 change them",
+            c.name
+        )),
+        LOOP_TEMPO => {
+            let at = LOOP_TEMPOS.iter().position(|&t| t == f.tempo.follow);
+            let next = match at {
+                Some(i) => (i as i32 + d).clamp(0, LOOP_TEMPOS.len() as i32 - 1) as usize,
+                None if d < 0 => 0,
+                None => LOOP_TEMPOS.len() - 1,
+            };
+            if Some(next) == at {
+                return Err(if d < 0 {
+                    format!("{}'s Tempo is Repitch: its first (a loop has no Off, it is as long as its bars)", c.name)
+                } else {
+                    format!("{}'s Tempo is Stretch: its last", c.name)
+                });
+            }
+            set(LoopSet::Tempo(LOOP_TEMPOS[next], f.tempo.keep_pitch))
+        }
+        LOOP_UNTIL => {
+            if f.tempo.follow != F::Stretch {
+                return Err(
+                    "Until ready is what Stretch does while its copy is made: set Tempo to Stretch first"
+                        .into(),
+                );
+            }
+            let to = d > 0;
+            if to == f.tempo.keep_pitch {
+                return Err(format!(
+                    "{}'s Until ready is {} already: {}",
+                    c.name,
+                    until_word(to),
+                    if to { "its last" } else { "its first" }
+                ));
+            }
+            set(LoopSet::Tempo(F::Stretch, to))
+        }
+        3..=6 => settings_step(st, LOOP_AS_NOTES[index - 3], delta),
+        LOOP_GAIN => {
+            let step = if shift { 0.1 } else { 0.5 };
+            let db = gain_db(f.level);
+            if d < 0 && f.level <= 0.0 {
+                return Err(format!("{}'s gain is off already", c.name));
+            }
+            if d > 0 && db >= LOOP_LEVEL_MAX_DB - 0.01 {
+                return Err(format!("{}'s gain is at its most, +6 dB", c.name));
+            }
+            let from = if f.level <= 0.0 {
+                AUDIO_GAIN_FLOOR_DB
+            } else {
+                db
+            };
+            let next = (((from / step).round() + d as f32) * step).min(LOOP_LEVEL_MAX_DB);
+            let level = if next <= AUDIO_GAIN_FLOOR_DB {
+                0.0
+            } else {
+                10f32.powf(next / 20.0)
+            };
+            set(LoopSet::Level(level))
+        }
+        _ => Err(String::new()),
+    }
+}
+
+/// A loop cell's card's two lines (5d.4c, board 5b): the tempo it was
+/// recorded at over what its Tempo does with it at the tempo now, or its
+/// copy being made. A loop's tempo is the song's when it was recorded, so
+/// there is nothing to pick or set.
+fn loop_note(st: &TimeState) -> Option<OptionNote> {
+    use mpfree_seq::FollowTempo as F;
+    let (_, _, _, f) = focused_loop(st)?;
+    let t = f.tempo;
+    if t.made_at <= 0.0 {
+        return None;
+    }
+    let now = t.free.unwrap_or(st.transport.bpm);
+    let lead = format!("Recorded at {} BPM", tempo_short(t.made_at));
+    let note = |lead: String, lead_tone, rest: String, rest_tone| OptionNote {
+        lead,
+        rest,
+        lead_tone,
+        rest_tone,
+        ..OptionNote::default()
+    };
+    let sped = t.frames as f64;
+    if now <= 0.0 || (sped * t.made_at / now - sped).abs() <= 1.0 {
+        let whose = if t.free.is_some() {
+            "its free clock's tempo"
+        } else {
+            "the song's tempo"
+        };
+        return Some(note(
+            format!("{lead},"),
+            NoteTone::Plain,
+            whose.into(),
+            NoteTone::Dim,
+        ));
+    }
+    let at = tempo_short(now);
+    if t.follow != F::Stretch {
+        return Some(note(
+            lead,
+            NoteTone::Plain,
+            format!("Repitch: {}", semitones_words(&[t.made_at], now, false)),
+            NoteTone::Good,
+        ));
+    }
+    let meanwhile = if t.keep_pitch {
+        "Waits for its copy".to_string()
+    } else {
+        format!(
+            "Repitch for now: {}",
+            semitones_words(&[t.made_at], now, true)
+        )
+    };
+    let (making, progress) = match t.copy {
+        CopyState::Ready | CopyState::None => {
+            return Some(note(
+                lead,
+                NoteTone::Plain,
+                format!("Stretch: the same pitch at {at}"),
+                NoteTone::Good,
+            ))
+        }
+        CopyState::Making(p) => (
+            format!("Making its copy: {} %", (p * 100.0).floor() as u32),
+            Some(p),
+        ),
+        CopyState::Waiting => ("Making its copy: 0 %".to_string(), Some(0.0)),
+        CopyState::Unmade => ("No room for its copy".to_string(), None),
+    };
+    let tone = if progress.is_some() {
+        NoteTone::Accent
+    } else {
+        NoteTone::Warn
+    };
+    Some(OptionNote {
+        progress,
+        ..note(making, tone, meanwhile, NoteTone::Warn)
+    })
 }
 
 /// The focused clip, if it is an audio clip: its cell and facts.
@@ -4966,16 +6097,21 @@ fn audio_rows(c: &ClipInfo, meter: Meter) -> Vec<OptionRow> {
         Some((mpfree_seq::FollowTempo::Stretch, keep)) => until_word(keep),
         _ => "—",
     };
+    let slip = if a.slip.is_empty() { "0" } else { &a.slip };
     let values = [
         length,
         tempo.to_string(),
         until.to_string(),
-        shared(3),
-        shared(4),
+        slip.to_string(),
+        if a.reverse { "On" } else { "Off" }.to_string(),
         shared(5),
         shared(6),
+        shared(7),
+        shared(8),
         gain_words(a.gain),
         c.name.clone(),
+        // "open" while its tools are ([`TimePage::update`]).
+        String::new(),
     ];
     AUDIO_CLIP_ROWS
         .iter()
@@ -4983,7 +6119,9 @@ fn audio_rows(c: &ClipInfo, meter: Meter) -> Vec<OptionRow> {
         .enumerate()
         .map(|(k, (name, value))| OptionRow {
             name: name.to_string(),
-            faint: k == AUDIO_UNTIL && value == "—",
+            faint: (k == AUDIO_UNTIL && value == "—")
+                || (k == AUDIO_REVERSE && a.no_reverse.is_some()),
+            opens: k == AUDIO_TOOLS,
             value,
             ..OptionRow::default()
         })
@@ -5270,7 +6408,31 @@ fn audio_step(
             }
             set(AUDIO_MADE_AT, AudioSet::MadeAt(next))
         }
-        3..=6 => settings_step(st, AUDIO_AS_NOTES[index], delta),
+        // Slip (phase 6.1): a 16th a step, SHIFT a ms.
+        AUDIO_SLIP => set(
+            AUDIO_SLIP,
+            AudioSet::Slip {
+                steps: d,
+                fine: shift,
+            },
+        ),
+        // Reverse: Off or On, one region only.
+        AUDIO_REVERSE => {
+            if let Some(why) = &a.no_reverse {
+                return Err(format!("{}: {why}", c.name));
+            }
+            let on = d > 0;
+            if on == a.reverse {
+                return Err(format!(
+                    "{}'s Reverse is {} already: {}",
+                    c.name,
+                    if on { "On" } else { "Off" },
+                    if on { "its last" } else { "its first" }
+                ));
+            }
+            set(AUDIO_REVERSE, AudioSet::Reverse)
+        }
+        5..=8 => settings_step(st, AUDIO_AS_NOTES[index], delta),
         AUDIO_GAIN => {
             let step = if shift { 0.1 } else { 0.5 };
             let db = gain_db(a.gain);
@@ -5319,6 +6481,9 @@ fn from_length_button(st: &TimeState) -> Option<OptionButton> {
 /// several tempos). None for a note clip.
 pub fn card_note(st: &TimeState) -> Option<OptionNote> {
     use mpfree_seq::FollowTempo as F;
+    if focused_loop(st).is_some() {
+        return loop_note(st);
+    }
     let (_, _, c) = focused_audio(st)?;
     let a = c.audio.as_ref()?;
     let now = st.transport.bpm;
@@ -6358,11 +7523,32 @@ fn clip_cell(st: &TimeState, track: usize, slot: usize) -> GridCell {
     if cue.is_some_and(|c| c.slot == Some(slot)) {
         cell.state = CellState::Queued;
         let line = st.cue_line(track);
-        let at = cue_tick(t, line);
+        // A loop's cell on keep pitch waits for its loop's tempo copy, as
+        // an audio clip's does (5d.4d): "waits copy" (amber) once late.
+        let late = st
+            .audio_late
+            .iter()
+            .find(|l| looped && l.0 == track)
+            .map(|l| l.1);
+        let at = late.unwrap_or_else(|| cue_tick(t, line));
         st.queued_foot(&mut cell, at, line.line(t.meter.bar_ticks()));
+        if late.is_some() {
+            cell.alert = CellAlert::Warn;
+            cell.foot = if st.copy_late.contains(&track) {
+                "waits copy".to_string()
+            } else {
+                format!("waits {}", bar_beat(at, t.meter))
+            };
+        }
         return cell;
     }
     let Some(l) = st.launch(track).filter(|l| l.slot == slot) else {
+        // Its copy not ready within two launch lines, it didn't start
+        // (5d.4d): "not ready" (red) until launched again.
+        if looped && st.not_ready.iter().any(|n| (n.0, n.1) == (track, slot)) {
+            cell.foot = "not ready".to_string();
+            cell.alert = CellAlert::Bad;
+        }
         return cell;
     };
     if l.origin > t.position {
@@ -6612,6 +7798,27 @@ fn copy_how(a: &AudioCellInfo) -> String {
     }
 }
 
+/// What a tap on a loop's cell says on the hint line while its launch
+/// waits for its loop's tempo copy, or once it didn't start for want of
+/// it (5d.4d). None otherwise: the tap launches it.
+fn loop_cell_hint(st: &TimeState, track: usize, slot: usize, name: &str) -> Option<String> {
+    let t = &st.transport;
+    if let Some(&(_, line)) = st.audio_late.iter().find(|l| l.0 == track) {
+        if st.cue(track).is_some_and(|c| c.slot == Some(slot)) && st.copy_late.contains(&track) {
+            return Some(format!(
+                "{name} waits for its copy for {} BPM: it starts on {} if the copy is ready by then, else it's cancelled rather than start off pitch (Until ready: keep pitch).",
+                tempo_short(t.bpm),
+                bar_beat(line, t.meter)
+            ));
+        }
+    }
+    let n = st.not_ready.iter().find(|n| (n.0, n.1) == (track, slot))?;
+    Some(format!(
+        "{name}'s copy wasn't ready within {}, so it didn't start rather than play off pitch (Until ready: keep pitch). Tap to try again.",
+        length_label(n.2 as f64, t.meter)
+    ))
+}
+
 /// What a tap on an audio clip's cell says in full on the hint line
 /// (layout spec 4f): its word's meaning, or an empty cell's. None when it
 /// has nothing to say.
@@ -6625,6 +7832,9 @@ pub fn audio_cell_hint(st: &TimeState, track: usize, slot: usize) -> Option<Stri
             "An empty cell of {name}: arm {name} (tap its name), then tap the cell to record a loop there; or put audio in with To a cell on the Song view."
         ));
     };
+    if clip.loop_id.is_some() {
+        return loop_cell_hint(st, track, slot, &clip.name);
+    }
     let a = clip.audio.as_ref()?;
     let name = &clip.name;
     let t = &st.transport;
@@ -8181,8 +9391,16 @@ pub struct TimePage {
     /// The song region whose Tempo card is open (phase 5c.3, board 4):
     /// it closes when another is picked, none is, or the Song view goes.
     pub region_card: Option<RegionId>,
-    /// The Tempo card's row the wheel and - / + turn ([`REGION_ROWS`]).
+    /// The Tempo card's row the wheel and - / + turn ([`REGION_ROWS`]),
+    /// or the Edit card's ([`EDIT_ROWS`]).
     pub region_row: usize,
+    /// The region's open card is its Edit card (phase 6.1, board 1b), not
+    /// its Tempo card.
+    pub region_edit: bool,
+    /// The audio clip whose tools are open over the grid (phase 6.1.3,
+    /// board 1a), from its card's Tools ›: they close with a touch off
+    /// them, Tools again, or once its card goes.
+    pub clip_tools: Option<(usize, usize)>,
 }
 
 impl TimePage {
@@ -8252,15 +9470,26 @@ impl TimePage {
         }
     }
 
-    /// Whether the picked song region's Tempo card is open (phase 5c.3):
-    /// the wheel and - / + are its, and the hint line.
+    /// Whether the picked song region's Tempo card (phase 5c.3) or Edit
+    /// card (phase 6.1) is open: the wheel and - / + are its, and the hint
+    /// line.
     pub fn region_card_open(&self, st: &TimeState) -> bool {
         st.song_view && self.region_card.is_some() && self.region_card == st.region
     }
 
-    /// The wheel on the open Tempo card: the row before or after.
+    /// Whether the open card is the region's Edit card (phase 6.1).
+    pub fn edit_card_open(&self, st: &TimeState) -> bool {
+        self.region_edit && self.region_card_open(st)
+    }
+
+    /// The wheel on the open Tempo or Edit card: the row before or after.
     pub fn pick_region_row(&mut self, d: i32) {
-        let last = REGION_ROWS.len() as i32 - 1;
+        let rows = if self.region_edit {
+            EDIT_ROWS.len()
+        } else {
+            REGION_ROWS.len()
+        };
+        let last = rows as i32 - 1;
         self.region_row = (self.region_row as i32 + d.signum()).clamp(0, last) as usize;
     }
 
@@ -8336,11 +9565,15 @@ impl TimePage {
             // The picked region's Tempo button (phase 5c.3, board 4): its
             // card opens over the lanes, its Tempo row picked, the track
             // panel closing; again, it closes.
-            (SONG, EventKind::Tab(TEMPO_CARD)) => {
-                if self.region_card_open(st) {
+            // Its Edit button (phase 6.1, board 1b) the same way, for its
+            // Edit card: its Slip row picked.
+            (SONG, EventKind::Tab(k)) if *k == TEMPO_CARD || *k == EDIT_CARD => {
+                let edit = *k == EDIT_CARD;
+                if self.region_card_open(st) && self.region_edit == edit {
                     self.region_card = None;
                 } else if st.region.is_some() {
                     self.region_card = st.region;
+                    self.region_edit = edit;
                     self.region_row = 0;
                     if st.audio_panel.is_some() {
                         self.asks.push(TimeAction::Audio(AudioAction::ClosePanel));
@@ -8352,8 +9585,30 @@ impl TimePage {
                 self.region_card = None;
                 return true;
             }
+            // An audio clip's Tools › (phase 6.1.3, board 1a): a tap, or
+            // - / + with it picked, opens its tools over the grid; again,
+            // they close. A touch off them closes them.
+            (
+                CLIP_CARD,
+                EventKind::Select(AUDIO_TOOLS)
+                | EventKind::Step {
+                    index: AUDIO_TOOLS, ..
+                },
+            ) if focused_audio(st).is_some() => {
+                let at = focused_audio(st).map(|(t, s, _)| (t, s));
+                self.clip_tools = if self.clip_tools == at { None } else { at };
+                return true;
+            }
+            (CLIPS, EventKind::Toggle(crate::clip_tools::TOOLS_CLOSE)) => {
+                self.clip_tools = None;
+                return true;
+            }
             (SONG, EventKind::Tab(k)) if card_row(*k).is_some() => {
                 self.region_row = card_row(*k).unwrap_or(0);
+                return true;
+            }
+            (SONG, EventKind::Tab(k)) if edit_row(*k).is_some() => {
+                self.region_row = edit_row(*k).unwrap_or(0);
                 return true;
             }
             (SONG, EventKind::Tab(k)) if *k == BARS_BACK || *k == BARS_ON => {
@@ -9042,6 +10297,18 @@ impl TimePage {
     /// they are not redrawn. A track newly armed off the grid's page
     /// brings its page, and the page stays within the tracks there are.
     pub fn update(&mut self, ui: &mut Ui, st: &TimeState) {
+        // An audio clip's tools (phase 6.1.3) go with its card: another
+        // clip focused, another tab, the Song view or the list, the scene
+        // card or Add a part.
+        let card_on = self.clip_card
+            && !self.chords_card
+            && self.add.is_none()
+            && !st.song_view
+            && !st.list_view
+            && st.scene_open.is_none();
+        if !card_on || focused_audio(st).map(|(t, s, _)| (t, s)) != self.clip_tools {
+            self.clip_tools = None;
+        }
         // Add a part's panel (layout spec 4r): once Keep has kept the
         // part it closes, and Rec song closes it with nothing kept. The
         // Song view, the list and the note editor only hide it: it is
@@ -9387,6 +10654,13 @@ impl TimePage {
                 l.scene_card = new;
             }
         }
+        // An audio clip's tools, over the grid (phase 6.1.3).
+        let tools = self.clip_tools.and_then(|(t, s)| clip_tools(st, t, s));
+        if ui.get::<ClipGrid>(CLIPS).is_some_and(|g| g.tools != tools) {
+            if let Some(g) = ui.get_mut::<ClipGrid>(CLIPS) {
+                g.tools = tools;
+            }
+        }
         // The blocks shown, while the placements are the same list: a frame
         // that only moves the playhead or scrolls copies and compares no
         // block (Arrange refactor 2.4).
@@ -9404,9 +10678,13 @@ impl TimePage {
         if !self.region_card_open(st) {
             self.region_card = None;
         }
-        lanes.tempo_card = self
-            .region_card
-            .and_then(|r| region_card(st, r, self.region_row));
+        lanes.tempo_card = self.region_card.and_then(|r| {
+            if self.region_edit {
+                edit_card(st, r, self.region_row)
+            } else {
+                region_card(st, r, self.region_row)
+            }
+        });
         // The Chords lane's picker, open on a chip.
         if let (Some(k), Some(p)) = (self.song_chord, self.chord_pick) {
             let bar_t = st.transport.meter.bar_ticks().max(1);
@@ -9649,7 +10927,13 @@ impl TimePage {
                 l.right = "wheel or arrows".to_string();
             }
         }
-        let rows = clip_rows(st);
+        let mut rows = clip_rows(st);
+        // Its Tools › lit while its tools are open (phase 6.1.3).
+        if self.clip_tools.is_some() {
+            if let Some(r) = rows.get_mut(AUDIO_TOOLS).filter(|r| r.opens) {
+                r.value = "open".to_string();
+            }
+        }
         let buttons = card_buttons(st);
         let note = card_note(st);
         let focus = st.focus();
@@ -12653,12 +13937,15 @@ mod tests {
             ("Length", "2 bars"),
             ("Tempo", "Off"),
             ("Until ready", "—"),
+            ("Slip", "0"),
+            ("Reverse", "Off"),
             ("Mode", "Restart"),
             ("Launch", "project"),
             ("Follow", "off"),
             ("After", "—"),
             ("Gain", "0.0 dB"),
             ("Name", "A"),
+            ("Tools", ""),
         ];
         let want: Vec<(String, String)> = want
             .iter()
@@ -12690,8 +13977,87 @@ mod tests {
         );
         st.tracks[2].slots[0].as_mut().unwrap().length = 2 * BAR;
         // Mode, Launch, Follow and After step as a note clip's rows.
-        assert_eq!(step(&st, 3, 1, false), card_step(&state(), 8, 1));
-        assert_eq!(step(&st, 5, 1, false), card_step(&state(), 5, 1));
+        assert_eq!(step(&st, 5, 1, false), card_step(&state(), 8, 1));
+        assert_eq!(step(&st, 7, 1, false), card_step(&state(), 5, 1));
+        // Slip (phase 6.1): a 16th, SHIFT a ms, for the app to work out.
+        let audio_set = |row: usize, set| {
+            Ok(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: row as u8,
+                set,
+            })
+        };
+        assert_eq!(
+            step(&st, AUDIO_SLIP, -1, false),
+            audio_set(
+                AUDIO_SLIP,
+                AudioSet::Slip {
+                    steps: -1,
+                    fine: false
+                }
+            )
+        );
+        assert_eq!(
+            step(&st, AUDIO_SLIP, 1, true),
+            audio_set(
+                AUDIO_SLIP,
+                AudioSet::Slip {
+                    steps: 1,
+                    fine: true
+                }
+            )
+        );
+        // Reverse: › On, ‹ at Off its first; faint, with why, when it
+        // can't turn.
+        assert_eq!(
+            step(&st, AUDIO_REVERSE, 1, false),
+            audio_set(AUDIO_REVERSE, AudioSet::Reverse)
+        );
+        assert_eq!(
+            step(&st, AUDIO_REVERSE, -1, false),
+            Err("A's Reverse is Off already: its first".to_string())
+        );
+        {
+            let a = st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap();
+            a.slip = "+1 beat".into();
+            a.reverse = true;
+        }
+        let rows = clip_rows(&st);
+        assert_eq!(
+            (
+                rows[AUDIO_SLIP].value.as_str(),
+                rows[AUDIO_REVERSE].value.as_str()
+            ),
+            ("+1 beat", "On")
+        );
+        assert!(!rows[AUDIO_REVERSE].faint);
+        st.tracks[2].slots[0]
+            .as_mut()
+            .unwrap()
+            .audio
+            .as_mut()
+            .unwrap()
+            .no_reverse = Some("Consolidate it first (Tools)".into());
+        assert!(clip_rows(&st)[AUDIO_REVERSE].faint);
+        assert_eq!(
+            step(&st, AUDIO_REVERSE, -1, false),
+            Err("A: Consolidate it first (Tools)".to_string())
+        );
+        {
+            let a = st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap();
+            (a.slip, a.reverse, a.no_reverse) = (String::new(), false, None);
+        }
         // Gain: 0.5 dB, SHIFT 0.1 dB, up to +12 dB.
         let Ok(TimeAction::AudioClip {
             set: AudioSet::Gain(g),
@@ -12926,7 +14292,7 @@ mod tests {
         // nothing of its tempo.
         st.tracks[2].slots[0].as_mut().unwrap().settings.once = true;
         assert_eq!(clip_rows(&st)[0].value, "0:05");
-        assert_eq!(clip_rows(&st)[3].value, "Once");
+        assert_eq!(clip_rows(&st)[5].value, "Once");
         assert!(step(&st, 0, 1, false).is_err());
         let note = card_note(&st).unwrap();
         assert_eq!(
@@ -12986,6 +14352,251 @@ mod tests {
         assert_eq!(page.first_track, GRID_COLS);
     }
 
+    /// Audio tracks 5d.4c (board 5b): a loop cell's Clip tab. Its length
+    /// is its loop's bars (faint: the Looper tab sets them); Tempo steps
+    /// Repitch and Stretch (no Off) and Until ready on time and keep pitch
+    /// ("—", faint, on Repitch), both its loop's setting by the loop's
+    /// lasting id; Mode, Launch, Follow and After step as a note clip's;
+    /// Gain is its loop's level, up to +6 dB. The foot says the tempo it
+    /// was recorded at and what Tempo does with it at the tempo now, or
+    /// its copy being made.
+    #[test]
+    fn a_loop_cells_card_sets_its_loops_tempo_and_gain() {
+        use mpfree_seq::FollowTempo as F;
+        let mut st = state();
+        st.tracks[2].audio = true;
+        {
+            let c = st.tracks[2].slots[0].as_mut().unwrap();
+            c.loop_id = Some(mpfree_seq::LoopId(70));
+            c.notes = 0;
+        }
+        st.loops.ids[3] = 70;
+        st.loops.in_use = 4;
+        st.transport.bpm = 120.0;
+        st.loops.loops[3].level = 1.0;
+        st.loops.loops[3].tempo = LoopTempoFacts {
+            follow: F::Stretch,
+            made_at: 120.0,
+            frames: 192_000,
+            ..LoopTempoFacts::default()
+        };
+        assert_eq!(focused_loop(&st).map(|f| (f.0, f.1)), Some((2, 0)));
+        assert!(focused_audio(&st).is_none());
+        let name = st.clip(2, 0).unwrap().name.clone();
+        let rows = clip_rows(&st);
+        let notes = card_rows(2 * BAR, st.clip(2, 0).unwrap().settings);
+        let got: Vec<(&str, &str, bool)> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.value.as_str(), r.faint))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Length", "2 bars", true),
+                ("Tempo", "Stretch", false),
+                ("Until ready", "on time", false),
+                ("Mode", notes[8].value.as_str(), false),
+                ("Launch", notes[7].value.as_str(), false),
+                ("Follow", notes[5].value.as_str(), false),
+                ("After", notes[6].value.as_str(), false),
+                ("Gain", "0.0 dB", false),
+            ]
+        );
+        assert_eq!(clip_card_row_hint(&st, LOOP_TEMPO), LOOP_CARD_HINT);
+        assert!(card_buttons(&st).is_empty(), "its foot has no buttons");
+        let step = |st: &TimeState, index, delta, shift| card_action(st, index, delta, shift);
+        let set = |set| Ok(TimeAction::LoopCard { id: 70, set });
+        // Length: its loop's bars, with why.
+        assert_eq!(
+            step(&st, 0, 1, false),
+            Err(format!(
+                "{name}'s length is its loop's bars: the Looper tab's ½ and × 2 change them"
+            ))
+        );
+        // Tempo: Repitch and Stretch, keeping Until ready; no Off.
+        assert_eq!(
+            step(&st, LOOP_TEMPO, -1, false),
+            set(LoopSet::Tempo(F::Repitch, false))
+        );
+        assert_eq!(
+            step(&st, LOOP_TEMPO, 1, false),
+            Err(format!("{name}'s Tempo is Stretch: its last"))
+        );
+        // Until ready: on time, then keep pitch.
+        assert_eq!(
+            step(&st, LOOP_UNTIL, 1, false),
+            set(LoopSet::Tempo(F::Stretch, true))
+        );
+        assert_eq!(
+            step(&st, LOOP_UNTIL, -1, false),
+            Err(format!(
+                "{name}'s Until ready is on time already: its first"
+            ))
+        );
+        // Mode, Launch, Follow and After step as a note clip's rows.
+        for (k, n) in [(3, 8), (4, 7), (5, 5), (6, 6)] {
+            assert_eq!(step(&st, k, 1, false), settings_step(&st, n, 1), "row {k}");
+        }
+        // Gain: its loop's level, 0.5 dB a step (SHIFT 0.1), to +6 dB.
+        let Ok(TimeAction::LoopCard {
+            set: LoopSet::Level(up),
+            ..
+        }) = step(&st, LOOP_GAIN, 1, false)
+        else {
+            panic!("Gain asks for the loop's level");
+        };
+        assert!((gain_db(up) - 0.5).abs() < 1e-4, "{up}");
+        let Ok(TimeAction::LoopCard {
+            set: LoopSet::Level(fine),
+            ..
+        }) = step(&st, LOOP_GAIN, -1, true)
+        else {
+            panic!("SHIFT + Gain asks for the loop's level");
+        };
+        assert!((gain_db(fine) + 0.1).abs() < 1e-4, "{fine}");
+        st.loops.loops[3].level = 2.0;
+        assert_eq!(
+            step(&st, LOOP_GAIN, 1, false),
+            Err(format!("{name}'s gain is at its most, +6 dB"))
+        );
+        st.loops.loops[3].level = 0.0;
+        assert_eq!(
+            step(&st, LOOP_GAIN, -1, false),
+            Err(format!("{name}'s gain is off already"))
+        );
+        st.loops.loops[3].level = 1.0;
+        // The foot at its own tempo: nothing to do.
+        let foot = |st: &TimeState| {
+            let n = card_note(st).expect("a loop cell's card has a foot");
+            (n.lead, n.rest, n.lead_tone, n.rest_tone, n.progress)
+        };
+        assert_eq!(
+            foot(&st),
+            (
+                "Recorded at 120 BPM,".to_string(),
+                "the song's tempo".to_string(),
+                NoteTone::Plain,
+                NoteTone::Dim,
+                None
+            )
+        );
+        // At 92, its copy in: the same pitch.
+        st.transport.bpm = 92.0;
+        st.loops.loops[3].tempo.copy = CopyState::Ready;
+        assert_eq!(
+            foot(&st),
+            (
+                "Recorded at 120 BPM".to_string(),
+                "Stretch: the same pitch at 92".to_string(),
+                NoteTone::Plain,
+                NoteTone::Good,
+                None
+            )
+        );
+        // Its copy being made: like tape meanwhile, on time; waiting for
+        // it, keep pitch; no room for it.
+        st.loops.loops[3].tempo.copy = CopyState::Making(0.4);
+        assert_eq!(
+            foot(&st),
+            (
+                "Making its copy: 40 %".to_string(),
+                "Repitch for now: 4.6 down".to_string(),
+                NoteTone::Accent,
+                NoteTone::Warn,
+                Some(0.4)
+            )
+        );
+        st.loops.loops[3].tempo.keep_pitch = true;
+        assert_eq!(foot(&st).1, "Waits for its copy");
+        st.loops.loops[3].tempo.copy = CopyState::Unmade;
+        let (lead, _, tone, _, progress) = foot(&st);
+        assert_eq!(
+            (lead.as_str(), tone, progress),
+            ("No room for its copy", NoteTone::Warn, None)
+        );
+        // On Repitch: the semitones; Until ready is faint, with why.
+        st.loops.loops[3].tempo.follow = F::Repitch;
+        assert_eq!(foot(&st).1, "Repitch: 4.6 semitones down");
+        let rows = clip_rows(&st);
+        assert_eq!(
+            (rows[LOOP_UNTIL].value.as_str(), rows[LOOP_UNTIL].faint),
+            ("—", true)
+        );
+        assert_eq!(
+            step(&st, LOOP_UNTIL, 1, false),
+            Err(
+                "Until ready is what Stretch does while its copy is made: set Tempo to Stretch first"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            step(&st, LOOP_TEMPO, -1, false),
+            Err(format!(
+                "{name}'s Tempo is Repitch: its first (a loop has no Off, it is as long as its bars)"
+            ))
+        );
+        // A free loop goes by its free clock's tempo.
+        st.loops.loops[3].tempo.free = Some(120.0);
+        assert_eq!(foot(&st).1, "its free clock's tempo");
+    }
+
+    /// Audio tracks 5d.4d: a loop's cell on keep pitch whose launch waits
+    /// for its loop's tempo copy says so as an audio clip's does: "waits
+    /// copy" (amber) once late, and its tap when it starts; cancelled,
+    /// "not ready" (red) and why, until launched again.
+    #[test]
+    fn a_loop_cell_waiting_for_its_loops_copy_says_so() {
+        let mut st = crate::sample::loops_playing().unwrap().state();
+        let hint = |st: &TimeState| loop_cell_hint(st, 3, 0, "Loop 1");
+        assert_eq!(cell_of(&st, 3, 0).alert, CellAlert::None);
+        assert_eq!(hint(&st), None, "the tap launches it");
+        st.cues = vec![Cue {
+            track: 3,
+            slot: Some(0),
+        }];
+        let queued = cell_of(&st, 3, 0);
+        assert_eq!(queued.state, CellState::Queued);
+        assert!(queued.foot.starts_with("from "), "not late yet");
+        st.audio_late = vec![(3, 17 * BAR)];
+        st.copy_late = vec![3];
+        let late = cell_of(&st, 3, 0);
+        assert_eq!(
+            (late.foot.as_str(), late.alert),
+            ("waits copy", CellAlert::Warn)
+        );
+        let bpm = tempo_short(st.transport.bpm);
+        assert_eq!(
+            hint(&st),
+            Some(format!(
+                "Loop 1 waits for its copy for {bpm} BPM: it starts on 18.1 if the \
+                 copy is ready by then, else it's cancelled rather than start off pitch \
+                 (Until ready: keep pitch)."
+            ))
+        );
+        assert_eq!(hint(&st), audio_cell_hint(&st, 3, 0), "its tap");
+        // Late with audio of another cell in its wait: when it starts.
+        st.copy_late.clear();
+        assert_eq!(cell_of(&st, 3, 0).foot, "waits 18.1");
+        // Cancelled: "not ready", and why.
+        st.cues.clear();
+        st.audio_late.clear();
+        st.not_ready = vec![(3, 0, 2 * BAR, true)];
+        let gone = cell_of(&st, 3, 0);
+        assert_eq!(
+            (gone.state, gone.foot.as_str(), gone.alert),
+            (CellState::Stopped, "not ready", CellAlert::Bad)
+        );
+        assert_eq!(
+            hint(&st).as_deref(),
+            Some(
+                "Loop 1's copy wasn't ready within 2 bars, so it didn't start \
+                 rather than play off pitch (Until ready: keep pitch). Tap to try again."
+            )
+        );
+        st.not_ready.clear();
+        assert_eq!(cell_of(&st, 3, 0).foot, "");
+    }
+
     /// Board 4 (phase 5c.3): a song region's Tempo card says its take,
     /// bars and settings and what they do at the song's tempo there; each
     /// arrow is one region edit; From its length rounds to whole bars;
@@ -13032,7 +14643,7 @@ mod tests {
         let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioBlock)| f(&mut st.audio[0].blocks[0]);
         let card = region_card(&st, r, 0).unwrap();
         assert_eq!(card.title, "VOCAL · TAKE 2 · BARS 5–8");
-        let words = |c: &RegionCard| c.values.clone().map(|v| v.0);
+        let words = |c: &RegionCard| c.values.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
         assert_eq!(words(&card), ["Stretch", "on time", "120.0 BPM"]);
         assert_eq!(
             (card.line.as_str(), card.tone),
@@ -13159,6 +14770,658 @@ mod tests {
         assert_eq!(page.region_card, None);
     }
 
+    /// Phase 6.1, boards 1b and 6a: the region's Edit button opens its
+    /// Edit card (Slip, Reverse) where the Tempo card would; its arrows
+    /// slip a 16th (SHIFT 1 ms) and turn Reverse On or Off, each a region
+    /// edit; a take on its file can't reverse, and the card says so in
+    /// amber; a drag with the Slip row picked slips by whole 16ths.
+    #[test]
+    fn a_regions_edit_card_slips_and_reverses_it() {
+        use crate::song::{AudioBlock, AudioLane, EDIT_ROW};
+        let mut st = state();
+        st.song_view = true;
+        let block = AudioBlock {
+            start: 4 * BAR,
+            end: 8 * BAR,
+            take: 1,
+            gain: 1.0,
+            number: 2,
+            src: 0,
+            frames: 441_000.0,
+            rec: (0.0, 600_000.0),
+            slip: "+1 beat".into(),
+            at_bpm: 92.0,
+            ..AudioBlock::default()
+        };
+        st.audio = vec![AudioLane {
+            track: 2,
+            row: usize::MAX,
+            name: "Vocal".into(),
+            color: audio_color(2),
+            armed: false,
+            input: Input::Left,
+            mix: None,
+            level: 0.0,
+            volume: 1.0,
+            pan: 0.0,
+            monitor: Monitor::Auto,
+            mute: false,
+            solo: false,
+            blocks: vec![block],
+            takes: Vec::new(),
+            recording: None,
+            clips: Vec::new(),
+        }];
+        let r = RegionId { track: 2, index: 0 };
+        st.region = Some(r);
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioBlock)| f(&mut st.audio[0].blocks[0]);
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(card.kind, CardKind::Edit);
+        assert_eq!(card.title, "VOCAL · TAKE 2 · BARS 5–8");
+        let words = |c: &RegionCard| c.values.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
+        assert_eq!(words(&card), ["+1 beat", "Off"]);
+        assert_eq!(card.line, "");
+        // Each arrow, one region edit: Slip a 16th, SHIFT a ms.
+        let audio = |a: AudioAction| Ok(TimeAction::Audio(a));
+        let slip = |steps, fine| {
+            audio(AudioAction::Slip {
+                region: r,
+                steps,
+                fine,
+            })
+        };
+        assert_eq!(edit_step(&st, 0, 1, false), slip(1, false));
+        assert_eq!(edit_step(&st, 0, -1, true), slip(-1, true));
+        assert_eq!(
+            action(
+                &ev(
+                    SONG,
+                    EventKind::Step {
+                        index: EDIT_ROW,
+                        delta: -1
+                    }
+                ),
+                &st
+            ),
+            slip(-1, false).ok()
+        );
+        // Reverse: › On, ‹ at Off its first.
+        assert_eq!(edit_step(&st, 1, 1, false), audio(AudioAction::Reverse(r)));
+        assert_eq!(
+            why_not(
+                &ev(
+                    SONG,
+                    EventKind::Step {
+                        index: EDIT_ROW + 1,
+                        delta: -1
+                    }
+                ),
+                &st
+            )
+            .unwrap(),
+            "Vocal's region's Reverse is Off already: its first"
+        );
+        set(&mut st, &|b| b.reverse = true);
+        assert_eq!(words(&edit_card(&st, r, 1).unwrap()), ["+1 beat", "On"]);
+        assert_eq!(edit_step(&st, 1, -1, false), audio(AudioAction::Reverse(r)));
+        // A take playing from its file: faint Off, the line in amber, and
+        // › says why.
+        set(&mut st, &|b| {
+            b.reverse = false;
+            b.on_file = true;
+        });
+        let card = edit_card(&st, r, 1).unwrap();
+        assert_eq!(card.values[1], ("Off".to_string(), NoteTone::Dim));
+        assert_eq!(
+            (card.line.as_str(), card.tone),
+            (REVERSE_ON_FILE, NoteTone::Warn)
+        );
+        assert_eq!(
+            edit_step(&st, 1, 1, false).unwrap_err(),
+            "Vocal's region plays from its file, so it can't reverse"
+        );
+        // Slipped past its recording's start: silent where hatched.
+        set(&mut st, &|b| {
+            b.on_file = false;
+            b.src = -11_025;
+        });
+        assert_eq!(
+            edit_card(&st, r, 0).unwrap().line,
+            "Silent where hatched: past its recording"
+        );
+        // A drag with the Slip row picked: whole 16ths, and where SHIFT
+        // would move it to.
+        assert_eq!(
+            action(
+                &ev(
+                    SONG,
+                    EventKind::Place {
+                        index: 2 * REGION_SLOTS,
+                        row: SLIP_ROW,
+                        at: PPQ as Tick + 70,
+                    }
+                ),
+                &st
+            ),
+            Some(TimeAction::Audio(AudioAction::SlipDrag {
+                region: r,
+                steps: 4,
+                to: 4 * BAR + PPQ as Tick + 70,
+                fine: false,
+            }))
+        );
+        // Edit opens it, its Slip row picked, and the wheel stops at its
+        // two rows; Tempo swaps it for the Tempo card; Edit again closes
+        // it.
+        let mut page = TimePage::default();
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        ui.add(SONG, SongLanes::new());
+        let tab = |k| ev(SONG, EventKind::Tab(k));
+        assert!(page.page_tracks(&tab(EDIT_CARD), &st));
+        assert!(page.edit_card_open(&st));
+        page.update(&mut ui, &st);
+        let shown = |ui: &Ui| ui.get::<SongLanes>(SONG).unwrap().tempo_card.clone();
+        assert_eq!(
+            shown(&ui).map(|c| (c.kind, c.row)),
+            Some((CardKind::Edit, 0))
+        );
+        page.pick_region_row(1);
+        page.pick_region_row(1);
+        assert_eq!(page.region_row, 1);
+        assert_eq!(edit_card_hint(page.region_row), REVERSE_HINT);
+        assert!(page.page_tracks(&tab(EDIT_ROW), &st));
+        assert_eq!(edit_card_hint(page.region_row), SLIP_HINT);
+        assert!(page.page_tracks(&tab(TEMPO_CARD), &st));
+        assert!(page.region_card_open(&st) && !page.edit_card_open(&st));
+        page.update(&mut ui, &st);
+        assert_eq!(shown(&ui).map(|c| c.kind), Some(CardKind::Tempo));
+        assert!(page.page_tracks(&tab(EDIT_CARD), &st));
+        assert!(page.edit_card_open(&st));
+        assert!(page.page_tracks(&tab(EDIT_CARD), &st));
+        assert!(!page.region_card_open(&st));
+    }
+
+    /// Track 2's audio lane, "Vocal", with `blocks`.
+    fn vocal_lane(blocks: Vec<crate::song::AudioBlock>) -> crate::song::AudioLane {
+        crate::song::AudioLane {
+            track: 2,
+            row: usize::MAX,
+            name: "Vocal".into(),
+            color: audio_color(2),
+            armed: false,
+            input: Input::Left,
+            mix: None,
+            level: 0.0,
+            volume: 1.0,
+            pan: 0.0,
+            monitor: Monitor::Auto,
+            mute: false,
+            solo: false,
+            blocks,
+            takes: Vec::new(),
+            recording: None,
+            clips: Vec::new(),
+        }
+    }
+
+    /// Board 1b (phase 6.1.4): the Edit card's Commit stretch says what it
+    /// keeps ("Keep it stretched to 100 BPM as a new recording") and asks
+    /// for it; faint, a tap saying why, off Stretch, at the tempo it was
+    /// made at, over a tempo change, further than a stretch goes, on its
+    /// file, or while a render runs; while its own runs, how far.
+    #[test]
+    fn a_regions_edit_card_commits_its_stretch() {
+        use crate::song::AudioBlock;
+        let mut st = state();
+        st.audio = vec![vocal_lane(vec![AudioBlock {
+            start: 4 * BAR,
+            end: 8 * BAR,
+            take: 1,
+            gain: 1.0,
+            follow: FollowTempo::Stretch,
+            bpm: 120.0,
+            at_bpm: 100.0,
+            number: 1,
+            ..AudioBlock::default()
+        }])];
+        let r = RegionId { track: 2, index: 0 };
+        st.region = Some(r);
+        let tap = ev(SONG, EventKind::Tab(EDIT_COMMIT));
+        assert_eq!(
+            commit_words(&st, r),
+            (
+                "Keep it stretched to 100 BPM as a new recording".to_string(),
+                None
+            )
+        );
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::Audio(AudioAction::CommitStretch(r)))
+        );
+        let card = edit_card(&st, r, 0).unwrap();
+        assert!(card.commit.ok);
+        assert_eq!(
+            card.commit.line,
+            "Keep it stretched to 100 BPM as a new recording"
+        );
+        // Why it can't.
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioBlock)| f(&mut st.audio[0].blocks[0]);
+        let why = |st: &TimeState| {
+            assert_eq!(action(&tap, st), None);
+            assert!(!edit_card(st, r, 0).unwrap().commit.ok);
+            why_not(&tap, st).unwrap()
+        };
+        set(&mut st, &|b| b.follow = FollowTempo::Repitch);
+        assert_eq!(
+            why(&st),
+            "It isn't on Stretch: there's no stretch to commit"
+        );
+        set(&mut st, &|b| {
+            b.follow = FollowTempo::Stretch;
+            b.changes = true;
+        });
+        assert_eq!(
+            why(&st),
+            "The tempo changes over it: commit its stretch where the tempo holds"
+        );
+        set(&mut st, &|b| {
+            b.changes = false;
+            b.at_bpm = 120.0;
+        });
+        assert_eq!(
+            why(&st),
+            "It plays at the tempo it was made at: there's no stretch to commit"
+        );
+        set(&mut st, &|b| b.at_bpm = 500.0);
+        assert_eq!(
+            why(&st),
+            "The tempo is further from its own than a stretch goes: it plays Repitch"
+        );
+        set(&mut st, &|b| {
+            b.at_bpm = 100.0;
+            b.on_file = true;
+        });
+        assert_eq!(
+            why(&st),
+            "Its take is on its file: Commit stretch reads it from memory"
+        );
+        set(&mut st, &|b| b.on_file = false);
+        // A run consolidating: one render at a time, both ways.
+        st.consolidating = Some(RunNow {
+            track: 2,
+            from: 0,
+            to: BAR,
+            progress: 0.5,
+        });
+        assert_eq!(why(&st), "A run is being consolidated: one at a time");
+        st.consolidating = None;
+        // Its own committing: how far, a line filling under it.
+        st.committing = Some(RunNow {
+            track: 2,
+            from: 4 * BAR,
+            to: 8 * BAR,
+            progress: 0.6,
+        });
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(
+            (card.commit.line.as_str(), card.commit.progress),
+            ("Committing: 60 %", Some(0.6))
+        );
+        assert_eq!(why(&st), "Committing it now");
+        assert_eq!(
+            consolidate_words(&st, r).1.as_deref(),
+            Some("A stretch is being committed: one at a time")
+        );
+        // Another region's: one at a time.
+        st.committing = Some(RunNow {
+            track: 2,
+            from: 0,
+            to: BAR,
+            progress: 0.6,
+        });
+        assert_eq!(why(&st), "A stretch is being committed: one at a time");
+    }
+
+    /// Board 1b (phase 6.1.4): once committed, the region's line says so at
+    /// the tempo it was committed at; once the tempo moves, its Tempo
+    /// card's From its length gives way to Stretch from the original,
+    /// which asks for it, or says why it can't.
+    #[test]
+    fn a_committed_regions_tempo_card_offers_stretch_from_the_original() {
+        use crate::song::{AudioBlock, Committed};
+        let mut st = state();
+        st.audio = vec![vocal_lane(vec![AudioBlock {
+            start: 4 * BAR,
+            end: 8 * BAR,
+            take: 3,
+            gain: 1.0,
+            follow: FollowTempo::Stretch,
+            bpm: 100.0,
+            at_bpm: 100.0,
+            number: 2,
+            committed: Some(Committed {
+                bpm: 120.0,
+                original: true,
+            }),
+            ..AudioBlock::default()
+        }])];
+        let r = RegionId { track: 2, index: 0 };
+        st.region = Some(r);
+        let card = region_card(&st, r, 0).unwrap();
+        assert!(!card.original);
+        assert_eq!(card.line, "Stretch committed: from its original at 120 BPM");
+        assert_eq!(
+            commit_words(&st, r).1.as_deref(),
+            Some("It plays at the tempo it was made at: there's no stretch to commit")
+        );
+        // The tempo moved: Stretch from the original.
+        st.audio[0].blocks[0].at_bpm = 92.0;
+        let card = region_card(&st, r, 0).unwrap();
+        assert!(card.original && card.from_ok);
+        let tap = ev(SONG, EventKind::Tab(REGION_ORIGINAL));
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::Audio(AudioAction::Unstretch(r)))
+        );
+        assert_eq!(why_not(&tap, &st), None);
+        // Played backwards, or its original gone: faint, saying why.
+        st.audio[0].blocks[0].reverse = true;
+        assert!(!region_card(&st, r, 0).unwrap().from_ok);
+        assert_eq!(action(&tap, &st), None);
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("It plays backwards: turn Reverse off first")
+        );
+        st.audio[0].blocks[0].reverse = false;
+        st.audio[0].blocks[0].committed = Some(Committed {
+            bpm: 120.0,
+            original: false,
+        });
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("Its original recording isn't here")
+        );
+        // Not a committed stretch: From its length as ever.
+        st.audio[0].blocks[0].committed = None;
+        assert!(!region_card(&st, r, 0).unwrap().original);
+    }
+
+    /// Board 1a (phase 6.1.4): an audio clip's tools' second button,
+    /// Commit stretch, keeps a clip of one region on Stretch as it plays at
+    /// the tempo now; once committed and the tempo moved, it is Stretch
+    /// from the original. Each asks for it, or says why it can't.
+    #[test]
+    fn an_audio_clips_tools_commit_its_stretch_and_stretch_it_from_the_original() {
+        use crate::song::Committed;
+        use mpfree_seq::FollowTempo as F;
+        let mut st = state();
+        st.transport.bpm = 100.0;
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 8.0,
+            tempo: (F::Stretch, false),
+            tempos: vec![120.0],
+            ..AudioCellInfo::default()
+        });
+        st.audio_focus = Some(2);
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioCellInfo)| {
+            f(st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap())
+        };
+        let second = |st: &TimeState| clip_tools(st, 2, 0).unwrap().tools[1].clone();
+        let t = second(&st);
+        assert_eq!(
+            (t.name.as_str(), t.line.as_str(), t.ok),
+            (
+                "Commit stretch",
+                "Keep it stretched to 100 BPM as a new recording",
+                true
+            )
+        );
+        assert_eq!(
+            tool_action(&st, 1),
+            Ok(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::CommitStretch,
+            })
+        );
+        // Why it can't.
+        let why = |st: &TimeState| {
+            assert!(!second(st).ok);
+            tool_action(st, 1).unwrap_err()
+        };
+        set(&mut st, &|a| a.tempos = vec![120.0, 96.0]);
+        assert_eq!(
+            why(&st),
+            "A: It has several regions: consolidate it first (Tools)"
+        );
+        set(&mut st, &|a| {
+            a.tempos = vec![120.0];
+            a.tempo = (F::Repitch, false);
+        });
+        assert_eq!(
+            why(&st),
+            "A: It isn't on Stretch: there's no stretch to commit"
+        );
+        set(&mut st, &|a| {
+            a.tempo = (F::Stretch, false);
+            a.on_file = true;
+        });
+        assert_eq!(
+            why(&st),
+            "A: Its take is on its file: Commit stretch reads it from memory"
+        );
+        set(&mut st, &|a| {
+            a.on_file = false;
+            a.committing = Some(0.3);
+        });
+        let t = second(&st);
+        assert_eq!(
+            (t.line.as_str(), t.progress),
+            ("Committing: 30 %", Some(0.3))
+        );
+        assert_eq!(why(&st), "A: Committing it now");
+        assert_eq!(clip_committing(&st), Some((2, 0)));
+        assert_eq!(
+            clip_consolidate_words(&st, st.clip(2, 0).unwrap())
+                .1
+                .as_deref(),
+            Some("A stretch is being committed: one at a time")
+        );
+        // Committed at 100, the tempo still 100: Commit stretch, faint.
+        set(&mut st, &|a| {
+            a.committing = None;
+            a.tempos = vec![100.0];
+            a.committed = Some(Committed {
+                bpm: 120.0,
+                original: true,
+            });
+        });
+        assert_eq!(second(&st).name, "Commit stretch");
+        assert_eq!(
+            why(&st),
+            "A: It plays at the tempo it was made at: there's no stretch to commit"
+        );
+        // The tempo moved: Stretch from the original.
+        st.transport.bpm = 92.0;
+        let t = second(&st);
+        assert_eq!(
+            (t.name.as_str(), t.line.as_str(), t.ok),
+            (
+                "Stretch from the original",
+                "Back to its original, made at 120 BPM, with the stretch",
+                true
+            )
+        );
+        assert_eq!(
+            tool_action(&st, 1),
+            Ok(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::Unstretch,
+            })
+        );
+        set(&mut st, &|a| a.reverse = true);
+        assert_eq!(why(&st), "A: It plays backwards: turn Reverse off first");
+        set(&mut st, &|a| {
+            a.reverse = false;
+            a.committed = Some(Committed {
+                bpm: 120.0,
+                original: false,
+            });
+        });
+        assert_eq!(why(&st), "A: Its original recording isn't here");
+    }
+
+    /// Board 1b (phase 6.1.3): the Edit card's Consolidate says what it
+    /// joins, the region and every region touching it on its lane, and is
+    /// faint, a tap saying why, when it can't; while it runs its line says
+    /// how far it has got.
+    #[test]
+    fn a_regions_edit_card_consolidates_its_run() {
+        use crate::song::{AudioBlock, AudioLane, EDIT_CONSOLIDATE};
+        let mut st = state();
+        st.song_view = true;
+        let block = |bar: Tick, take: u16, number: usize| AudioBlock {
+            start: bar * BAR,
+            end: (bar + 1) * BAR,
+            take,
+            gain: 1.0,
+            number,
+            frames: 88_200.0,
+            rec: (0.0, 600_000.0),
+            ..AudioBlock::default()
+        };
+        // A comp of takes 1, 2 and 3 over bars 5 to 7, then bar 9 alone.
+        st.audio = vec![AudioLane {
+            track: 2,
+            row: usize::MAX,
+            name: "Vocal".into(),
+            color: audio_color(2),
+            armed: false,
+            input: Input::Left,
+            mix: None,
+            level: 0.0,
+            volume: 1.0,
+            pan: 0.0,
+            monitor: Monitor::Auto,
+            mute: false,
+            solo: false,
+            blocks: vec![
+                block(4, 0, 1),
+                block(5, 1, 2),
+                block(6, 2, 3),
+                block(8, 1, 2),
+            ],
+            takes: Vec::new(),
+            recording: None,
+            clips: Vec::new(),
+        }];
+        let r = RegionId { track: 2, index: 1 };
+        st.region = Some(r);
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(
+            card.button_line,
+            "Bars 5\u{2013}7: takes 1, 2 and 3 as one region"
+        );
+        assert!(card.from_ok);
+        assert_eq!(card.progress, None);
+        assert_eq!(consolidate_span(&st.audio[0], 0), Some((4 * BAR, 7 * BAR)));
+        let tap = ev(SONG, EventKind::Tab(EDIT_CONSOLIDATE));
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::Audio(AudioAction::Consolidate(r)))
+        );
+        assert_eq!(why_not(&tap, &st), None);
+        let words = |st: &TimeState, index| consolidate_words(st, RegionId { track: 2, index }).0;
+        assert_eq!(
+            words(&st, 3),
+            "Bar 9: this region as a recording of its own"
+        );
+        // Two pieces of one take; a region with no take number.
+        st.audio[0].blocks[2].number = 2;
+        assert_eq!(
+            words(&st, 0),
+            "Bars 5\u{2013}7: takes 1 and 2 as one region"
+        );
+        st.audio[0].blocks[0].number = 2;
+        assert_eq!(
+            words(&st, 0),
+            "Bars 5\u{2013}7: take 2's 3 regions as one region"
+        );
+        st.audio[0].blocks[0].number = 0;
+        assert_eq!(words(&st, 0), "Bars 5\u{2013}7: 3 regions as one region");
+        // Faint, a tap saying why: one region on Repitch among Off ones,
+        let set = |st: &mut TimeState, k: usize, f: &dyn Fn(&mut AudioBlock)| {
+            f(&mut st.audio[0].blocks[k])
+        };
+        set(&mut st, 2, &|b| {
+            b.follow = FollowTempo::Repitch;
+            b.bpm = 120.0;
+        });
+        assert!(!edit_card(&st, r, 0).unwrap().from_ok);
+        assert_eq!(action(&tap, &st), None);
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "Its regions don't all follow the tempo alike: set them the same first"
+        );
+        // all on Stretch, one made at another tempo,
+        for k in 0..3 {
+            set(&mut st, k, &|b| {
+                b.follow = FollowTempo::Stretch;
+                b.bpm = 120.0;
+            });
+        }
+        assert_eq!(why_not(&tap, &st), None, "all at 120: fine");
+        set(&mut st, 1, &|b| b.bpm = 100.0);
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "A region on Stretch was made at another tempo: commit its stretch first"
+        );
+        // and a take playing from its file.
+        set(&mut st, 1, &|b| {
+            b.bpm = 120.0;
+            b.on_file = true;
+        });
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "A take it plays is on its file: Consolidate reads its takes from memory"
+        );
+        set(&mut st, 1, &|b| b.on_file = false);
+        // Consolidating this run: how far, faint; another run: one at a
+        // time.
+        st.consolidating = Some(RunNow {
+            track: 2,
+            from: 4 * BAR,
+            to: 7 * BAR,
+            progress: 0.4,
+        });
+        let card = edit_card(&st, r, 0).unwrap();
+        assert_eq!(
+            (card.button_line.as_str(), card.progress, card.from_ok),
+            ("Consolidating: 40 %", Some(0.4), false)
+        );
+        assert_eq!(why_not(&tap, &st).unwrap(), "Consolidating it now");
+        st.region = Some(RegionId { track: 2, index: 3 });
+        assert_eq!(
+            edit_card(&st, st.region.unwrap(), 0).unwrap().progress,
+            None
+        );
+        assert_eq!(
+            why_not(&tap, &st).unwrap(),
+            "Another run is being consolidated: one at a time"
+        );
+    }
+
     #[test]
     fn the_audio_lanes_ask_for_audio_actions() {
         use crate::song::{AudioBlock, AudioLane};
@@ -13185,6 +15448,7 @@ mod tests {
                 tag: String::new(),
                 src: 0,
                 frames: 88_200.0,
+                reverse: false,
                 gain: 1.0,
                 fade_in: 0,
                 fade_out: 0,
@@ -14980,6 +17244,223 @@ mod tests {
         assert!(page
             .take_asks()
             .contains(&TimeAction::Chords(ChordsAction::Hear { row: None })));
+    }
+
+    /// Phase 6.1.3, board 1a: an audio clip's card ends with Tools ›. A
+    /// tap on it, or - / + with it picked, opens the clip's tools over the
+    /// grid with the row lit; again, or a touch off them, closes them, and
+    /// so does another tab. Consolidate says what it would make or why it
+    /// can't, a tap asks for it, and while it runs it says how far it has
+    /// got.
+    #[test]
+    fn an_audio_clips_tools_open_over_the_grid_and_consolidate_it() {
+        use crate::clip_tools::{TOOLS_CLOSE, TOOLS_TAP};
+        use mpfree_seq::FollowTempo as F;
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        ui.add("header", Header::new(&["Play", "Arrange"]));
+        ui.add("hint", Label::new("", Tone::Dim, Align::Center));
+        let mut page = TimePage::add_to(&mut ui).unwrap();
+        ui.show(CLIPS_PAGE).unwrap();
+        let mut st = state();
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 8.0,
+            tempo: (F::Repitch, false),
+            tempos: vec![120.0, 120.0, 96.0],
+            ..AudioCellInfo::default()
+        });
+        let set = |st: &mut TimeState, f: &dyn Fn(&mut AudioCellInfo)| {
+            f(st.tracks[2].slots[0]
+                .as_mut()
+                .unwrap()
+                .audio
+                .as_mut()
+                .unwrap())
+        };
+        let words = |st: &TimeState| clip_consolidate_words(st, st.clip(2, 0).unwrap());
+        // What it would make: at its own tempo, one fitted to it.
+        assert_eq!(
+            words(&st),
+            (
+                "One recording at the clip's own tempo, 120 BPM, from its 3 regions with their gains, fades, slip and reverse. 1 region fitted to 120 BPM.".to_string(),
+                None
+            )
+        );
+        // On Off, as it plays at the tempo now; one region, its own.
+        set(&mut st, &|a| {
+            a.tempo = (F::Off, false);
+            a.tempos = vec![96.0];
+        });
+        assert_eq!(
+            words(&st).0,
+            format!(
+                "One recording as it plays at the tempo now, {} BPM, from its region with its gain, fades, slip and reverse.",
+                tempo_short(st.transport.bpm)
+            )
+        );
+        // Why it can't.
+        let why = |st: &TimeState| words(st).1.unwrap_or_default();
+        set(&mut st, &|a| a.mixed = true);
+        assert_eq!(
+            why(&st),
+            "Its regions don't all follow the tempo alike: set its Tempo first"
+        );
+        set(&mut st, &|a| {
+            a.mixed = false;
+            a.tempo = (F::Stretch, true);
+        });
+        assert_eq!(
+            why(&st),
+            "A region on Stretch was made at another tempo: commit its stretch first"
+        );
+        set(&mut st, &|a| a.on_file = true);
+        assert_eq!(
+            why(&st),
+            "A take it plays is on its file: Consolidate reads its takes from memory"
+        );
+        set(&mut st, &|a| {
+            a.missing = Some("take 4's file wasn't found".into())
+        });
+        assert_eq!(
+            why(&st),
+            "A recording it plays isn't here: take 4's file wasn't found"
+        );
+        st.consolidating = Some(RunNow {
+            track: 0,
+            from: 0,
+            to: BAR,
+            progress: 0.5,
+        });
+        assert_eq!(why(&st), "Another run is being consolidated: one at a time");
+        st.consolidating = None;
+        set(&mut st, &|a| {
+            a.missing = None;
+            a.on_file = false;
+            a.tempo = (F::Repitch, false);
+        });
+        assert_eq!(words(&st).1, None);
+        // Tools › last on its card, then its foot.
+        page.page_tracks(&ev(RECORD, EventKind::Tab(1)), &st);
+        page.update(&mut ui, &st);
+        let card = ui.get::<OptionList>(CLIP_CARD).unwrap();
+        assert_eq!(card.rows[AUDIO_TOOLS].name, "Tools");
+        assert!(card.rows[AUDIO_TOOLS].opens);
+        assert_eq!(card.rows[AUDIO_TOOLS].value, "");
+        assert_eq!(AUDIO_MADE_AT, card.rows.len());
+        assert_eq!(clip_card_row_hint(&st, AUDIO_TOOLS), AUDIO_TOOLS_HINT);
+        // A tap on it: the tools open over the grid, the row lit.
+        let tools = ev(CLIP_CARD, EventKind::Select(AUDIO_TOOLS));
+        assert!(page.page_tracks(&tools, &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, Some((2, 0)));
+        assert_eq!(
+            ui.get::<OptionList>(CLIP_CARD).unwrap().rows[AUDIO_TOOLS].value,
+            "open"
+        );
+        let open = ui.get::<ClipGrid>(CLIPS).unwrap().tools.clone().unwrap();
+        assert_eq!(open.title, "A \u{b7} TOOLS");
+        assert_eq!(open.tools.len(), 2);
+        assert_eq!(open.tools[0].name, "Consolidate");
+        assert_eq!(open.tools[1].name, "Commit stretch");
+        assert!(open.tools[0].ok);
+        assert_eq!(open.tools[0].line, words(&st).0);
+        // Over the grid they take its touches: a tool, or one off them.
+        {
+            use mpfree_ui::{Touch, Widget};
+            let r = ui.rect_of(CLIPS).unwrap();
+            let b = open.parts(r).buttons[0];
+            let g = ui.get_mut::<ClipGrid>(CLIPS).unwrap();
+            assert_eq!(g.touch(0, Touch::Down, b.x + 10, b.y + 10, r), None);
+            assert_eq!(
+                g.touch(0, Touch::Up, b.x + 10, b.y + 10, r),
+                Some(EventKind::Toggle(TOOLS_TAP))
+            );
+            assert_eq!(g.touch(0, Touch::Down, r.x + 30, r.bottom() - 30, r), None);
+            assert_eq!(
+                g.touch(0, Touch::Up, r.x + 30, r.bottom() - 30, r),
+                Some(EventKind::Toggle(TOOLS_CLOSE))
+            );
+            let ids: Vec<&str> = g.targets(r).iter().map(|t| t.id).collect();
+            assert_eq!(ids, ["tool", "tool", "tools-close"]);
+        }
+        // Its tap asks for it; one that can't run says why.
+        let tap = ev(CLIPS, EventKind::Toggle(TOOLS_TAP));
+        assert_eq!(
+            action(&tap, &st),
+            Some(TimeAction::AudioClip {
+                track: 2,
+                slot: 0,
+                row: AUDIO_TOOLS as u8,
+                set: AudioSet::Consolidate,
+            })
+        );
+        assert_eq!(why_not(&tap, &st), None);
+        set(&mut st, &|a| a.on_file = true);
+        assert_eq!(action(&tap, &st), None);
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("A: A take it plays is on its file: Consolidate reads its takes from memory")
+        );
+        page.update(&mut ui, &st);
+        assert!(
+            !ui.get::<ClipGrid>(CLIPS)
+                .unwrap()
+                .tools
+                .as_ref()
+                .unwrap()
+                .tools[0]
+                .ok
+        );
+        // While it runs: how far it has got.
+        set(&mut st, &|a| {
+            a.on_file = false;
+            a.consolidating = Some(0.4);
+        });
+        page.update(&mut ui, &st);
+        let t = &ui
+            .get::<ClipGrid>(CLIPS)
+            .unwrap()
+            .tools
+            .clone()
+            .unwrap()
+            .tools[0];
+        assert_eq!(
+            (t.line.as_str(), t.progress, t.ok),
+            ("Consolidating: 40 %", Some(0.4), false)
+        );
+        assert_eq!(
+            why_not(&tap, &st).as_deref(),
+            Some("A: Consolidating it now")
+        );
+        assert_eq!(clip_consolidating(&st), Some((2, 0)));
+        // Tools again closes them; - / + opens them again; a touch off
+        // them closes them; the Record tab does too.
+        assert!(page.page_tracks(&tools, &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, None);
+        assert!(ui.get::<ClipGrid>(CLIPS).unwrap().tools.is_none());
+        let step = ev(
+            CLIP_CARD,
+            EventKind::Step {
+                index: AUDIO_TOOLS,
+                delta: 1,
+            },
+        );
+        assert!(page.page_tracks(&step, &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, Some((2, 0)));
+        assert!(page.page_tracks(&ev(CLIPS, EventKind::Toggle(TOOLS_CLOSE)), &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, None);
+        assert!(page.page_tracks(&step, &st));
+        assert!(page.page_tracks(&ev(RECORD, EventKind::Tab(0)), &st));
+        page.update(&mut ui, &st);
+        assert_eq!(page.clip_tools, None);
+        // A note clip's card has no Tools yet.
+        st.tracks[2].slots[0].as_mut().unwrap().audio = None;
+        assert!(!page.page_tracks(&tools, &st));
     }
 
     /// The Record panel's Clip tab swaps the clip settings card in for the

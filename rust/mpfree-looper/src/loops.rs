@@ -81,6 +81,11 @@ pub(crate) struct Loop {
     /// ([`Loop::hand_off`]), ever: [`Looper::stats`] adds them up.
     pub(crate) handoffs: u64,
     pub(crate) after: After,
+    /// How it plays at another tempo ([`Command::SetTempo`]).
+    pub(crate) tempo: LoopTempo,
+    /// On time (5d.4): the print taken over waits for the loop to come
+    /// round to its loop point (or a jump, or silence) before it plays.
+    pub(crate) p_wrap: bool,
     /// Fade old: the share of the older audio kept each pass while
     /// overdubbing.
     pub(crate) fade_old: f32,
@@ -381,6 +386,11 @@ impl Loop {
         od_handoff: false,
         handoffs: 0,
         after: After::Play,
+        tempo: LoopTempo {
+            follow: TempoFollow::Stretch,
+            keep_pitch: false,
+        },
+        p_wrap: false,
         fade_old: 1.0,
         ab_on: false,
         ab_other: false,
@@ -654,6 +664,9 @@ pub(crate) enum Kind {
     /// Read as: the loop's bars changed, its length and sound kept, with
     /// the tempo, on its downbeat.
     Bars,
+    /// Its tempo setting changed (5d.4b): the act keeps the setting
+    /// before and after.
+    Tempo,
 }
 
 /// The other loop's side of a layer copied between loops: the loop and
@@ -687,6 +700,8 @@ pub(crate) struct Act {
     shift: Shift,
     /// The bars Read as made ([`Kind::Bars`]).
     bars: u32,
+    /// A tempo step's setting before and after ([`Kind::Tempo`]).
+    pub(crate) tempos: [LoopTempo; 2],
     /// The step's transaction (audio tracks phase 4d): given as it goes
     /// on the history ([`Loop::push_done`]), kept through Undo and Redo,
     /// so the one UNDO across the engines knows it ([`Looper::loop_steps`]).
@@ -702,6 +717,10 @@ pub(crate) const NO_ACT: Act = Act {
     link: None,
     shift: Shift::NONE,
     bars: 0,
+    tempos: [LoopTempo {
+        follow: TempoFollow::Stretch,
+        keep_pitch: false,
+    }; 2],
     txn: TransactionId::NONE,
 };
 
@@ -717,6 +736,7 @@ impl Act {
             Kind::Edit => Step::Edit(self.edit.unwrap_or(Edit::Half)),
             Kind::Snap => Step::Snap(self.shift),
             Kind::Bars => Step::Bars(self.bars),
+            Kind::Tempo => Step::Tempo(self.tempos[1]),
             Kind::Merge => Step::Merge(self.slot),
             Kind::Fit => Step::Fit(self.slot),
         }
@@ -734,7 +754,7 @@ impl Act {
         match self.kind {
             Kind::Edit | Kind::Snap | Kind::Bars => Some(self.slot as usize),
             Kind::Merge | Kind::Fit => Some(self.index as usize),
-            Kind::Overdub | Kind::Delete | Kind::Added => None,
+            Kind::Overdub | Kind::Delete | Kind::Added | Kind::Tempo => None,
         }
     }
 }

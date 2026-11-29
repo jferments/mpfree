@@ -255,6 +255,7 @@ impl Loop {
             }),
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
         self.in_order += 1;
@@ -290,6 +291,7 @@ impl Loop {
             }),
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
         self.slots[l.slot as usize].leaving = true;
@@ -326,10 +328,22 @@ impl Loop {
             if self.fitting {
                 self.fit_overdub = true;
             }
-        } else if self.rate == 0 && self.print_on == 0.0 {
+        } else if self.rate == 0 && self.print_on == 0.0 && !self.print_coming(pr) {
             self.print_wait = false;
             self.open_overdub(store, stats, me, FADE);
         }
+    }
+
+    /// A print for the loop as it is will play in a moment: taken over and
+    /// about to fade in, or waiting to take over (5d.4's on time lets one
+    /// in early for an overdub, which then fits to it).
+    fn print_coming(&self, pr: &Prints) -> bool {
+        let next = matches!(&pr.next, Some(Some(p)) if p.version == self.version);
+        let now = pr
+            .now
+            .as_ref()
+            .is_some_and(|p| self.print_live(p, pr.next.is_some()));
+        next || now
     }
 
     pub(crate) fn cancel_fit(&mut self, stats: &mut Stats) {
@@ -379,6 +393,7 @@ impl Loop {
             link: None,
             shift: Shift::NONE,
             bars: 0,
+            tempos: NO_ACT.tempos,
             txn: TransactionId::NONE,
         });
         if std::mem::take(&mut self.fit_overdub) {

@@ -106,7 +106,11 @@
 //! `follow=stretch`, `keep=pitch`, and `bpm=` when it has a tempo of its
 //! own, each only when not the default; the project then needs
 //! `audio-tempo`, so a build from before phase 5 refuses it instead of
-//! playing the clip at its recorded rate and dropping the words.
+//! playing the clip at its recorded rate and dropping the words. A region
+//! slipped (phase 6.1) ends with `slip=`, the total in its recording's
+//! frames; its `src` has the slip, so it needs no needs word. One played
+//! backwards ends with `reverse` (its frames are its recording reversed),
+//! and the project then needs `audio-reverse`.
 //!
 //! A loop cell on an audio track (phase 4, step 4b) has a `loopclip` line
 //! instead: the loop's lasting id, 32 hex digits, not 0. Its audio and
@@ -483,6 +487,16 @@ fn clip_body(s: &mut String, c: &Clip) {
             }
             if r.bpm != 0.0 {
                 let _ = write!(s, " bpm={}", r.bpm);
+            }
+            // How far its audio was slipped (phase 6.1), when it was: its
+            // `src` has it, so a build from before plays it right.
+            if r.slip != 0.0 {
+                let _ = write!(s, " slip={}", r.slip);
+            }
+            // Played backwards (phase 6.1): its frames are its recording
+            // reversed, so the project needs `audio-reverse`.
+            if r.reverse {
+                s.push_str(" reverse");
             }
             s.push('\n');
         }
@@ -1630,12 +1644,15 @@ fn clip_region<'a>(w: &mut impl Iterator<Item = &'a str>) -> Option<crate::ClipR
     // bad value is refused, a word this build doesn't know is skipped.
     for (i, word) in w.enumerate() {
         match word.split_once('=') {
+            // Played backwards (phase 6.1).
+            None if word == "reverse" => r.reverse = true,
             None if i == 0 => r.phase = num::<f32>(Some(word)).filter(|p| p.abs() <= 0.5)?,
             None => return None,
             Some(("follow", v)) => r.follow = crate::FollowTempo::from_word(v)?,
             Some(("keep", "pitch")) => r.keep_pitch = true,
             Some(("keep", _)) => return None,
             Some(("bpm", v)) => r.bpm = num(Some(v))?,
+            Some(("slip", v)) => r.slip = num::<f64>(Some(v)).filter(|s| s.is_finite())?,
             Some(_) => {}
         }
     }
@@ -3109,6 +3126,34 @@ mod tests {
             "a tempo that isn't a number",
         );
         refused(t.replace(" -0.25 ", " -0.25 2 "), "a second number");
+        // Slipped (phase 6.1): its `slip=` reads back; none when not.
+        assert!(!t.contains("slip="), "none when it isn't slipped");
+        let mut slipped = follows.clone();
+        let a = slipped.tracks[1].slots[2].as_mut().unwrap();
+        a.audio.as_mut().unwrap().regions[1].slip_by(-110.25);
+        let t = to_text(&slipped);
+        assert!(t.contains(" bpm=97.5 slip=-110.25\n"), "{t}");
+        assert_eq!(from_text(&t).unwrap(), slipped);
+        refused(
+            t.replace("slip=-110.25", "slip=NaN"),
+            "a slip that isn't a number",
+        );
+        // Played backwards (phase 6.1): its word reads back, with a phase
+        // or with none before it.
+        let mut back = slipped.clone();
+        let a = back.tracks[1].slots[2].as_mut().unwrap();
+        let rs = &mut a.audio.as_mut().unwrap().regions;
+        rs[0].reverse = true;
+        rs[1].reverse = true;
+        let t = to_text(&back);
+        assert!(t.contains(" slip=-110.25 reverse\n"), "{t}");
+        assert_eq!(from_text(&t).unwrap(), back);
+        let mut bare = p.clone();
+        let a = bare.tracks[1].slots[2].as_mut().unwrap();
+        a.audio.as_mut().unwrap().regions[0].reverse = true;
+        let t = to_text(&bare);
+        assert!(t.contains(" 1200 1 300 0 0 0 reverse\n"), "{t}");
+        assert_eq!(from_text(&t).unwrap(), bare);
         let mut on_notes = p.clone();
         let c = on_notes.tracks[1].slots[2].take();
         on_notes.tracks[0].slots[5] = c;

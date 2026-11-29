@@ -1496,6 +1496,12 @@ pub struct OptionRow {
     /// A section heading over the rows after it, in small dim capitals
     /// ("THE SONG'S TUNING"): no value, and a tap picks nothing.
     pub heading: bool,
+    /// A row that opens something (an audio clip's Tools ›, phase 6.1.3,
+    /// board 1a): its name, and › where the value would be, with no box
+    /// or arrows, outlined and lit while it is open (`value` is "open").
+    /// A tap anywhere on it gives `Select` when the finger lifts, and the
+    /// wheel's - / + `Step`, for the page to open or close it.
+    pub opens: bool,
 }
 
 impl OptionRow {
@@ -2024,12 +2030,18 @@ impl Widget for OptionList {
                     Some(under.take_top(row.h * 7 / 20).0),
                 )
             };
+            // A row that opens something, open: its name lit too.
+            let ink = if it.opens && it.value == "open" {
+                t.readable(t.accent, if on { t.raised } else { t.surface })
+            } else {
+                t.text
+            };
             let drawn = cx.text(
                 if on { FontId::Bold } else { FontId::Sans },
                 px,
                 name,
                 Align::Left,
-                t.text,
+                ink,
                 &it.name,
             );
             if let Some(sub) = sub {
@@ -2062,6 +2074,28 @@ impl Widget for OptionList {
                         &it.tag.to_uppercase(),
                     );
                 }
+            }
+            if it.opens {
+                // Opens something: › where the value would be, lit while
+                // it is open.
+                let lit = it.value == "open";
+                let under = if on { t.raised } else { t.surface };
+                if lit {
+                    cx.canvas.stroke_round_rect(row, t.round(10), 1, t.accent);
+                }
+                cx.text(
+                    FontId::Bold,
+                    px + 2.0,
+                    Rect::new(value.right() - 30, row.y, 24, row.h),
+                    Align::Center,
+                    if lit {
+                        t.readable(t.accent, under)
+                    } else {
+                        t.text_dim
+                    },
+                    "›",
+                );
+                continue;
             }
             let boxr = value.inset_xy(0, 7);
             let open = on && self.editing && !it.fixed;
@@ -2274,6 +2308,11 @@ impl Widget for OptionList {
                 out.push(Target::tap("row", k, name.clone(), row).disabled_if(k == self.selected));
                 continue;
             }
+            if it.opens {
+                // The whole row opens it, picked or not.
+                out.push(Target::tap("row-opens", k, format!("{name} ›"), row));
+                continue;
+            }
             let pick = Rect::new(row.x, row.y, value.x - row.x, row.h);
             // The row picked already: a tap picks nothing new.
             out.push(Target::tap("row", k, name.clone(), pick).disabled_if(k == self.selected));
@@ -2385,7 +2424,9 @@ impl Widget for OptionList {
         }
         let (row, value) = self.row_rects(r, k)?;
         let reach = OptionList::arrow_reach(row, value);
-        let steps = self.rows[k].steps();
+        // A row that opens something has no arrows: anywhere on it picks
+        // it as its name does.
+        let steps = self.rows[k].steps() && !self.rows[k].opens;
         if steps && value.contains(x, y) && x < value.x + reach {
             self.selected = k;
             Some(EventKind::Step {

@@ -110,7 +110,7 @@ impl LoopHost {
         let st = self.looper.stats();
         format!("looper: {:?}, {} layers ({} to redo), loop {}, first pass length {}, latency {} frames, level {:.1} \
                  dB{}; records from {}; line input {}{}, monitor {}; {} overdubs refused, {} first passes thrown \
-                 away, {} commands dropped, {} periods kept within ±1; {}prints {} made, {} too late, {} failed",
+                 away, {} commands dropped, {} periods kept within ±1; {}prints {} made, {} too late, {} failed, {} with no room",
                 s.phase, s.layers, s.redo,
                 if s.frames > 0 { format!("{} frames ({:.2} s)", s.frames, s.frames as f64 / 44_100.0) } else { "none".to_string() },
                 bars_text(s.bars), s.latency, 20.0 * s.level.max(1e-6).log10(), if s.muted { ", muted" } else { "" },
@@ -118,7 +118,7 @@ impl LoopHost {
                 if self.line.is_open() || self.line.stats.periods > 0 { format!(" ({})", self.line.describe()) } else { String::new() },
                 if self.monitor { "on" } else { "off" }, st.refused, st.aborted, st.dropped_commands, self.clipped,
                 if s.printed { "a print plays (pitch kept at this tempo); " } else { "" },
-                self.printer.made, self.printer.stale, self.printer.failed)
+                self.printer.made, self.printer.stale, self.printer.failed, self.printer.no_room)
             + &if self.waves.waits > 0 {
                 format!("; {} waveforms waited a period for the screen", self.waves.waits)
             } else {
@@ -281,6 +281,8 @@ impl LoopHost {
             song: self.song_button(),
             ids: self.on_tracks.ids(),
             unsaved: std::array::from_fn(|n| self.unsaved_layers(n) > 0),
+            copy_making: self.printer.making(),
+            copy_no_room: std::array::from_fn(|n| self.printer.no_room_for(n)),
         }
     }
 }

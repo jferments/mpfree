@@ -2392,6 +2392,7 @@ mod tests {
             pass: 0,
             bpm: 0.0,
             varied: false,
+            stretched: None,
             anchor: 0.0,
             frames: 500,
             channels: 1,
