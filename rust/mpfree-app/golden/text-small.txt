@@ -81,6 +81,7 @@ sample-grain-original 35
 sample-grain-presets 19
 sample-grain-shape 24
 sample-layer-chips 31
+sample-memory 31
 sample-recall 14
 sample-recall-from 14
 sample-recording 27

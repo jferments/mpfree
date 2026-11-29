@@ -2731,6 +2731,9 @@ pub struct Player {
     /// The project save handed to the library's worker: when, with how many
     /// sounds and parts (said with the time it took when it lands).
     save_sent: Option<(Instant, usize, usize)>,
+    /// The kits' sounds that save writes, for the Sample page once it has
+    /// (its Memory stepper, sampler plan step 22c-3b).
+    save_sounds: Vec<mpfree_sampler::model::SourceId>,
     kits: Vec<KitView>,
     kit: usize,
     /// The kit the pads play on their own (a kit chosen for them, or the
@@ -3684,6 +3687,7 @@ impl Player {
         let now = Instant::now();
         let mut p = Player {
             save_sent: None,
+            save_sounds: Vec::new(),
             told: None,
             pages_seen: crate::hints::Seen::default(),
             fresh_page: false,
@@ -10332,6 +10336,12 @@ impl Player {
                     format!("Tap REC: stop, keep the take   ·   Q-Links 1-4: Gain, Threshold, Pre-roll, Monitor   ·   {ROWS_HINT}   ·   \
                      SHIFT + - / +: zoom")
                 }
+                // The bar's Memory stepper picked (sampler plan step
+                // 22c-3b): the rule and what it does, or why it can't
+                // change.
+                View::Sample if self.sample.page() == sample_page::PAGE && self.sample.memory_hint().is_some() => {
+                    format!("{}   ·   {ROWS_HINT}", self.sample.memory_hint().unwrap_or_default())
+                }
                 // The Slice tool on a take kept on the page (step 3): its
                 // slices are heard; they go on pads once the take is on one.
                 View::Sample if self.sample.slice_tool() && self.sample.take_shown().is_some() => {
@@ -14726,11 +14736,13 @@ impl Player {
         // What the Q-Links turn: Edit pad's section's, and the Pads tab's
         // for the type of the pad picked (a tap on the map picks another).
         // The Filter section's types or moves opened or closed: their hint.
+        // The bar's Memory stepper picked, or stepped: its (step 22c-3b).
         let qlinks = format!(
-            "{} | {} | {:?}",
+            "{} | {} | {:?} | {:?}",
             self.sample.play_qlinks_text(),
             self.sample.pads_qlinks_text(),
-            self.sample.play_view_hint()
+            self.sample.play_view_hint(),
+            self.sample.memory_hint()
         );
         let live = self.sample.chop_live_method();
         if keys != self.sample_keys || live != self.sample_live || qlinks != self.sample_qlinks {
@@ -15249,6 +15261,9 @@ impl Player {
                         at.elapsed().as_secs_f64()
                     ));
                 }
+                // The project keeps a file of each sound it wrote now.
+                let saved = std::mem::take(&mut self.save_sounds);
+                self.sample.saved(&saved);
             }
             // Every 2 minutes while editing: the terminal and the system
             // log only, not the Events log.
@@ -16708,6 +16723,7 @@ impl Player {
             return;
         }
         self.save_sent = Some((Instant::now(), samples.len() - caches_n, snap.parts.len()));
+        self.save_sounds = self.sample.sound_ids();
         let beside = b.save_with(snap, samples, now_utc());
         mpfree_browser_ui::show(&mut self.ui, b);
         // A project whose open left things out goes into a new project
@@ -30583,6 +30599,28 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         layers.take_actions();
     }
     out.push(("sample-layer-chips", layers));
+    // The bar's Memory stepper (sampler plan step 22c-3b, step 22's
+    // canvas, option A), with Dev's Pads from the stick on and the kit's
+    // sounds saved: the wheel come up to it from the panel, its rule and
+    // what it does on the hint line.
+    let mut memory = sample_sampler(fonts());
+    {
+        memory.apply(ToUi::Settings(Settings {
+            pad_streams: true,
+            ..memory.settings.clone()
+        }));
+        settle_views(&mut memory);
+        memory.apply(ToUi::Show(View::Sample));
+        let ids = memory.sample.sound_ids();
+        memory.sample.saved(&ids);
+        memory.tick(0.2);
+        for _ in 0..4 {
+            memory.apply(ToUi::Rows(crate::app::RowKey::Pick(-8)));
+        }
+        memory.tick(0.2);
+        memory.take_actions();
+    }
+    out.push(("sample-memory", memory));
     // Auto-sample on the Synth tab's patch, which the recorder's REC opens
     // with Auto-sample its Source: every 5 semitones, 10 notes onto the
     // empty pads after the break.
@@ -42380,6 +42418,216 @@ mod tests {
             p.sample.project(0).unwrap().source(id).unwrap().loaded()
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sampler plan step 22c-3b (step 22's canvas, board "The rule for
+    /// each sound", option A): on a sound opened on the stick, the Sample
+    /// page's bar shows a Memory stepper, the page's first row for the
+    /// wheel. Keep in memory loads the sound whole now; each step is one
+    /// undo step; the ends say so; the wheel goes back down to the panel.
+    #[test]
+    fn the_memory_stepper_sets_where_the_sound_shown_plays_from() {
+        use crate::app::RowKey;
+        use mpfree_sampler::model::{Layer, MemoryRule, Pad, Region};
+        use mpfree_sampler::wav;
+        use mpfree_sampler_ui::source::{cache_file, SourceView};
+        use mpfree_sampler_ui::wave_tab;
+        use mpfree_sampler_ui::widgets::{PadBar, SettingList, STEPPER_LESS};
+        let dir = std::env::temp_dir().join(format!("mpfree-pad-memory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        let id = p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+            .region
+            .source;
+        let whole = Region::whole(p.sample.project(0).unwrap().source(id).unwrap());
+        let kit = p.sample.project_mut(0).unwrap();
+        kit.set_pad(pad, Some(Pad::new("long", Layer::new(whole))), None)
+            .unwrap();
+        kit.set_memory(id, MemoryRule::Stream).unwrap();
+        let (text, sounds) = p.sample.save_part();
+        for (f, s) in &sounds {
+            std::fs::write(dir.join(f), wav::bytes(s)).unwrap();
+            let view = SourceView::analyse(s).to_cache().unwrap();
+            std::fs::write(dir.join(cache_file(s)), view).unwrap();
+        }
+        p.apply(ToUi::Show(View::Play));
+        p.take_actions();
+        p.apply(ToUi::Settings(Settings {
+            pad_streams: true,
+            ..p.settings.clone()
+        }));
+        let (from, at) = (dir.clone(), dir.clone());
+        p.sample.open_part_at(
+            text,
+            Box::new(move |f| std::fs::read(from.join(f)).map_err(|e| e.to_string())),
+            Some(Box::new(move |f| Some(at.join(f)))),
+        );
+        tick_until(&mut p, |p| {
+            events_log(p)
+                .iter()
+                .any(|l| l == "sample: 1 sound left on the stick (Dev, MENU: Pads from the stick)")
+        });
+        p.apply(ToUi::Show(View::Sample));
+        for _ in 0..3 {
+            p.tick(0.01);
+        }
+        let stepper = |p: &Player| {
+            p.ui.get::<PadBar>(wave_tab::BAR)
+                .unwrap()
+                .stepper
+                .clone()
+                .expect("the Memory stepper")
+        };
+        let rule = |p: &Player| p.sample.project(0).unwrap().source(id).unwrap().memory;
+        let outlined = |p: &Player| p.ui.get::<SettingList>(wave_tab::REGION).unwrap().outlined;
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let s = stepper(&p);
+        assert_eq!(
+            (s.label.as_str(), s.value.as_str()),
+            ("Memory", "Prefer streaming")
+        );
+        assert!(s.faint.is_none() && !s.picked && outlined(&p));
+        // The wheel goes up to it from the panel's first row.
+        for _ in 0..4 {
+            p.apply(ToUi::Rows(RowKey::Pick(-8)));
+        }
+        assert!(stepper(&p).picked && !outlined(&p));
+        assert!(
+            hint(&p).starts_with(
+                "Memory: Prefer streaming · from the stick even when it would fit, to leave \
+                 memory for other things"
+            ),
+            "{}",
+            hint(&p)
+        );
+        // - steps it: Keep in memory loads it whole now.
+        p.apply(ToUi::Rows(RowKey::Step(-1)));
+        assert_eq!(rule(&p), MemoryRule::Keep);
+        assert_eq!(stepper(&p).value, "Keep in memory");
+        assert!(
+            p.told
+                .as_ref()
+                .is_some_and(|t| t.0 == "Loading Break 92 from the stick to keep it in memory"),
+            "{:?}",
+            p.told
+        );
+        tick_until(&mut p, |p| {
+            p.sample.project(0).unwrap().source(id).unwrap().loaded()
+        });
+        // ‹ on the bar: Automatic, then no lower.
+        let less = || UiEvent {
+            widget: wave_tab::BAR.into(),
+            kind: EventKind::Tab(STEPPER_LESS),
+        };
+        p.on_event(less());
+        assert_eq!(rule(&p), MemoryRule::Automatic);
+        p.on_event(less());
+        assert_eq!(rule(&p), MemoryRule::Automatic);
+        assert!(
+            p.told
+                .as_ref()
+                .is_some_and(|t| t.0 == "Memory stays Automatic: it goes no lower here"),
+            "{:?}",
+            p.told
+        );
+        // Each step is one undo step.
+        p.apply(ToUi::Undo(false));
+        assert_eq!(rule(&p), MemoryRule::Keep);
+        assert_eq!(stepper(&p).value, "Keep in memory");
+        // The wheel goes back down to the panel's first row.
+        p.apply(ToUi::Rows(RowKey::Pick(1)));
+        assert!(!stepper(&p).picked && outlined(&p));
+        assert_eq!(
+            p.ui.get::<SettingList>(wave_tab::REGION).unwrap().selected,
+            0
+        );
+        // A tap on its name picks it; a touch on the panel picks a row
+        // there again.
+        p.on_event(UiEvent {
+            widget: wave_tab::BAR.into(),
+            kind: EventKind::Select(mpfree_sampler_ui::widgets::STEPPER),
+        });
+        assert!(stepper(&p).picked && !outlined(&p));
+        p.on_event(UiEvent {
+            widget: wave_tab::REGION.into(),
+            kind: EventKind::Select(1),
+        });
+        assert!(!stepper(&p).picked && outlined(&p));
+        // Dev's Pads from the stick off: no stepper.
+        p.apply(ToUi::Settings(Settings {
+            pad_streams: false,
+            ..p.settings.clone()
+        }));
+        p.tick(0.01);
+        assert!(p.ui.get::<PadBar>(wave_tab::BAR).unwrap().stepper.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sampler plan step 22c-3b: the Memory stepper is faint, saying why,
+    /// on a sound only in memory until a save writes it, and on a sound
+    /// played as grains, which always read from memory.
+    #[test]
+    fn the_memory_stepper_is_faint_on_a_sound_only_in_memory_or_played_as_grains() {
+        use mpfree_sampler::model::{MemoryRule, PlayMode};
+        use mpfree_sampler_ui::wave_tab;
+        use mpfree_sampler_ui::widgets::{PadBar, STEPPER_MORE};
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        p.apply(ToUi::Settings(Settings {
+            pad_streams: true,
+            ..p.settings.clone()
+        }));
+        p.apply(ToUi::Show(View::Sample));
+        for _ in 0..3 {
+            p.tick(0.01);
+        }
+        let id = p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+            .region
+            .source;
+        let rule = |p: &Player| p.sample.project(0).unwrap().source(id).unwrap().memory;
+        let stepper = |p: &Player| {
+            p.ui.get::<PadBar>(wave_tab::BAR)
+                .unwrap()
+                .stepper
+                .clone()
+                .expect("the Memory stepper")
+        };
+        let more = || UiEvent {
+            widget: wave_tab::BAR.into(),
+            kind: EventKind::Tab(STEPPER_MORE),
+        };
+        // The kit given at the start keeps no file in a project yet.
+        let why = stepper(&p).faint.expect("faint");
+        assert_eq!(
+            why,
+            "Memory: Break 92 isn't saved yet, so it is only in memory · save the project to set it"
+        );
+        p.on_event(more());
+        assert_eq!(rule(&p), MemoryRule::Automatic, "unchanged");
+        assert!(p.told.as_ref().is_some_and(|t| t.0 == why), "{:?}", p.told);
+        // Saved: it changes.
+        let ids = p.sample.sound_ids();
+        p.sample.saved(&ids);
+        p.tick(0.01);
+        assert!(stepper(&p).faint.is_none());
+        p.on_event(more());
+        assert_eq!(rule(&p), MemoryRule::Keep);
+        // Played as grains: faint again, and nothing changes.
+        pick_tool(&mut p, mpfree_sampler_ui::wave_tab::Tool::Grain);
+        p.apply(ToUi::SampleLift);
+        let mode = p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+            .region
+            .mode;
+        assert_eq!(mode, PlayMode::Granular);
+        let why = stepper(&p).faint.expect("faint on grains");
+        assert_eq!(
+            why,
+            "Memory: a Granular sound always plays from memory, where its grains read from"
+        );
+        p.on_event(more());
+        assert_eq!(rule(&p), MemoryRule::Keep, "unchanged");
     }
 
     /// Sampler plan step 7g: a Load runs on the job service's file lane,
