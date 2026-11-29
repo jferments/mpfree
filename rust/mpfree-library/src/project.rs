@@ -49,7 +49,7 @@
 //!   doesn't have yet is written whole before any part is, so a part never
 //!   names a sound that isn't there; one it has already is left as it is.
 
-use crate::{name::valid_name, Library, Loc, Place, PROJECT_FILE};
+use crate::{name::valid_name, Library, Loc, Place, CARD_FOLDER, PROJECT_FILE};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -84,6 +84,13 @@ pub const AUTOSAVE_KEY: &str = "autosave";
 
 pub(crate) const PARTS: &str = "parts";
 const NEW_PARTS: &str = ".parts-new";
+/// The parts a save on the SD card has copied into `versions/` and is
+/// letting go of: renamed so in place, never moved to another folder
+/// there ([`Library::save_project_with`]).
+const OLD_PARTS: &str = ".parts-old";
+/// The SD card's projects folder, inside its [`CARD_FOLDER`]: `MPFree /
+/// Projects` (the SD card plan's B3).
+pub const CARD_PROJECTS: &str = "Projects";
 /// The start of a sound's name in a project's samples folder while a save
 /// writes it ([`write_samples`]).
 const INCOMING: &str = ".incoming-";
@@ -543,13 +550,34 @@ impl Library {
     }
 
     pub(crate) fn project_dir(&self, project: &Loc) -> io::Result<PathBuf> {
-        if project.place != Place::Projects || project.names().len() != 1 {
+        if !Library::is_project_loc(project) {
             return Err(bad(
                 io::ErrorKind::InvalidInput,
-                "a project is a folder at the top of Projects",
+                "a project is a folder at the top of Projects, or of the SD card's MPFree / Projects",
             ));
         }
         self.path(project)
+    }
+
+    /// The SD card's projects folder: `MPFree / Projects` on the card (the
+    /// SD card plan's B3).
+    pub fn card_projects() -> Loc {
+        Loc::top(Place::Card)
+            .join(CARD_FOLDER)
+            .and_then(|l| l.join(CARD_PROJECTS))
+            .expect("valid names")
+    }
+
+    /// Whether `loc` names a project's folder: one at the top of
+    /// Projects, or at the top of the SD card's `MPFree / Projects`.
+    pub fn is_project_loc(loc: &Loc) -> bool {
+        match loc.place {
+            Place::Projects => loc.names().len() == 1,
+            Place::Card => {
+                loc.names().len() == 3 && loc.names()[..2] == [CARD_FOLDER, CARD_PROJECTS]
+            }
+            _ => false,
+        }
     }
 
     /// A name for a new project that needs no typing:
@@ -657,6 +685,17 @@ impl Library {
         keep: usize,
         samples: &[NewSample],
     ) -> io::Result<Saved> {
+        // On the SD card, only while it is open for saving, in its own
+        // MPFree / Projects (made the first time).
+        let on_card = project.place == Place::Card;
+        if on_card {
+            self.check_writable(project)?;
+            let top = self.path(&Library::card_projects())?;
+            if !real_dir(&top) {
+                fs::create_dir(&top)?;
+                sync_dir(top.parent().expect("in MPFree"))?;
+            }
+        }
         let dir = self.project_dir(project)?;
         for s in samples {
             if !valid_name(&s.file) {
@@ -726,17 +765,41 @@ impl Library {
             let id = format!("{}-{}", snap.meta.saved, std::process::id());
             let id = crate::unique_folder_name(&id, |n| dir.join(VERSIONS).join(n).exists());
             let v = dir.join(VERSIONS).join(&id);
-            fs::create_dir(&v)?;
-            if let Ok(old) = fs::read(dir.join(PROJECT_FILE)) {
-                write_synced(&v.join(PROJECT_FILE), &old)?;
+            if on_card {
+                // On the SD card nothing moves to another folder until
+                // Akai's kernel's exFAT move is checked: the old parts are
+                // copied whole into a hidden folder in versions/, synced,
+                // and that renamed to its id (a shorter name, so exFAT
+                // renames it in place); then the old parts are renamed
+                // aside in place, and go once the new are in (recover
+                // finishes a save cut off anywhere here).
+                let tmp = dir.join(VERSIONS).join(format!(".{id}.part"));
+                fs::create_dir(&tmp)?;
+                if let Ok(old) = fs::read(dir.join(PROJECT_FILE)) {
+                    write_synced(&tmp.join(PROJECT_FILE), &old)?;
+                }
+                crate::copy_tree(&parts, &tmp.join(PARTS), 0)?;
+                sync_dir(&tmp)?;
+                fs::rename(&tmp, &v)?;
+                sync_dir(&dir.join(VERSIONS))?;
+                fs::rename(&parts, dir.join(OLD_PARTS))?;
+            } else {
+                fs::create_dir(&v)?;
+                if let Ok(old) = fs::read(dir.join(PROJECT_FILE)) {
+                    write_synced(&v.join(PROJECT_FILE), &old)?;
+                }
+                sync_dir(&v)?;
+                fs::rename(&parts, v.join(PARTS))?;
+                sync_dir(&dir.join(VERSIONS))?;
             }
-            sync_dir(&v)?;
-            fs::rename(&parts, v.join(PARTS))?;
-            sync_dir(&dir.join(VERSIONS))?;
         }
         // 3. The new parts into place, then project.txt.
         fs::rename(&new, &parts)?;
         sync_dir(&dir)?;
+        if real_dir(&dir.join(OLD_PARTS)) {
+            crate::remove_tree(&dir.join(OLD_PARTS), 0)?;
+            sync_dir(&dir)?;
+        }
         let part = dir.join(format!("{PROJECT_FILE}.part"));
         write_synced(&part, meta.to_text().as_bytes())?;
         fs::rename(&part, dir.join(PROJECT_FILE))?;
@@ -820,7 +883,12 @@ impl Library {
             .map(|m| m.id)
             .filter(|id| valid_id(id))
             .or_else(|| Some(meta.id.clone()).filter(|id| valid_id(id)));
-        let copy_of = kept.as_deref().and_then(|id| self.home_of(id, &folder));
+        let top = project
+            .parent()
+            .unwrap_or_else(|| Loc::top(Place::Projects));
+        let copy_of = kept
+            .as_deref()
+            .and_then(|id| self.home_of(&top, id, &folder));
         let id = match kept {
             Some(id) if copy_of.is_none() => id,
             _ => new_id(),
@@ -834,11 +902,12 @@ impl Library {
         }
     }
 
-    /// The project in Projects, other than `except`, that has `id` and is
-    /// still in the folder it was saved in ([`Meta::folder`]), if there is
-    /// one. Reads each project's project.txt.
-    fn home_of(&self, id: &str, except: &str) -> Option<String> {
-        let top = self.path(&Loc::top(Place::Projects)).ok()?;
+    /// The project in `top` (Projects, or the SD card's MPFree /
+    /// Projects), other than `except`, that has `id` and is still in the
+    /// folder it was saved in ([`Meta::folder`]), if there is one. Reads
+    /// each project's project.txt.
+    fn home_of(&self, top: &Loc, id: &str, except: &str) -> Option<String> {
+        let top = self.path(top).ok()?;
         let mut found: Vec<String> = fs::read_dir(top)
             .ok()?
             .filter_map(Result::ok)
@@ -860,6 +929,37 @@ impl Library {
     /// in yet go in; new parts half written go away.
     fn recover(&self, dir: &Path) -> io::Result<()> {
         let (parts, new) = (dir.join(PARTS), dir.join(NEW_PARTS));
+        // A save on the SD card cut off after its old parts were copied
+        // into versions/ and renamed aside: the new parts were whole, so
+        // they go in, and then the old go. With no new parts (never so
+        // far), the old are put back.
+        let old = dir.join(OLD_PARTS);
+        if real_dir(&old) {
+            if !real_dir(&parts) {
+                if real_dir(&new) {
+                    fs::rename(&new, &parts)?;
+                } else {
+                    fs::rename(&old, &parts)?;
+                }
+                sync_dir(dir)?;
+            }
+            if real_dir(&old) {
+                crate::remove_tree(&old, 0)?;
+                sync_dir(dir)?;
+            }
+        }
+        // A copy into versions/ on the card cut off before it was named.
+        if let Ok(rd) = fs::read_dir(dir.join(VERSIONS)) {
+            for e in rd.filter_map(Result::ok) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.')
+                    && name.ends_with(".part")
+                    && e.file_type().is_ok_and(|t| t.is_dir())
+                {
+                    crate::remove_tree(&e.path(), 0)?;
+                }
+            }
+        }
         if real_dir(&new) {
             if real_dir(&parts) {
                 // Cut off before step 2 finished: the old save stands.
@@ -917,6 +1017,9 @@ impl Library {
                     .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                     .filter_map(|e| {
                         let id = e.file_name().into_string().ok()?;
+                        if id.starts_with('.') {
+                            return None;
+                        }
                         let saved = fs::read_to_string(e.path().join(PROJECT_FILE))
                             .ok()
                             .and_then(|t| Meta::parse(&t).ok())
@@ -941,6 +1044,11 @@ impl Library {
     }
 
     /// Opens a project (finishing a save that was cut off first).
+    ///
+    /// A project on an SD card open read only is read as it is: nothing
+    /// is finished on a card that can't be written, and a save cut off
+    /// after its old parts went aside is read from its new parts (whole
+    /// by then), so it opens as the save that was being made.
     pub fn open_project(&self, project: &Loc) -> io::Result<Snapshot> {
         let dir = self.project_dir(project)?;
         if !real_dir(&dir) {
@@ -948,6 +1056,14 @@ impl Library {
                 io::ErrorKind::NotFound,
                 format!("no project {}", project.name()),
             ));
+        }
+        if project.place == Place::Card && !self.can_change(project) {
+            let parts = [PARTS, NEW_PARTS, OLD_PARTS]
+                .into_iter()
+                .map(|p| dir.join(p))
+                .find(|p| real_dir(p))
+                .unwrap_or_else(|| dir.join(PARTS));
+            return read_snapshot_from(&dir, &parts);
         }
         self.recover(&dir)?;
         read_snapshot(&dir)
@@ -974,6 +1090,9 @@ impl Library {
     /// in RAM written out, a resample). `name` gives the extension.
     pub fn add_sample_file(&self, project: &Loc, src: &Path, name: &str) -> io::Result<String> {
         let dir = self.project_dir(project)?;
+        if project.place == Place::Card {
+            self.check_writable(project)?;
+        }
         if !real_dir(&dir) {
             return Err(bad(io::ErrorKind::NotFound, "save the project first"));
         }
@@ -988,7 +1107,14 @@ impl Library {
                 !e.is_empty() && e.len() <= 5 && e.bytes().all(|b| b.is_ascii_alphanumeric())
             })
             .unwrap_or_else(|| "bin".into());
-        let tmp = samples.join(format!(".incoming-{}.part", std::process::id()));
+        // Longer than any name it is renamed to (32 hex digits, the
+        // length, a ~k and the extension), so on the SD card exFAT
+        // renames it in place.
+        let tmp = samples.join(format!(
+            "{INCOMING}{}-{}.part",
+            std::process::id(),
+            "0".repeat(64)
+        ));
         let r = (|| {
             let mut i = OpenOptions::new()
                 .read(true)
@@ -1077,7 +1203,14 @@ fn write_samples(dir: &Path, samples: &[NewSample]) -> io::Result<Vec<(PathBuf, 
             if out.iter().any(|(_, d)| *d == dst) {
                 continue;
             }
-            let tmp = dir.join(format!("{INCOMING}{}-{i}.part", std::process::id()));
+            // Longer than the sound's own name, so renaming it to that
+            // name needs no more of exFAT's name entries: the SD card's
+            // rename is then one entry rewritten in place.
+            let tmp = dir.join(format!(
+                "{INCOMING}{}-{i}-{}.part",
+                std::process::id(),
+                s.file
+            ));
             out.push((tmp.clone(), dst));
             let mut f = OpenOptions::new()
                 .write(true)
@@ -1133,9 +1266,14 @@ pub(crate) fn read_meta(path: &Path) -> Option<Meta> {
 }
 
 fn read_snapshot(dir: &Path) -> io::Result<Snapshot> {
+    read_snapshot_from(dir, &dir.join(PARTS))
+}
+
+/// The project.txt in `dir` with the parts in `parts`.
+fn read_snapshot_from(dir: &Path, parts_dir: &Path) -> io::Result<Snapshot> {
     let meta = Meta::parse(&fs::read_to_string(dir.join(PROJECT_FILE))?)?;
     let mut parts = Vec::new();
-    if let Ok(rd) = fs::read_dir(dir.join(PARTS)) {
+    if let Ok(rd) = fs::read_dir(parts_dir) {
         for e in rd.filter_map(Result::ok) {
             let Some(name) = e.file_name().into_string().ok() else {
                 continue;
@@ -2073,6 +2211,116 @@ mod tests {
             .unwrap();
         assert_ne!(c.id, a.id);
         assert_eq!(c.copy_of.as_deref(), Some("Song old"));
+    }
+
+    /// The SD card plan's B3: a project saved on the card, in its own
+    /// MPFree / Projects, whole there (its sounds too), its earlier saves
+    /// kept, and nothing on the card moved to another folder: old parts
+    /// are copied into versions/ and renamed in place. Only while the card
+    /// is open for saving.
+    #[test]
+    fn a_project_saves_whole_on_the_sd_card_with_nothing_moved_across_folders() {
+        let d = temp();
+        let lib = Library::at(&d).unwrap();
+        let card = d.join("card");
+        fs::create_dir_all(card.join(CARD_FOLDER)).unwrap();
+        fs::write(card.join("Akai song.xpj"), b"theirs").unwrap();
+        lib.set_card(Some(card.clone()));
+        let p = Library::card_projects().join("Night drive").unwrap();
+        assert!(Library::is_project_loc(&p));
+        assert!(!Library::is_project_loc(
+            &Loc::top(Place::Card).join("Night drive").unwrap()
+        ));
+        // Read only: refused, nothing written.
+        let e = lib
+            .save_project(&p, &song("Night drive", 1), 3)
+            .unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        assert!(!card.join("MPFree/Projects").exists());
+        // Open for saving: MPFree / Projects is made, and the project is
+        // whole there with its sound.
+        lib.set_card_saves(true);
+        let kick = NewSample::new(
+            "Kick.wav",
+            Arc::new(|w: &mut dyn Write| w.write_all(b"RIFFkick")),
+        );
+        for t in 1..=5 {
+            lib.save_project_with(&p, &song("Night drive", t), 3, std::slice::from_ref(&kick))
+                .unwrap();
+        }
+        let dir = card.join("MPFree/Projects/Night drive");
+        assert_eq!(fs::read(dir.join("samples/Kick.wav")).unwrap(), b"RIFFkick");
+        assert_eq!(
+            lib.open_project(&p).unwrap().part("transport"),
+            Some("bpm = 5\n")
+        );
+        let v = lib.versions(&p).unwrap();
+        assert_eq!(v.iter().map(|v| v.saved).collect::<Vec<_>>(), [4, 3, 2]);
+        assert_eq!(
+            lib.open_version(&p, &v[0].id).unwrap().part("transport"),
+            Some("bpm = 4\n")
+        );
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [PARTS, PROJECT_FILE, SAMPLES, VERSIONS]);
+        assert!(fs::read_dir(dir.join(VERSIONS)).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with('.')));
+        assert_eq!(fs::read(card.join("Akai song.xpj")).unwrap(), b"theirs");
+        // A save cut off after the old parts went aside: the new parts
+        // were whole, so they go in at the next open, and the old go.
+        fs::rename(dir.join(PARTS), dir.join(OLD_PARTS)).unwrap();
+        fs::create_dir(dir.join(NEW_PARTS)).unwrap();
+        fs::write(dir.join(NEW_PARTS).join("transport.txt"), "bpm = 6\n").unwrap();
+        fs::create_dir_all(dir.join(VERSIONS).join(".9-9.part/parts")).unwrap();
+        // On a card open read only it reads as the save being made, and
+        // nothing on the card changes.
+        lib.set_card_saves(false);
+        let before = crate::tests::tree(&card);
+        assert_eq!(
+            lib.open_project(&p).unwrap().part("transport"),
+            Some("bpm = 6\n")
+        );
+        assert_eq!(
+            lib.versions(&p).unwrap().len(),
+            3,
+            "a half-made copy isn't a save"
+        );
+        assert_eq!(crate::tests::tree(&card), before);
+        lib.set_card_saves(true);
+        assert_eq!(
+            lib.open_project(&p).unwrap().part("transport"),
+            Some("bpm = 6\n")
+        );
+        assert!(!dir.join(OLD_PARTS).exists() && !dir.join(NEW_PARTS).exists());
+        assert!(!dir.join(VERSIONS).join(".9-9.part").exists());
+        assert!(dir.join(PARTS).join("transport.txt").is_file());
+        // A sound added to the saved project, renamed in from a longer
+        // hidden name.
+        let src = d.join("snare.wav");
+        fs::write(&src, b"RIFFsnare").unwrap();
+        let name = lib.add_sample_file(&p, &src, "snare.wav").unwrap();
+        assert_eq!(
+            fs::read(lib.sample_path(&p, &name).unwrap()).unwrap(),
+            b"RIFFsnare"
+        );
+        // Copied on the card outside mpfree: a copy, with an id of its own.
+        let a = lib.save_project(&p, &song("Night drive", 7), 3).unwrap();
+        crate::copy_tree(&dir, &card.join("MPFree/Projects/Night drive copy"), 0).unwrap();
+        let c = Library::card_projects().join("Night drive copy").unwrap();
+        let s = lib
+            .save_project(&c, &song("Night drive copy", 8), 3)
+            .unwrap();
+        assert_ne!(s.id, a.id);
+        assert_eq!(s.copy_of.as_deref(), Some("Night drive"));
+        // While read only, a sound can't be added either.
+        lib.set_card_saves(false);
+        assert!(lib.add_sample_file(&p, &src, "snare.wav").is_err());
     }
 
     /// A project saved by a build from before ids gets one at its first

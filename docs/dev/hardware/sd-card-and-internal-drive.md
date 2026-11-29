@@ -318,7 +318,20 @@ Tests: the screen test `a_card_takes_play_from_is_not_put_away_under_them` (held
 
 Tests: `mpfree-library`'s `only_the_cards_mpfree_folder_changes_and_only_while_it_is_open_for_saving` (made, copied in, renamed, moved both ways, deleted for good; the folder itself and the rest of the card unchanged; nothing while read only) and `the_sd_card_reads_like_a_place_and_nothing_on_it_is_ever_changed` (still every write refused while the card is read only); `mpfree-browser-ui`'s `an_sd_card_open_for_saving_changes_only_inside_its_mpfree_folder` (screens 3a to 3c through the browser, the rest of the card byte for byte unchanged); the app's screen fingerprints for `browser-sd-card-saving`.
 
-**Next in B3** (screens 4 and 5 of the same approval): Save to SD card or USB stick, saving with the card out, BROWSE listing the projects on both drives with each project whole on one drive; then the project file's checksum and opening an earlier save.
+### B3b: projects saved on the card
+
+**Being built**, to screens 4a, 4b and 5a of the same approval. Its first step, the library's, is built: a project can live in the card's `MPFree/Projects/<name>` and is saved, opened and kept there as one on the stick is, whole on the card.
+
+- **Where:** `Library::card_projects()` is `MPFree / Projects` on the card (`Place::Card`), and `Library::is_project_loc` takes a folder at its top as a project, as one at the top of Projects. A save makes `MPFree/Projects` the first time. Saving needs the card open for saving (`check_writable`), so nothing is written to a card open read only.
+- **No moves across folders on the card:** the stick's save renames the old `parts/` into `versions/<id>/`. On the card the old parts are copied whole (`copy_tree`) into `versions/.<id>.part` with the old `project.txt`, synced, and that folder renamed to `versions/<id>` (a shorter name in the same folder, so exFAT renames it in place); then `parts/` is renamed to `.parts-old` in place, `.parts-new/` renamed to `parts/`, and `.parts-old` removed. Every rename on the card keeps its folder and needs no more of exFAT's name entries than the name it had: a save's new sounds are written as `.incoming-<pid>-<n>-<name>.part` (longer than the name), and a sound added to a saved project as `.incoming-<pid>-<64 zeros>.part` (longer than its hash name).
+- **A save cut off** is finished at the next save or open with the card open for saving (`recover`): with `.parts-old` there, the new parts go in if they are there (they were whole), else the old are put back, and `.parts-old` goes; a half-made `versions/.<id>.part` is removed and never listed as an earlier save.
+- **Opened from a card open read only,** a project is read as it is, with nothing finished on the card: from `parts/`, else from `.parts-new/` (whole by the time `parts/` is set aside).
+- **Copies:** a card project's id is checked against the other projects in the card's `MPFree/Projects` (a folder copied on a computer gets an id of its own), as a stick project's is against Projects.
+- **Takes no kept save names** stay in a card project's `samples/` for now: on the stick they go to the Trash, and the card has none. Whether they go for good is for the screens' step.
+
+Tests: `mpfree-library`'s `a_project_saves_whole_on_the_sd_card_with_nothing_moved_across_folders` (refused while read only; whole there with its sound and three earlier saves; a save cut off after its old parts went aside read as the save being made from a card open read only, with nothing changed, and finished once it is open for saving; a half-made copy in `versions/` never listed; a sound added; a copy made outside mpfree gets its own id). The program's reviewed write list names the three new renames.
+
+**Next in B3b:** Save as's Save to (SD card or USB stick, screen 4a), takes copied into the card project at its save, saving a card project with the card out (4b), and BROWSE listing the card's projects in Projects (5a). Then B3c: the project file's checksum and opening an earlier save (5b), and the recovery copy of each card project's small files on the stick.
 
 ## Step S3: the internal drive, read only (design, not built)
 

@@ -98,10 +98,19 @@ LIBRARY_NEEDLES = (
     ("mpfree-library/project.rs", "let _ = fs::remove_file(dir.join(format!(\"{PROJECT_FILE}.part\")));"),
     ("mpfree-library/project.rs", "let _ = fs::remove_dir_all(dir.join(VERSIONS).join(&old.id));"),  # versions past 5
     ("mpfree-library/project.rs", "fs::rename(&tmp, &dst)?;"),                          # project samples copied in
+    # A project saved on the SD card (the SD card plan's B3, 29 Nov 2026): only in <card>/MPFree/Projects/<name>,
+    # only while the card is open for saving (check_writable), and nothing renamed into another folder there:
+    # the old parts are copied (copy_tree) into versions/.<id>.part, synced, renamed to versions/<id> in place
+    # (a shorter name in the same folder); the old parts renamed aside to .parts-old in place, the new parts
+    # renamed in, then .parts-old removed (remove_tree, reviewed in lib.rs). recover finishes a save cut off
+    # there: the new parts in, or the old put back when there are no new ones; a half-made .<id>.part removed.
+    ("mpfree-library/project.rs", "fs::rename(&tmp, &v)?;"),                            # a card save's old parts, named
+    ("mpfree-library/project.rs", "fs::rename(&parts, dir.join(OLD_PARTS))?;"),         # set aside in place
+    ("mpfree-library/project.rs", "fs::rename(&old, &parts)?;"),                        # recover: put back
     ("mpfree-library/project.rs", "fs::remove_file(&tmp)?;"),
     ("mpfree-library/project.rs", "let _ = fs::remove_file(&tmp);"),
     # project save, the sounds (write_samples, place_samples): each new sound written to
-    # samples/.incoming-<pid>-<n>.part, all made durable with one flush, then renamed to its name; on a failure
+    # samples/.incoming-<pid>-<n>-<name>.part, all made durable with one flush, then renamed to its name; on a failure
     # the hidden files are removed, and the next save removes any a power cut left (files, never links).
     ("mpfree-library/project.rs", "let _ = fs::remove_file(tmp);"),
     ("mpfree-library/project.rs", "if let Err(e) = fs::rename(tmp, dst) {"),

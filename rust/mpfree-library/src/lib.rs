@@ -1460,7 +1460,7 @@ pub(crate) mod tests {
     }
 
     /// Every file and folder under `d`, with its bytes (folders empty).
-    fn tree(d: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    pub(crate) fn tree(d: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut out = Vec::new();
         let mut stack = vec![d.to_path_buf()];
         while let Some(p) = stack.pop() {
