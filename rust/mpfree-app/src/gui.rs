@@ -1311,6 +1311,10 @@ pub enum ToUi {
     /// from it), for Eject card's sheet (eject_card.rs), after
     /// [`FromUi::CardUse`].
     CardUse(Vec<crate::eject_card::Use>),
+    /// Each SD card's last Test SD card results, as kept in the store
+    /// (`sd-card/tests.txt`, card_test.rs's [`crate::card_test::Kept`]),
+    /// at the start.
+    CardTests(String),
     /// What the audio tracks say about the drives for System status's
     /// Storage, after [`FromUi::StorageAsk`].
     StorageUse(Box<crate::status_screen::StorageUse>),
@@ -2108,6 +2112,9 @@ pub enum FromUi {
     /// The browser's Recent and Favourites changed: keep this text in the
     /// store.
     SaveBrowserLists(String),
+    /// Test SD card's results changed (the SD card plan's B4c): keep this
+    /// text in the store ([`ToUi::CardTests`]).
+    SaveCardTests(String),
     /// A plugin was installed from BROWSE's Plugins place: offer the rack's
     /// plugin synths and skins again.
     PluginsChanged,
@@ -3199,6 +3206,21 @@ pub struct Player {
     /// Eject card was asked for: what uses the card is on its way
     /// ([`ToUi::CardUse`]).
     eject_asked: bool,
+    /// Test SD card (the SD card plan's B4c, screen 8e) running, on a
+    /// thread of its own.
+    card_test: Option<CardTesting>,
+    /// Test SD card was asked for: what uses the card is on its way
+    /// ([`ToUi::CardUse`]).
+    test_asked: bool,
+    /// Each card's last Test SD card results ([`ToUi::CardTests`]).
+    card_tests: crate::card_test::Kept,
+    /// What Test SD card runs: the MPC's plan (a quick one in tests).
+    card_test_plan: crate::card_test::Plan,
+    /// More tracks are armed to record on the card than its test kept up
+    /// with: System status says so (B4c). And how long since the audio
+    /// tracks were asked how many are armed (s).
+    card_over: bool,
+    armed_asked: f32,
     /// The card being ejected had takes recording on it, which carry on on
     /// the stick: the ejected place says to put it back for the join.
     ejected_takes: bool,
@@ -3671,6 +3693,12 @@ impl Player {
             power_request: None,
             eject: None,
             eject_asked: false,
+            card_test: None,
+            test_asked: false,
+            card_tests: crate::card_test::Kept::default(),
+            card_test_plan: crate::card_test::Plan::on_the_mpc(),
+            card_over: false,
+            armed_asked: 0.0,
             ejected_takes: false,
             storage_use: None,
             storage_asked: f32::INFINITY,
@@ -11399,6 +11427,7 @@ impl Player {
         self.status_clock += Duration::from_secs_f32(dt);
         self.status_board.tick(self.status_clock);
         self.status_lines();
+        self.card_armed_tick(dt);
         if self.view == View::StatusBoard {
             self.status_drawn += dt;
             if self.status_drawn >= 0.5 {
@@ -11470,12 +11499,14 @@ impl Player {
                 self.fill_system_status();
                 return Some(FromUi::ClearCopies { warps });
             }
-            // Storage's own buttons: Check card (B4b, screen 8d) and Eject
-            // card (B2c).
+            // Storage's own buttons: Check card (B4b, screen 8d), Test SD
+            // card and Stop the test (B4c, screen 8e) and Eject card (B2c).
             EventKind::Tab(i) if (FOOT..FOOT + FOOT_MAX).contains(&i) => {
                 use crate::status_screen::Foot;
                 match self.status_place.foot.get(i - FOOT).copied()? {
                     Foot::CheckCard => self.check_card_from_status(),
+                    Foot::TestCard(_) => self.ask_card_test(),
+                    Foot::StopTest => self.stop_card_test("Stop the test"),
                     Foot::EjectCard => self.ask_eject(),
                 }
                 return None;
@@ -11687,6 +11718,8 @@ impl Player {
             card_checks: self.sd_card.writes()
                 && self.sd_card.open_card().is_some_and(|c| c.fs == "exfat"),
             card_errors: self.sd_card.errors_seen(),
+            card_saves: self.card_saves(),
+            card_test: self.card_test_reading(),
             storage: self.storage_use.clone(),
             heat: self.heat,
             engines: self.engines.as_deref().and_then(crate::engines::shares),
@@ -13285,8 +13318,20 @@ impl Player {
                 self.name_io_kits();
             }
             ToUi::ProjectParts(c) => self.save_project(c),
-            ToUi::CardUse(uses) => self.eject_uses(uses),
-            ToUi::StorageUse(u) => self.storage_use = Some(*u),
+            // What uses the card: for Test SD card, if it asked, else for
+            // Eject card.
+            ToUi::CardUse(uses) => {
+                if self.test_asked {
+                    self.card_test_uses(uses)
+                } else {
+                    self.eject_uses(uses)
+                }
+            }
+            ToUi::CardTests(text) => self.card_tests = crate::card_test::Kept::parse(&text),
+            ToUi::StorageUse(u) => {
+                self.storage_use = Some(*u);
+                self.card_armed_check();
+            }
             ToUi::ExportFacts(f) => self.export_facts(f),
             ToUi::ExportOver(run) => self.export_over(run),
             ToUi::Printed(name, p) => self.save_print(name, p),
@@ -15315,10 +15360,12 @@ impl Player {
                     .is_some_and(|l| l.place == mpfree_library::Place::Card)
             })
             || self.card_takes.holds()
+            || self.card_test.is_some()
             || self.card_lease.as_ref().is_some_and(|l| l.users() > 0);
         let dos = self.card_takes.tick(std::time::Instant::now());
         self.card_do(dos);
         self.card_errors_tick();
+        self.card_test_tick();
         for h in self.sd_card.tick(using) {
             use crate::sd_card::Heard;
             use mpfree_browser_ui::CardState;
@@ -15345,17 +15392,21 @@ impl Player {
                     // A card with read or write errors takes none until it
                     // is checked (B4b).
                     let errors = self.sd_card.errors_seen();
-                    let dos = self.card_takes.opened(
-                        &folder,
-                        card.write.as_deref().filter(|_| !errors),
-                        if errors {
-                            Some(crate::sd_card::ERRORS_WHY)
-                        } else {
-                            card.read_only.as_deref()
-                        },
-                        card.serial,
-                    );
-                    self.card_do(dos);
+                    // While Test SD card runs, takes stay on the stick: its
+                    // end opens them on the card again (B4c).
+                    if self.card_test.is_none() {
+                        let dos = self.card_takes.opened(
+                            &folder,
+                            card.write.as_deref().filter(|_| !errors),
+                            if errors {
+                                Some(crate::sd_card::ERRORS_WHY)
+                            } else {
+                                card.read_only.as_deref()
+                            },
+                            card.serial,
+                        );
+                        self.card_do(dos);
+                    }
                     (
                         Some(card.mount.clone()),
                         CardState::Open {
@@ -15575,7 +15626,9 @@ impl Player {
         }
         // Open for saving: takes move to the stick first and whatever plays
         // from it lets go, as for a check; then it opens again read-only.
+        // A test running stops.
         if self.sd_card.open_card().is_some_and(|c| c.write.is_some()) {
+            self.stop_card_test("read and write errors");
             self.card_gone();
             let dos = self.card_takes.closed();
             self.card_do(dos);
@@ -15609,6 +15662,7 @@ impl Player {
             return;
         }
         self.say(format!("sd card: {what} asked for"));
+        self.stop_card_test(what);
         self.card_gone();
         let dos = self.card_takes.closed();
         self.card_do(dos);
@@ -15696,6 +15750,338 @@ impl Player {
         }
     }
 
+    // ---------------------------------------------------------- Test SD card
+
+    /// Why Test SD card can't start now, if it can't (the SD card plan's
+    /// B4c): it runs only while the card is open for saving, at its own
+    /// `MPFree` folder, with nothing else being done to it.
+    fn card_test_refusal(&self) -> Option<&'static str> {
+        use mpfree_stream::storage::CardHandle;
+        if self.card_test.is_some() {
+            return Some("it is being tested");
+        }
+        if self.eject.is_some()
+            || self.eject_asked
+            || self.test_asked
+            || self.sd_card.ejecting()
+            || !self.sd_card.can_mend()
+        {
+            return Some("the card is busy");
+        }
+        if !self.card_lease.as_ref().is_some_and(|l| l.valid()) || !self.card_saves() {
+            return Some("it isn't open for saving");
+        }
+        None
+    }
+
+    /// The card is open for saving, at its own `MPFree` folder, and had no
+    /// read or write errors since it was last checked.
+    fn card_saves(&self) -> bool {
+        !self.sd_card.errors_seen()
+            && self.sd_card.open_card().is_some_and(|c| {
+                c.write.as_deref() == Some(c.mount.join(mpfree_library::CARD_FOLDER).as_path())
+            })
+    }
+
+    /// Test SD card, from System status's Storage (screen 8e): the audio
+    /// loop is asked what uses the card first ([`FromUi::CardUse`]).
+    fn ask_card_test(&mut self) {
+        if let Some(why) = self.card_test_refusal() {
+            self.say(format!("sd card: no test: {why}"));
+            self.tell(if why == "it isn't open for saving" {
+                "The SD card can be tested only while it's open for saving"
+            } else {
+                "The SD card can't be tested just now"
+            });
+            return;
+        }
+        self.test_asked = true;
+        self.outbox.push(FromUi::CardUse);
+        self.say("sd card: test asked for".to_string());
+    }
+
+    /// What uses the card, after [`Player::ask_card_test`]: with nothing,
+    /// the test starts; with something, it doesn't, and the status line
+    /// says why.
+    fn card_test_uses(&mut self, uses: Vec<crate::eject_card::Use>) {
+        use crate::eject_card::Use;
+        self.test_asked = false;
+        if let Some(why) = self.card_test_refusal() {
+            self.say(format!("sd card: no test: {why}"));
+            return;
+        }
+        if !uses.is_empty() {
+            let words: Vec<String> = uses
+                .iter()
+                .map(|u| match u {
+                    Use::Recording { track } => format!("{track} recording"),
+                    Use::Playing { track, .. } => format!("{track} playing"),
+                })
+                .collect();
+            self.say(format!(
+                "sd card: no test: the card is in use ({})",
+                words.join(", ")
+            ));
+            self.tell("Stop recording and playing on the SD card first, then test it");
+            return;
+        }
+        self.start_card_test();
+    }
+
+    /// Test SD card starts on a thread of its own (card_test.rs): takes
+    /// record on the stick until it ends, and the card is in use (it isn't
+    /// put away) meanwhile.
+    fn start_card_test(&mut self) {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let Some(card) = self.sd_card.open_card() else {
+            return;
+        };
+        let (Some(mpfree), serial) = (card.write.clone(), card.serial) else {
+            return;
+        };
+        let Some(lease) = self.card_lease.clone() else {
+            return;
+        };
+        let plan = self.card_test_plan.clone();
+        let longest = plan.longest();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("card-test".into())
+            .spawn(move || {
+                let r = mpfree_stream::storage::make_marker(&mpfree)
+                    .map_err(|e| format!("the card's marker: {e}"))
+                    .and_then(|id| {
+                        // A window that didn't say the serial: zeros, as
+                        // for a card not known (card_takes.rs).
+                        let mark = mpfree_stream::storage::CardMark {
+                            id,
+                            serial: serial.unwrap_or(0),
+                        };
+                        let said = tx.clone();
+                        crate::card_test::run(&mpfree, &plan, &stopping, &mut |s| {
+                            let _ = said.send(TestSaid::Said(s));
+                        })
+                        .map(|r| (mark, r))
+                    });
+                let _ = tx.send(TestSaid::Done(r));
+            });
+        if let Err(e) = spawned {
+            self.say(format!("sd card: no test: its thread didn't start ({e})"));
+            self.tell("The SD card's test didn't start");
+            return;
+        }
+        // Takes record on the stick until it's done.
+        let dos = self.card_takes.closed();
+        self.card_do(dos);
+        self.card_test = Some(CardTesting {
+            rx,
+            stop,
+            since: self.status_clock,
+            longest,
+            lease,
+        });
+        self.say(format!(
+            "sd card: test started in {}; at most {} s",
+            crate::card_test::FOLDER,
+            longest.as_secs()
+        ));
+        self.tell("Testing the SD card: takes record on the USB stick until it's done");
+        if self.view == View::SystemStatus {
+            self.fill_system_status();
+        }
+    }
+
+    /// Stops a test running (for `why`, for the log): it ends at its next
+    /// block and deletes what it wrote ([`Player::card_test_tick`] hears
+    /// it end).
+    fn stop_card_test(&mut self, why: &str) {
+        if let Some(t) = &self.card_test {
+            if !t.stop.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                self.say(format!("sd card: test stopped for {why}"));
+            }
+        }
+    }
+
+    /// Once a frame: what the test's thread says, for the log, and its end.
+    /// It stops once the card's opening is over.
+    fn card_test_tick(&mut self) {
+        use mpfree_stream::storage::CardHandle;
+        use std::sync::mpsc::TryRecvError;
+        let Some(t) = &self.card_test else {
+            return;
+        };
+        if !t.lease.valid() {
+            self.stop_card_test("the card closing");
+        }
+        let mut lines = Vec::new();
+        let mut done = None;
+        if let Some(t) = &self.card_test {
+            loop {
+                match t.rx.try_recv() {
+                    Ok(TestSaid::Said(crate::card_test::Said::Step(n))) => {
+                        lines.push(format!("sd card: test: step {n} of 4"))
+                    }
+                    Ok(TestSaid::Said(crate::card_test::Said::Note(l))) => {
+                        lines.push(format!("sd card: test: {l}"))
+                    }
+                    Ok(TestSaid::Done(r)) => {
+                        done = Some(r);
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        done = Some(Err("its thread stopped".to_string()));
+                        break;
+                    }
+                }
+            }
+        }
+        for l in lines {
+            self.say(l);
+        }
+        if let Some(r) = done {
+            self.card_test_done(r);
+        }
+    }
+
+    /// The test ended: its results kept for the card (in the store), or
+    /// why it didn't finish. Takes record on the card again while it is
+    /// still open for saving.
+    fn card_test_done(
+        &mut self,
+        r: Result<(mpfree_stream::storage::CardMark, crate::card_test::Results), String>,
+    ) {
+        use mpfree_stream::storage::CardHandle;
+        let Some(t) = self.card_test.take() else {
+            return;
+        };
+        match r {
+            Ok((mark, res)) => {
+                t.lease.set_mark(mark);
+                self.say(format!(
+                    "sd card: tested: kept up with {} tracks recording while as many played; writing {:.1} MB/s, slowest save {} ms (1 in 100); reading {:.1} MB/s; {:.1} small files a second",
+                    res.kept_up,
+                    res.write_bps / 1e6,
+                    res.slowest_save.as_millis(),
+                    res.read_bps / 1e6,
+                    res.small_per_s
+                ));
+                self.card_tests.keep(mark, now_utc(), res);
+                self.outbox
+                    .push(FromUi::SaveCardTests(self.card_tests.text()));
+                self.tell("The SD card's test is done: Storage says what it can take");
+            }
+            Err(why) if t.stop.load(std::sync::atomic::Ordering::Relaxed) => {
+                self.say(format!(
+                    "sd card: test stopped ({why}); what it wrote is deleted"
+                ));
+                self.tell("The SD card's test stopped");
+            }
+            Err(why) => {
+                self.say(format!("sd card: test didn't finish: {why}"));
+                self.tell("The SD card's test didn't finish: the log says why");
+            }
+        }
+        // Takes record on the card again, while it is open for saving (an
+        // opening that already took them back changes nothing).
+        let open = self.card_lease.as_ref().is_some_and(|l| l.valid());
+        if open && self.card_saves() {
+            if let Some(card) = self.sd_card.open_card() {
+                let (write, serial) = (card.write.clone(), card.serial);
+                if let Some(w) = write {
+                    let dos = self.card_takes.opened(&w, Some(&w), None, serial);
+                    self.card_do(dos);
+                }
+            }
+        }
+        self.card_armed_check();
+        if self.view == View::SystemStatus {
+            self.fill_system_status();
+        }
+    }
+
+    /// The open card's last Test SD card results, if it has some: when, and
+    /// what it took.
+    fn open_card_tested(&self) -> Option<(u64, &crate::card_test::Results)> {
+        use mpfree_stream::storage::CardHandle;
+        let mark = self
+            .card_lease
+            .as_ref()
+            .filter(|l| l.valid())
+            .and_then(|l| l.mark())?;
+        self.card_tests.get(mark)
+    }
+
+    /// Storage's Test SD card, for System status's readings.
+    fn card_test_reading(&self) -> Option<crate::status_screen::CardTest> {
+        use crate::status_screen::CardTest;
+        if let Some(t) = &self.card_test {
+            let gone = self.status_clock.saturating_duration_since(t.since);
+            return Some(CardTest::Running {
+                left: t.longest.saturating_sub(gone),
+            });
+        }
+        let (when, results) = self.open_card_tested()?;
+        Some(CardTest::Done {
+            when,
+            now: now_utc(),
+            results: results.clone(),
+        })
+    }
+
+    /// More tracks armed to record on the card than its last test kept up
+    /// with: System status says so, before recording starts (B4c). Ends
+    /// once fewer are armed, takes record elsewhere, or the card closes.
+    fn card_armed_check(&mut self) {
+        let on_card = self.drive.as_ref().is_some_and(|d| d.on_card());
+        let over = on_card
+            && self.card_test.is_none()
+            && match (self.open_card_tested(), &self.storage_use) {
+                (Some((_, r)), Some(u)) => u.armed > r.kept_up,
+                _ => false,
+            };
+        if over == self.card_over {
+            return;
+        }
+        self.card_over = over;
+        use mpfree_status::{kinds, Report};
+        if over {
+            let (armed, kept) = (
+                self.storage_use.as_ref().map_or(0, |u| u.armed),
+                self.open_card_tested().map_or(0, |(_, r)| r.kept_up),
+            );
+            self.say(format!(
+                "sd card: {armed} tracks armed to record on the card; its test kept up with {kept}"
+            ));
+            self.report_problem(Report::began(&kinds::CARD_TOO_MANY_ARMED));
+        } else {
+            self.report_problem(Report::ended(&kinds::CARD_TOO_MANY_ARMED));
+        }
+    }
+
+    /// While takes record on the card and it has test results, the audio
+    /// tracks are asked how many are armed every 2 s (when Storage shows,
+    /// each second anyway).
+    fn card_armed_tick(&mut self, dt: f32) {
+        let watching =
+            self.drive.as_ref().is_some_and(|d| d.on_card()) && self.open_card_tested().is_some();
+        if !watching {
+            self.armed_asked = 0.0;
+            if self.card_over {
+                self.card_armed_check();
+            }
+            return;
+        }
+        self.armed_asked += dt;
+        if self.armed_asked >= 2.0 {
+            self.armed_asked = 0.0;
+            self.outbox.push(FromUi::StorageAsk);
+        }
+    }
+
     // ------------------------------------------------------------ Eject card
 
     /// Eject card (the SD card plan's B2c), from System status's Storage
@@ -15712,6 +16098,9 @@ impl Player {
             self.tell("The SD card isn't open");
             return;
         }
+        // A test asked for, or running, gives way.
+        self.test_asked = false;
+        self.stop_card_test("eject");
         self.eject_asked = true;
         self.outbox.push(FromUi::CardUse);
         self.say("sd card: eject asked for".to_string());
@@ -18473,6 +18862,7 @@ impl Player {
                 | FromUi::Preview(_)
                 | FromUi::PreviewStop
                 | FromUi::SaveBrowserLists(_)
+                | FromUi::SaveCardTests(_)
                 | FromUi::PluginsChanged
                 | FromUi::SaveProject
                 | FromUi::OpenProject(_)
@@ -21597,6 +21987,27 @@ impl Player {
 /// logs errors as it goes, and the slot hears it gone within about 3 s
 /// (the window looks each second, the slot every 2 s).
 pub const CARD_ERRORS_WAIT: Duration = Duration::from_secs(5);
+
+/// Test SD card on its thread (the SD card plan's B4c, screen 8e,
+/// [`Player::start_card_test`]).
+struct CardTesting {
+    rx: std::sync::mpsc::Receiver<TestSaid>,
+    /// Set: the test stops at its next block, and says so.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// When it started, on the status board's clock, and the longest it
+    /// can take.
+    since: Instant,
+    longest: Duration,
+    /// The card's opening it runs on: it stops once that is over.
+    lease: std::sync::Arc<mpfree_stream::storage::Lease>,
+}
+
+/// What Test SD card's thread says.
+enum TestSaid {
+    Said(crate::card_test::Said),
+    /// It ended: which card, and what it took, or why not.
+    Done(Result<(mpfree_stream::storage::CardMark, crate::card_test::Results), String>),
+}
 
 /// The kernel's errors on the open SD card's disk, waiting
 /// [`CARD_ERRORS_WAIT`] ([`Player::card_kernel`]).
@@ -44886,6 +45297,166 @@ mod tests {
         );
         assert!(p.browser.as_ref().unwrap().library().card_saves());
         assert!(!p.sd_card.errors_seen());
+        drop(windows);
+    }
+
+    /// The SD card plan's B4c (screen 8e): Test SD card on Storage while
+    /// the card is open for saving. Not while something uses the card; it
+    /// runs in the card's own folder, with takes on the stick meanwhile,
+    /// leaves nothing behind, and keeps what the card took for that card
+    /// (in the store, by its mark), which Storage then says. More tracks
+    /// armed to record on the card than it kept up with, and Storage says
+    /// so, until fewer are.
+    #[test]
+    fn test_sd_card_measures_the_card_and_keeps_what_it_took() {
+        use crate::eject_card::Use;
+        use crate::sd_card::tests::stand_in::StandIn;
+        use mpfree_browser_ui::sample::source;
+        use mpfree_browser_ui::CardState;
+        use mpfree_status::{kinds, System, Window};
+        use mpfree_stream::storage::CardHandle;
+        use mpfree_ui::status_page::{StatusPage, FOOT};
+        use std::time::Duration;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mpfree-card-test-gui-{}-{nanos}",
+            std::process::id()
+        ));
+        let windows = StandIn::start(&dir);
+        let mut p = browser_samples(Fonts::embedded()).unwrap();
+        p.sd_card = windows.slot();
+        p.card_test_plan = crate::card_test::Plan::quick();
+        let state = |p: &Player| p.browser.as_ref().unwrap().card().clone();
+        let until = |p: &mut Player, done: &dyn Fn(&Player) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !done(p) {
+                assert!(
+                    Instant::now() < end,
+                    "not yet: {:?} {:?}",
+                    state(p),
+                    p.said_all
+                );
+                p.tick(0.01);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let page = |p: &mut Player| {
+            p.fill_system_status();
+            p.ui.get::<StatusPage>(crate::status_screen::WIDGET)
+                .unwrap()
+                .view
+                .clone()
+        };
+        p.browser.as_mut().unwrap().go_source(source("SD card"));
+        p.step_browser();
+        until(&mut p, &|p| matches!(state(p), CardState::Open { .. }));
+        let mpfree = p.sd_card.open_card().unwrap().write.clone().unwrap();
+        p.show_view(View::SystemStatus);
+        p.status_place.picked = System::Storage;
+        let v = page(&mut p);
+        assert_eq!(v.foot, ["Check card", "Test SD card", "Eject card"]);
+        assert!(v.tested.is_none());
+        // Something uses the card: no test.
+        p.outbox.clear();
+        p.status_page_event(EventKind::Tab(FOOT + 1));
+        assert!(p.outbox.contains(&FromUi::CardUse));
+        p.apply(ToUi::CardUse(vec![Use::Recording {
+            track: "Vocals".into(),
+        }]));
+        assert!(p.card_test.is_none());
+        assert!(p
+            .said_all
+            .iter()
+            .any(|l| l == "sd card: no test: the card is in use (Vocals recording)"));
+        // Nothing does: it runs, with Stop the test on Storage.
+        p.status_page_event(EventKind::Tab(FOOT + 1));
+        p.apply(ToUi::CardUse(Vec::new()));
+        assert!(p.card_test.is_some());
+        let v = page(&mut p);
+        assert_eq!(v.foot, ["Stop the test", "Eject card"]);
+        assert_eq!(v.tested.as_ref().unwrap().title, "Testing the SD card");
+        p.outbox.clear();
+        until(&mut p, &|p| p.card_test.is_none());
+        assert!(
+            p.said_all
+                .iter()
+                .any(|l| l.starts_with("sd card: tested: kept up with")),
+            "{:?}",
+            p.said_all
+        );
+        assert!(
+            !mpfree.join(crate::card_test::FOLDER).exists(),
+            "nothing left behind"
+        );
+        // Kept for the card, by its mark, and in the store.
+        let mark = p.card_lease.as_ref().unwrap().mark().expect("its mark");
+        assert!(p.card_tests.get(mark).is_some());
+        let kept = p.outbox.iter().find_map(|a| match a {
+            FromUi::SaveCardTests(text) => Some(text.clone()),
+            _ => None,
+        });
+        assert_eq!(kept.expect("kept in the store"), p.card_tests.text());
+        let v = page(&mut p);
+        assert_eq!(v.foot, ["Check card", "Test SD card again", "Eject card"]);
+        let tc = v.tested.unwrap();
+        assert_eq!(tc.title, "What this SD card can take");
+        assert!(tc.when.starts_with("tested today "), "{}", tc.when);
+        assert_eq!(tc.rows.len(), 4);
+        // Kept results come back at the next start.
+        let mut again = Player::new(Fonts::embedded(), SCREEN, false, None);
+        again.apply(ToUi::CardTests(p.card_tests.text()));
+        assert_eq!(again.card_tests.text(), p.card_tests.text());
+        // Takes on the card, more armed than it kept up with: Storage says
+        // so, until fewer are.
+        let kept_up = p.card_tests.get(mark).unwrap().1.kept_up;
+        let d = std::sync::Arc::new(mpfree_audiotracks::files::DriveSeen::default());
+        d.set_on_card(true);
+        p.apply(ToUi::Drive(d));
+        let armed = |p: &mut Player, n: usize| {
+            p.apply(ToUi::StorageUse(Box::new(
+                crate::status_screen::StorageUse {
+                    armed: n,
+                    ..Default::default()
+                },
+            )))
+        };
+        let over = |p: &Player| {
+            p.status_board
+                .problems(System::Storage, Window::Now)
+                .iter()
+                .any(|x| x.kind == &kinds::CARD_TOO_MANY_ARMED)
+        };
+        armed(&mut p, kept_up);
+        p.tick(2.0);
+        assert!(!over(&p));
+        armed(&mut p, kept_up + 1);
+        p.tick(2.0);
+        assert!(over(&p));
+        armed(&mut p, kept_up);
+        // It goes once it has stopped for the board's SETTLE_OFF (3 s).
+        for _ in 0..4 {
+            p.tick(1.0);
+        }
+        assert!(!over(&p));
+        // Stop the test: it stops at its next block and deletes what it
+        // wrote; takes go back to the card.
+        p.card_test_plan = crate::card_test::Plan {
+            write_for: Duration::from_secs(30),
+            ..crate::card_test::Plan::quick()
+        };
+        p.status_page_event(EventKind::Tab(FOOT + 1));
+        p.apply(ToUi::CardUse(Vec::new()));
+        assert!(p.card_test.is_some());
+        p.status_page_event(EventKind::Tab(FOOT));
+        until(&mut p, &|p| p.card_test.is_none());
+        assert!(p
+            .said_all
+            .iter()
+            .any(|l| l.starts_with("sd card: test stopped (stopped)")));
+        assert!(!mpfree.join(crate::card_test::FOLDER).exists());
         drop(windows);
     }
 

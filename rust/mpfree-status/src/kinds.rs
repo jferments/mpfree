@@ -494,6 +494,24 @@ pub static CARD_NEARLY_FULL: Kind = Kind {
     hides: &[],
 };
 
+/// More tracks are armed to record on the SD card than its Test SD card
+/// kept up with recording while as many played (the SD card plan's B4c,
+/// screen 8e): said before recording starts, while they are armed.
+pub static CARD_TOO_MANY_ARMED: Kind = Kind {
+    id: "storage/card-too-many-armed",
+    system: System::Storage,
+    level: Level::Warn,
+    shape: Shape::Lasts,
+    short: "Too many armed",
+    title: "More tracks are armed than the SD card kept up with",
+    what:
+        "Its test kept up with fewer tracks recording at once, so a take may fall behind and stop.",
+    to_try: "Arm fewer tracks, or eject the card so takes record on the USB stick.",
+    action: None,
+    manual: "more-tracks-are-armed-than-the-sd-card-kept-up-with",
+    hides: &[],
+};
+
 /// A finished take failed the whole-take check (`recover::WholeCheck`):
 /// its bytes aren't what was recorded. The audio is kept.
 pub static TAKE_DAMAGED: Kind = Kind {
@@ -840,6 +858,7 @@ pub static ALL: &[&Kind] = &[
     &CARD_OUT,
     &STICK_NEARLY_FULL,
     &CARD_NEARLY_FULL,
+    &CARD_TOO_MANY_ARMED,
     &TAKE_DAMAGED,
     &TAKE_RECOVERED,
     &NO_SESSION,
@@ -996,6 +1015,7 @@ mod tests {
             &STREAMING_AT_LIMIT,
             &STICK_NEARLY_FULL,
             &CARD_NEARLY_FULL,
+            &CARD_TOO_MANY_ARMED,
             &CARD_OUT,
             &CLOCK_STOPPED,
             &MPC_HOT,

@@ -459,9 +459,20 @@ jobs:
           # card's requests (sd_card.rs), only in its own /run/mpfree-app: a request nobody took,
           # taken back, and a half-written file of its own before it writes the next. Both lines
           # are reviewed there too; its tests' deletes (a stand-in service's files) come after
-          # #[cfg(test)].
+          # #[cfg(test)]. And Test SD card (card_test.rs), only its own files (names it makes, ours())
+          # in its own folder inside the card's write window, MPFree/.work/card-test: a file left by
+          # a cut-off test before it starts, each file once measured, the last small files, and
+          # everything of its own when it ends. Each line is reviewed there too.
           removes = sorted(f.name for f in Path("rust/mpfree-app/src").glob("*.rs") if "remove_file" in f.read_text())
-          assert removes == ["plugin_store.rs", "sd_card.rs"], removes
+          assert removes == ["card_test.rs", "plugin_store.rs", "sd_card.rs"], removes
+          card_test = Path("rust/mpfree-app/src/card_test.rs").read_text().split("\n#[cfg(test)]\n", 1)[0]
+          assert 'const FOLDER: &str = ".work/card-test";' in card_test
+          assert [x.strip() for x in card_test.splitlines() if "remove_file" in x] == [
+              'fs::remove_file(e.path()).map_err(|e| format!("{name}: {e}"))?;',
+              "let _ = fs::remove_file(e.path());",
+              'let _ = fs::remove_file(dir.0.join(format!("small-{}", files - 65)));',
+              'let _ = fs::remove_file(dir.0.join(format!("small-{i}")));',
+              "let _ = fs::remove_file(p);"]
           sd_card = Path("rust/mpfree-app/src/sd_card.rs").read_text().split("\n#[cfg(test)]\n", 1)[0]
           assert [x.strip() for x in sd_card.splitlines() if "remove_file" in x] == [
               "match fs::remove_file(&tmp) {", "let _ = fs::remove_file(&paths.request);"]

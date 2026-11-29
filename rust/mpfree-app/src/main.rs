@@ -101,6 +101,7 @@ mod app;
 mod audiotracks;
 mod bundled;
 mod calibrate_page;
+mod card_test;
 mod chain_page;
 mod control;
 mod controller_out;
@@ -10803,6 +10804,14 @@ fn player_session(
             lists,
         });
     }
+    // Each SD card's last Test SD card results (the SD card plan's B4c).
+    if store.saves() {
+        if let Some(b) = store.read(app::saved::SD_CARD, app::saved::SD_CARD_TESTS) {
+            out.show(gui::ToUi::CardTests(
+                String::from_utf8_lossy(&b).into_owned(),
+            ));
+        }
+    }
     // The tunings folder: Scala files the user put in files/tunings/ (read
     // only), offered on the Synth tab after the built-in tunings. The scales
     // are read and the keyboard maps worked out here, before the sound
@@ -12331,6 +12340,19 @@ fn player_session(
                     let line = status_report::save(&store, &mut report_names, text);
                     out.note(&line);
                     out.show(gui::ToUi::Tell(line));
+                }
+                // Test SD card's results, each card's (the SD card plan's
+                // B4c, card_test.rs).
+                gui::FromUi::SaveCardTests(text) => {
+                    if !store.saves() {
+                        out.note("sd card: the test's results not kept (no data folder)");
+                    } else if let Err(e) = store.write(
+                        app::saved::SD_CARD,
+                        app::saved::SD_CARD_TESTS,
+                        text.into_bytes(),
+                    ) {
+                        out.note(&format!("sd card: the test's results not kept ({e})"));
+                    }
                 }
                 gui::FromUi::SaveBrowserLists(text) => {
                     if !store.saves() {

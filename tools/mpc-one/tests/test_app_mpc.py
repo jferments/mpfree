@@ -1446,7 +1446,21 @@ class StaticTests(unittest.TestCase):
                     # lines are read for an MMC disk's name, and the open card's disk named the same way to match
                     # them. Names only: nothing opens the disk.
                     ("mpfree-app/kernel_log.rs", "let rest = dev.strip_prefix(\"mmcblk\")?;"),
-                    ("mpfree-app/gui.rs", "let disk = format!(\"mmcblk{n}\");")} \
+                    ("mpfree-app/gui.rs", "let disk = format!(\"mmcblk{n}\");"),
+                    # Test SD card (card_test.rs, the SD card plan's B4c): only while the card is open for saving,
+                    # only in its own folder inside the card's MPFree (MPFree/.work/card-test, the write window's
+                    # writable folder; .work made if missing): files it makes itself (create_new, O_NOFOLLOW, below)
+                    # with names it knows (write.bin, rec-N.bin, small-N and small-N.part), a small file renamed in
+                    # that folder once written whole. It removes only files with those names (a leftover of a test
+                    # cut off; anything else there refuses the test), and the folder itself once empty, at its end.
+                    ("mpfree-app/card_test.rs", "fs::remove_file(e.path()).map_err(|e| format!(\"{name}: {e}\"))?;"),
+                    ("mpfree-app/card_test.rs", "let _ = fs::remove_file(e.path());"),
+                    ("mpfree-app/card_test.rs", "let _ = fs::remove_dir(&self.0);"),
+                    ("mpfree-app/card_test.rs",
+                     "fs::rename(&part, dir.0.join(format!(\"small-{files}\"))).map_err(|e| format!(\"a small file: {e}\"))?;"),
+                    ("mpfree-app/card_test.rs", "let _ = fs::remove_file(dir.0.join(format!(\"small-{}\", files - 65)));"),
+                    ("mpfree-app/card_test.rs", "let _ = fs::remove_file(dir.0.join(format!(\"small-{i}\")));"),
+                    ("mpfree-app/card_test.rs", "let _ = fs::remove_file(p);")} \
                    | set(LIBRARY_NEEDLES) | set(PLUGIN_STORE_NEEDLES)
         for name, code in self.program_sources():
             for line in code.splitlines():
@@ -1537,12 +1551,16 @@ class StaticTests(unittest.TestCase):
             "let mut f = OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp)?;",
             "let alive = OpenOptions::new().write(true).create(true).truncate(false).custom_flags(libc::O_NOFOLLOW)"
             ".mode(0o644).open(&paths.alive);",
+            # card_test.rs (Test SD card, B4c): its own files in MPFree/.work/card-test on the card, made new
+            # (create_new: never over a file) and never through a link (O_NOFOLLOW)
+            "OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).mode(0o644).open(path)"
+            ".map_err(|e| format!(\"{}: {e}\", path.display()))",
         )
         expected += LIBRARY_OPENS + PLUGIN_STORE_OPENS
         self.assertEqual(sorted(texts), sorted(expected), "\n".join(texts))
         files = {name for name, _ in found}
         self.assertEqual(files, {"mpfree-app/main.rs", "mpfree-app/crash.rs", "mpfree-app/alsa.rs", "mpfree-ui/fb.rs",
-                                 "mpfree-app/midi_log.rs", "mpfree-app/sd_card.rs",
+                                 "mpfree-app/midi_log.rs", "mpfree-app/sd_card.rs", "mpfree-app/card_test.rs",
                                  "mpfree-app/setup.rs", "mpfree-app/imagecopy.rs", "mpfree-store/lib.rs",
                                  "mpfree-library/lib.rs", "mpfree-library/project.rs", "mpfree-library/kit.rs",
                                  "mpfree-mpcstore/install.rs", "mpfree-stream/fsio.rs"}, files)

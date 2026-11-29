@@ -113,6 +113,21 @@ pub struct MadeAudio {
     pub shares: Vec<MadeShare>,
 }
 
+/// A card of what was measured, not a problem (Storage's Test SD card,
+/// the SD card plan's B4c, screen 8e): a title and when on its first
+/// line, a line for each measure, then a note. Drawn after the problems'
+/// cards, before the numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestCard {
+    /// "What this SD card can take".
+    pub title: String,
+    /// "tested today 07:10 UTC", "about 2 min left".
+    pub when: String,
+    /// Each measure: its name and its value.
+    pub rows: Vec<(String, String)>,
+    pub note: String,
+}
+
 /// What Clear copies does, beside its button.
 pub const CLEAR_COPIES_WORDS: &str = "Throws away every copy that isn't playing or about to. Each is made again when it's next needed, and no recording is lost. Not an UNDO step.";
 
@@ -137,6 +152,8 @@ pub struct StatusView {
     pub numbers: Vec<(String, String)>,
     /// Memory's Audio MPFree made card, under its numbers.
     pub made: Option<MadeAudio>,
+    /// Storage's Test SD card card, after the problems' cards.
+    pub tested: Option<TestCard>,
     /// The picked system's own buttons, left to right, at the foot of the
     /// cards panel left of Save a report (on Storage while the SD card is
     /// open: "Check card" and "Eject card", the SD card plan's B2c and
@@ -265,6 +282,65 @@ impl StatusPage {
 }
 
 impl StatusPage {
+    /// The Test SD card card from `y` down, as far as it fits above the
+    /// foot (its note's lines first to go); where the next thing starts.
+    fn paint_test(&self, cx: &mut PaintCx, area: Rect, y: i32, tc: &TestCard) -> i32 {
+        let t = cx.theme.clone();
+        let w = area.w - 32;
+        let note = wrap(cx, &tc.note, w);
+        let room = area.bottom() - y;
+        let rows = tc.rows.len() as i32;
+        let base = 40 + 28 * rows + 12;
+        let fit = ((room - base) / 24).clamp(0, note.len() as i32) as usize;
+        let h = base + 24 * fit as i32;
+        if h > room {
+            return y;
+        }
+        let rect = Rect::new(area.x, y, area.w, h);
+        cx.canvas.fill_round_rect(rect, t.round(10), t.raised);
+        cx.canvas.fill_rect(
+            Rect::new(rect.x, rect.y + 8, 4, rect.h - 16),
+            t.tone(Tone::Accent),
+        );
+        let head = Rect::new(rect.x + 16, rect.y + 8, w, 28);
+        cx.text(
+            FontId::Bold,
+            t.size_small,
+            head,
+            Align::Left,
+            t.text,
+            &tc.title,
+        );
+        cx.text(
+            FontId::Sans,
+            t.size_small,
+            head,
+            Align::Right,
+            t.text_dim,
+            &tc.when,
+        );
+        let mut ly = rect.y + 40;
+        for (k, value) in &tc.rows {
+            let line = Rect::new(rect.x + 16, ly, w, 26);
+            cx.text(FontId::Sans, t.size_small, line, Align::Left, t.text_dim, k);
+            cx.text(
+                FontId::Bold,
+                t.size_small,
+                line,
+                Align::Right,
+                t.text,
+                value,
+            );
+            ly += 28;
+        }
+        for l in note.iter().take(fit) {
+            let line = Rect::new(rect.x + 16, ly, w, 24);
+            cx.text(FontId::Sans, t.size_small, line, Align::Left, t.text_dim, l);
+            ly += 24;
+        }
+        rect.bottom() + 8
+    }
+
     /// The Audio MPFree made card from `y` down, as tall as it needs
     /// with a line for each share; without them if only that fits; None
     /// if neither fits above `bottom`. Also gives whether the lines fit.
@@ -569,7 +645,10 @@ impl Widget for StatusPage {
                 words,
             );
         }
-        if v.cards.is_empty() {
+        // Nothing wrong: said, unless a measure's card takes the top
+        // (screen 8e).
+        let quiet = v.cards.is_empty() && v.tested.is_none();
+        if quiet {
             let line = inner.take_top(36).0;
             let words = if v.now_only {
                 "Nothing wrong here now"
@@ -587,7 +666,7 @@ impl Widget for StatusPage {
         }
         let rects = self.card_rects(cx, r);
         *self.drawn.borrow_mut() = rects.clone();
-        let mut bottom = inner.y + if v.cards.is_empty() { 44 } else { 0 };
+        let mut bottom = inner.y + if quiet { 44 } else { 0 };
         for (i, (rect, button)) in rects.iter().enumerate() {
             let c = &v.cards[i];
             cx.canvas.fill_round_rect(*rect, t.round(10), t.raised);
@@ -634,6 +713,9 @@ impl Widget for StatusPage {
                 }
             }
             bottom = rect.bottom() + 8;
+        }
+        if let Some(tc) = &v.tested {
+            bottom = self.paint_test(cx, inner, bottom, tc);
         }
         let mut y = bottom + 4;
         for (k, value) in &v.numbers {

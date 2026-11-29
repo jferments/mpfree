@@ -168,6 +168,10 @@ Each problem below starts with its colour. A **Note** is listed on the System st
 
 **Yellow.** Less than 1 GB, or less than 10 minutes of recording, is left on the SD card that takes record onto. **Try:** remove takes you don't need from the card's **MPFree** folder, or put in a card with more room.
 
+### More tracks are armed than the SD card kept up with
+
+**Yellow.** Takes record on the SD card, and more tracks are armed than the card kept up with when it was tested (System status's **Storage** says how many it kept up with). With more, a take may fall behind and stop. It goes once fewer are armed. **Try:** arm fewer tracks, or eject the card so takes record on the USB stick. See [Testing the card](../making-music/saving.md#testing-the-card).
+
 ### A take didn't read back as it was recorded
 
 **Yellow.** MPFree read a finished take back from the stick, and part of it isn't what was recorded. The take is kept so you can listen and decide. **Try:** listen to the take and record it again if it sounds wrong. If it happens again, the stick may be failing.
