@@ -496,6 +496,27 @@ impl Cursor {
         self.wrap(self.pos + x as u64)
     }
 
+    /// The first and last file frames the next `n` output frames read at
+    /// when read at `speed` (held as [`Cursor::read_ahead`] holds it), if
+    /// they go straight from one to the other without going round the
+    /// loop: then every frame between is read in order, and a voice that
+    /// keeps to a region or fades by where it is can look at the two ends
+    /// instead of at each frame ([`Cursor::frame_at`]). None if they go
+    /// round, or for no frames.
+    pub fn straight(&self, n: usize, speed: f64) -> Option<(u64, u64)> {
+        let top = if self.span.ch == 0 {
+            MAX_SPEED
+        } else {
+            self.span.top
+        };
+        let last = n.checked_sub(1)?;
+        let (a, b) = (
+            self.pos + self.frac as u64,
+            self.pos + (self.frac + last as f64 * held(speed, top)) as u64,
+        );
+        (self.wrap(b) == b).then_some((a, b))
+    }
+
     /// The frames [`Cursor::move_on`] found missing since the last take,
     /// for the player's count on the sound thread
     /// ([`Player::count_missed`]).
