@@ -47,6 +47,19 @@ the first waits for you to press Enter:
      copied in step 3 like the two, and runs `--calibrate` and
      `--json <commit>.json` only (about 2 to 5 minutes each).
 
+--only NAME runs one short, fixed set of cases instead, for a device round
+that asks one question: the default build alone is checked, copied and run,
+`--calibrate` then the set's own `--filter ... --json` (a minute or two), and
+nothing else. The sets (ONLY below):
+
+  steady-stretch  "Sampler, 4 Stretch pads at half speed" with steady Stretch
+                  off and on (sampler plan step 19): what its search costs on
+                  the MPC. devtest_report.py prints the two and their
+                  difference against the sampler's budget.
+
+With MPFREE_ROUND=1 (a round's command runs it) every step goes on by itself,
+as in host_app_mpc.py.
+
 The benchmark only computes. It opens no device and writes only its JSON
 file (the --afford, --lanes and --stems runs write nothing), into
 /run/mpfree-bench (RAM). The --lanes and --stems runs set the CPU affinity of
@@ -103,6 +116,11 @@ DEFAULT_RUNS = (
 # hash. It runs the reference kernels and every engine; --afford and --lanes are the two builds' own.
 BEFORE_LABEL = re.compile(r"^[0-9a-f]{7,12}$")
 BEFORE_RUNS = RUNS[:2]
+# --only NAME: one short, fixed set of cases on the default build (a device round's one question). Each is
+# (the --filter run's arguments, its timeout in s, how long it takes in words). The JSON is @@BUILD@@-NAME.json.
+ONLY = {
+    "steady-stretch": ("--filter '4 stretch pads' --json @@BUILD@@-steady-stretch.json", 600, "a minute or two"),
+}
 DEFAULT_SSH = {
     "ip": os.environ.get("MPC_IP", "10.42.0.141"),
     "port": int(os.environ.get("MPC_TEST_PORT", "2222")),  # the test build's own SSH, not Akai's
@@ -117,6 +135,7 @@ umask 077
 d="$R/run/mpfree-bench"
 [ -d "$d" ] || mkdir "$d" || exit 1
 rm -f "$d/default" "$d/default.part" "$d/a17" "$d/a17.part" "$d/default.json" "$d/a17.json" "$d/default-plain.json"@@BEFORE@@
+rm -f "$d"/default-*.json
 """
 RECEIVE = r"""R=''; umask 077; cat > "$R/run/mpfree-bench/@@BUILD@@.part" && chmod 700 "$R/run/mpfree-bench/@@BUILD@@.part" && mv "$R/run/mpfree-bench/@@BUILD@@.part" "$R/run/mpfree-bench/@@BUILD@@" """
 HASH = r"""R=''
@@ -172,21 +191,27 @@ def main(argv):
     p.add_argument("--a17-program", default=BUILDS[1][1])
     p.add_argument("--before", action="append", default=[], metavar="COMMIT=PATH",
                    help="also run an earlier commit's build (--calibrate and --json only); repeatable")
+    p.add_argument("--only", choices=sorted(ONLY),
+                   help="run only this short set of cases on the default build (see ONLY)")
     p.add_argument("--report")
     args = p.parse_args(argv)
     earlier = befores(args.before)
+    if args.only and earlier:
+        raise Stop("--only runs the default build alone: leave out --before")
     if os.environ.get("MPFREE_ACCEPT_BENCH") != "YES":
         raise Stop("opt-in required (copies the benchmark into the test build's RAM and runs it): "
                    "MPFREE_ACCEPT_BENCH=YES python3 tools/mpc-one/host_bench_mpc.py")
-    if not app.TESTING and not sys.stdin.isatty():
+    if not app.TESTING and not app.ROUND and not sys.stdin.isatty():
         raise Stop("run this from a terminal: each step waits for you to press Enter")
     out = kexec.Out(args.report)
-    out.say("MPFree benchmark on the test build (changes RAM on the MPC only)")
-    total = 3 + len(BUILDS) + (1 if earlier else 0)
+    out.say("MPFree benchmark on the test build (changes RAM on the MPC only)"
+            + (f": only {args.only}" if args.only else ""))
+    builds = (("default", args.default_program),) if args.only else \
+        (("default", args.default_program), ("a17", args.a17_program))
+    total = 3 + len(builds) + (1 if earlier else 0)
 
     out.say(f"\n[1/{total}] Workstation checks (read-only)")
-    programs = [(name, *check_program(out, name, path))
-                for name, path in (("default", args.default_program), ("a17", args.a17_program))]
+    programs = [(name, *check_program(out, name, path)) for name, path in builds]
     before = [(label, *check_program(out, f"{label} (earlier)", path)) for label, path in earlier]
     folder = kexec.newest_build(os.path.realpath(args.work))
     out.say(f"  test build: {folder}")
@@ -205,10 +230,15 @@ def main(argv):
     signal.signal(signal.SIGINT, signal.default_int_handler)
     stopped = []
     try:
-        out.say(f"\n[3/{total}] Copy " + ("both builds" if not before else f"both builds and {len(before)} earlier")
-                + f" into the test build's RAM ({REMOTE_DIR})")
-        count = ("two" if not before else str(len(programs) + len(before)))
-        if app.ready(out, f"Copies {count} programs of about 1.3 MB each.") != "go":
+        what = "the default build" if args.only else \
+            ("both builds" if not before else f"both builds and {len(before)} earlier")
+        out.say(f"\n[3/{total}] Copy {what} into the test build's RAM ({REMOTE_DIR})")
+        if args.only:
+            note = "Copies one program of about 1.3 MB."
+        else:
+            count = ("two" if not before else str(len(programs) + len(before)))
+            note = f"Copies {count} programs of about 1.3 MB each."
+        if app.ready(out, note) != "go":
             raise Stop("stopped by you")
         old = "".join(f' "$d/{label}" "$d/{label}.part" "$d/{label}.json"' for label, _, _ in before)
         rc, text = mpc.run(kexec.fill(PREPARE, BEFORE=old), test=True)
@@ -235,6 +265,21 @@ def main(argv):
             out.say(f"  {line}")
         out.say("  (for a clean run; whichever was running starts again at the end)")
         for n, (name, _, _) in enumerate(programs, start=4):
+            if args.only:
+                only_args, only_timeout, how_long = ONLY[args.only]
+                out.say(f"\n[{n}/{total}] The {name} build: the reference kernels, then {args.only} (only computes)")
+                answer = app.ready(out, f"Takes {how_long}; the MPC can stay as it is.")
+                if answer == "quit":
+                    raise Stop("stopped by you")
+                if answer == "skip":
+                    continue
+                for run_args, timeout in (RUNS[0], (only_args, only_timeout)):
+                    rc, _ = app.stream(mpc, kexec.fill(RUN, BUILD=name, ARGS=kexec.fill(run_args, BUILD=name)),
+                                       timeout, out)
+                    if rc != 0:
+                        raise Stop(f"{name} {run_args.split()[0]} ended with exit code {rc}")
+                show_json(mpc, out, f"{name}-{args.only}")
+                continue
             out.say(f"\n[{n}/{total}] The {name} build: the reference kernels, every engine, then one core vs two (only computes)")
             extra = DEFAULT_RUNS if name == "default" else ()
             answer = app.ready(out, "Takes about " + ("20 to 30" if extra else "10 to 15")
@@ -272,7 +317,8 @@ def main(argv):
     for script in stopped:
         rc, text = mpc.run(script, test=True)
         out.say(f"  {text.strip() or f'no answer, exit code {rc}'} (started again)")
-    out.say("\nRESULT: " + ("both builds ran (numbers above)." if result == 0 else "stopped early."))
+    ran = f"{args.only} ran (numbers above)." if args.only else "both builds ran (numbers above)."
+    out.say("\nRESULT: " + (ran if result == 0 else "stopped early."))
     out.say("NEXT: carry on with the round, or switch the MPC off with its power switch, take out the stick,")
     out.say("wait 10 s, switch it on, and run the boot-map block to confirm nothing on the eMMC changed.")
     return result

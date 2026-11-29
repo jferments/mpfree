@@ -33,7 +33,11 @@ in them:
   device round asked about (Wind, Keys, Drawbar, FM, Choir, grains) with
   each engine's cost per voice and the voices that fit, the grain budget
   line with GRAIN_BUDGET and VOICE_COST to set, and the presets whose note
-  starts go over the synth budget.
+  starts go over the synth budget;
+- steady Stretch's cost (sampler plan step 19; host_bench_mpc.py --only
+  steady-stretch, or a full run): "Sampler, 4 Stretch pads at half speed"
+  with it off and on, their difference, and the steady case against the
+  sampler's budget, which says whether the MPC has room to start it on.
 
 It prints Markdown; --out also writes it to a file. Exit code 0 when every
 workflow ran with every check met and no underrun, 1 otherwise, 2 when it
@@ -66,6 +70,11 @@ GRAIN_COST = re.compile(r"^Grain budget \(R7 step A6\), .*: a grain ([\d.]+) us,
                         r"\(about ([\d.]+) grains; the engine's VOICE_COST is (\d+)\)")
 GRAIN_FIT = re.compile(r"^grain budget: (\d+) grains fit .*\(GRAIN_BUDGET is (\d+) now\)")
 OVER = "over the synth budget"
+# Steady Stretch's two bench cases (mpfree-bench cases.rs stretch_pads) and the sampler's budget, the worst-block
+# share of the period mpfree_prof::budget gives it. An engine is judged on its p99.9 block (budget.rs judge): over
+# the budget is OVER, over three quarters of it tight, else it fits.
+STRETCH_CASES = ("Sampler, 4 Stretch pads at half speed", "Sampler, 4 Stretch pads at half speed, steady")
+SAMPLER_BUDGET_PCT = 25.0
 ASKED = ("wind", "keys", "tine", "drawbar", "organ", "fm", "choir", "grain")
 LISTEN = re.compile(r"^your answer: (.*)$")
 # The open's own line (open_clock.rs) and a set's song in (gui.rs), live shows A4.
@@ -493,6 +502,48 @@ def afford_section(lines, out):
         out.append("")
 
 
+def stretch_section(reports, out):
+    """Steady Stretch's cost on the MPC, from the first report that has both cases (the --only run's first)."""
+    names = sorted(reports, key=lambda n: (not n.endswith("-steady-stretch"), n != "default", n))
+    for name in names:
+        cases = {c.get("name"): c for c in reports[name].get("cases", [])}
+        if all(n in cases for n in STRETCH_CASES):
+            break
+    else:
+        return
+    period = reports[name].get("period") or {}
+    period_us = 1e6 * period.get("frames", 128) / max(period.get("rate", 44100), 1)
+    plain, steady = (cases[n] for n in STRETCH_CASES)
+    us = lambda c, k: (c.get(k) or 0) / 1e3
+    pct = lambda c: 100.0 * us(c, "p999_ns") / period_us
+
+    def verdict(c):
+        used = pct(c)
+        if used > SAMPLER_BUDGET_PCT:
+            return "OVER"
+        return "tight" if used > 0.75 * SAMPLER_BUDGET_PCT else "fits"
+
+    out.append("## Sampler: steady Stretch's cost\n")
+    out.append(f"From `{name}.json`: 4 Stretch pads held at half speed on a pitched sound, steady Stretch off and on. "
+               f"Shares are of one period ({period_us:.0f} µs); the sampler's budget is {SAMPLER_BUDGET_PCT:.0f} % "
+               "of it, judged on the p99.9 block.\n")
+    out.append("| case | mean µs | p99.9 µs | worst µs | p99.9, share of the period | against the sampler's budget |")
+    out.append("|---|---|---|---|---|---|")
+    for label, c in (("Stretch as it is", plain), ("steady Stretch", steady)):
+        out.append(f"| {label} | {us(c, 'mean_ns'):.1f} | {us(c, 'p999_ns'):.1f} | {us(c, 'max_ns'):.1f} "
+                   f"| {pct(c):.1f} % | {verdict(c)} |")
+    out.append("")
+    rise = lambda k: (us(steady, k) - us(plain, k), 100.0 * (us(steady, k) / us(plain, k) - 1) if us(plain, k) else 0.0)
+    (dm, dmp), (dp, dpp) = rise("mean_ns"), rise("p999_ns")
+    out.append(f"Steady Stretch adds {dm:.1f} µs to the mean ({dmp:+.1f} %) and {dp:.1f} µs to the p99.9 block "
+               f"({dpp:+.1f} %).")
+    words = {"fits": "room: the steady case fits the sampler's budget with a quarter of it to spare",
+             "tight": "little room: the steady case fits, but in the last quarter of the sampler's budget",
+             "OVER": "no room: the steady case is over the sampler's budget"}
+    out.append(f"Verdict: **{words[verdict(steady)]}**. Whether it starts on for Stretch is the owner's call by ear "
+               "(the blind A/B).\n")
+
+
 def main(argv):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("logs", nargs="+")
@@ -513,6 +564,7 @@ def main(argv):
         cores_section(found, out)
     verdict = neon_section(reports, out)
     afford_section(lines, out)
+    stretch_section(reports, out)
     if not runs and not reports and len(out) == 1:
         print("devtest_report: no workflow runs or benchmark reports in these files")
         return 2
