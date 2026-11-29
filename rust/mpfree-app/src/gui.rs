@@ -26885,6 +26885,17 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         apply_effects(&mut p, fx);
         out.push((name, p));
     }
+    // Touch and text's Presets (touch A10): Large picked, so its tile is
+    // lit and the five settings are its.
+    let mut presets = sample_player(fonts());
+    let mut t = crate::app::App::new(44_100, false);
+    let mut fx = t.open_tab(View::Prefs);
+    if let Some(i) = t.prefs_go_to(crate::app::Item::Preset) {
+        fx.extend(t.select(i));
+        fx.extend(t.choose(i, 1));
+    }
+    apply_effects(&mut presets, fx);
+    out.push(("prefs-presets", presets));
     // Prefs' System tab (Jay, 17 Nov 18:12Z: Backup and Akai kits), on a
     // stick whose first start made a backup and left Akai's kits out, with
     // them asked for at the next start; System info's rows fixed (the

@@ -509,7 +509,7 @@ impl PrefsPage {
                 let subs = options.iter().any(|o| !o.1.is_empty());
                 8 + if subs { SEG_SUB_H } else { SEG_H }
             }
-            Some(Control::Tiles { .. }) => TILE_H + if row.bare { 0 } else { 8 },
+            Some(Control::Tiles { options, .. }) => tiles_h(options) + if row.bare { 0 } else { 8 },
             Some(Control::Steps { .. }) => 6 + SLIDE_H + LABELS_H,
             Some(Control::Slider { .. }) => 6 + SLIDE_H,
             Some(Control::Meter) => 6 + METER_H,
@@ -571,13 +571,21 @@ impl PrefsPage {
         g.cards = vec![Rect::default(); self.view.cards.len()];
         g.info = vec![None; self.view.cards.len()];
         g.split = vec![None; self.view.cards.len()];
-        // Cards across both columns go over them, at their own height.
+        // Cards across both columns go over them, at their own height; one
+        // that fills, with no columns under it, takes the page's height
+        // (Touch and text's Presets).
+        let columns = self.view.cards.iter().any(|c| c.column < 2);
         for k in 0..self.view.cards.len() {
             if self.view.cards[k].column == 2 {
-                let h = self.card_h(&self.view.cards[k]);
+                let natural = self.card_h(&self.view.cards[k]);
+                let h = if self.view.cards[k].fill && !columns {
+                    natural.max(c.h)
+                } else {
+                    natural
+                };
                 let rect = Rect::new(c.x, c.y, c.w, h);
                 g.cards[k] = rect;
-                self.card_rows_geo(g, k, rect, 0);
+                self.card_rows_geo(g, k, rect, h - natural);
                 c = Rect::new(c.x, c.y + h + GAP, c.w, c.h - h - GAP);
             }
         }
@@ -1026,9 +1034,12 @@ impl PrefsPage {
                 sub,
             );
         }
-        // Reset, at the sidebar's foot, under what Prefs are.
+        // Reset, at the sidebar's foot, under what Prefs are (where the
+        // tabs leave room for those words: not under a tab's views).
         if let (Some(r), Some(words)) = (g.reset, &self.view.reset) {
-            for (k, line) in RESET_LINE.iter().enumerate() {
+            let note_top = r.y - 52;
+            let room = g.tabs.last().is_none_or(|l| l.bottom() + 8 <= note_top);
+            for (k, line) in RESET_LINE.iter().enumerate().filter(|_| room) {
                 let at = Rect::new(r.x + 4, r.y - 52 + 20 * k as i32, r.w - 8, 20);
                 cx.text(
                     FontId::Sans,
@@ -2080,6 +2091,18 @@ fn head_h(row: &RowView) -> i32 {
 }
 
 /// A card's title and the gap under it (none for a card without one).
+/// Tiles' natural height: [`TILE_H`], or room for every line of tiles
+/// whose words are set out in lines (Touch and text's Presets: what each
+/// is for, then a line for each setting), with one more for a wrap.
+fn tiles_h(options: &[(String, String)]) -> i32 {
+    let lines = options
+        .iter()
+        .filter(|(_, what)| what.contains('\n'))
+        .map(|(_, what)| what.lines().count() as i32 + 1)
+        .max();
+    lines.map_or(TILE_H, |n| TILE_H.max(24 + 19 * n + 40))
+}
+
 fn card_head(card: &CardView) -> i32 {
     if card.title.is_empty() {
         0
@@ -2130,21 +2153,25 @@ fn slider_moved(i: usize, c: Rect, pos0: f32, dx: i32) -> EventKind {
 /// `s` broken into lines no wider than `w`.
 fn wrap(cx: &mut PaintCx, font: FontId, px: f32, s: &str, w: i32) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
-    for word in s.split_whitespace() {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && cx.measure(font, px, &next) > w {
-            out.push(std::mem::replace(&mut line, word.to_string()));
-        } else {
-            line = next;
+    // A line break starts a new line (an empty one leaves a gap).
+    for para in s.split('\n') {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && cx.measure(font, px, &next) > w {
+                out.push(std::mem::replace(&mut line, word.to_string()));
+            } else {
+                line = next;
+            }
         }
-    }
-    if !line.is_empty() {
-        out.push(line);
+        // (One line of words as before: nothing for none.)
+        if !line.is_empty() || s.contains('\n') {
+            out.push(line);
+        }
     }
     out
 }

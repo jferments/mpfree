@@ -30,6 +30,11 @@
 //!   Perform mixer's strips and the Perform clip grid's tracks six a
 //!   page, not eight)
 //!   ([`mpfree_ui::ControlSize`]).
+//!
+//! - **Presets** ([`Preset`]): **Standard**, **Large** and **Stage** each
+//!   set the five settings above at once; the button lit is the one they
+//!   match, and none is lit once one of them is changed on its own. A
+//!   preset never changes the theme.
 
 use mpfree_ui::touch::DRAG_AFTER;
 use mpfree_ui::{ControlSize, TextSize, Theme, Thresholds};
@@ -236,9 +241,143 @@ impl DragAfter {
     }
 }
 
+/// A preset on Prefs › Touch and text (layout spec 1a, "Profiles"): the
+/// five settings set at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    /// Words at 20 px; everything else as before.
+    Standard,
+    /// Standard's words, Large controls, a drag after 20 px and holds
+    /// that take two taps too.
+    Large,
+    /// Large, with every word at 7:1 (High contrast), for dark stages and
+    /// bright sun.
+    Stage,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 3] = [Preset::Standard, Preset::Large, Preset::Stage];
+
+    pub fn name(self) -> &'static str {
+        ["Standard", "Large", "Stage"][self as usize]
+    }
+
+    /// What it is for, in a line.
+    pub fn line(self) -> &'static str {
+        [
+            "Bigger words; the rest as before.",
+            "Bigger buttons and steadier taps, for a finger that shakes.",
+            "Large, with every word at 7:1, for dark stages and bright sun.",
+        ][self as usize]
+    }
+
+    /// Its tile's words in Prefs: what it is for, then each setting it
+    /// sets, a line each.
+    pub fn what(self) -> String {
+        let (text, contrast, controls, drag, holds) = self.values();
+        format!(
+            "{}\n\nText size: {}\nContrast: {}\nControl size: {}\nA drag starts after: {}\nPerform's holds: {}",
+            self.line(),
+            size_name(text),
+            contrast.name(),
+            controls_name(controls),
+            drag.name(),
+            holds.name(),
+        )
+    }
+
+    /// The five settings it sets: Text size, Contrast, Control size, A
+    /// drag starts after, and Perform's holds. Large text isn't laid out
+    /// yet, so Large and Stage keep Standard's words for now.
+    pub fn values(self) -> (TextSize, Contrast, ControlSize, DragAfter, Holds) {
+        match self {
+            Preset::Standard => (
+                TextSize::Standard,
+                Contrast::Theme,
+                ControlSize::Standard,
+                DragAfter::Near,
+                Holds::Hold,
+            ),
+            Preset::Large => (
+                TextSize::Standard,
+                Contrast::Theme,
+                ControlSize::Large,
+                DragAfter::Mid,
+                Holds::TapTwice,
+            ),
+            Preset::Stage => (
+                TextSize::Standard,
+                Contrast::High,
+                ControlSize::Large,
+                DragAfter::Mid,
+                Holds::TapTwice,
+            ),
+        }
+    }
+
+    /// The preset `s` matches, if any.
+    pub fn of(s: &crate::app::Settings) -> Option<Preset> {
+        let now = (
+            s.text_size,
+            s.contrast,
+            s.control_size,
+            s.drag_after,
+            s.holds,
+        );
+        Preset::ALL.into_iter().find(|p| p.values() == now)
+    }
+
+    /// Sets the five settings in `s`, and nothing else.
+    pub fn apply(self, s: &mut crate::app::Settings) {
+        (
+            s.text_size,
+            s.contrast,
+            s.control_size,
+            s.drag_after,
+            s.holds,
+        ) = self.values();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each preset sets the five settings and reads back as itself; the
+    /// defaults (Compact words) match none, and one setting changed on
+    /// its own leaves none lit. The theme stays.
+    #[test]
+    fn a_preset_sets_the_five_and_reads_back() {
+        let mut s = crate::app::Settings::default();
+        assert_eq!(Preset::of(&s), None, "as before: none");
+        let theme = s.theme.clone();
+        for p in Preset::ALL {
+            p.apply(&mut s);
+            assert_eq!(Preset::of(&s), Some(p));
+            assert_eq!(s.theme, theme);
+        }
+        assert_eq!(s.contrast, Contrast::High);
+        assert_eq!(s.control_size, ControlSize::Large);
+        s.drag_after = DragAfter::Far;
+        assert_eq!(Preset::of(&s), None);
+        Preset::Standard.apply(&mut s);
+        assert_eq!(
+            (
+                s.text_size,
+                s.contrast,
+                s.control_size,
+                s.drag_after,
+                s.holds
+            ),
+            (
+                TextSize::Standard,
+                Contrast::Theme,
+                ControlSize::Standard,
+                DragAfter::Near,
+                Holds::Hold
+            )
+        );
+    }
 
     #[test]
     fn each_setting_reads_back_from_its_key() {

@@ -114,9 +114,23 @@ How the 16 pads on the MPC light, and the help line along the foot of the screen
 
 ## Touch and text
 
-Settings for you rather than for the music: for playing under stage light, with tired eyes, or with a finger that shakes. They stay the same whichever theme and project you use. A picture beside each shows what it does: the theme you use as it was made beside it at High contrast, and the three drag distances drawn to size, so you can rest a finger on them.
+Settings for you rather than for the music: for playing under stage light, with tired eyes, or with a finger that shakes. They stay the same whichever theme and project you use. The tab has two views, listed under it while it is open: **Settings**, with each setting on its own, and **Presets**, which sets them all at once.
 
-{{shot: prefs-access | Prefs, Touch and text.}}
+On **Settings**, a picture beside each shows what it does: the theme you use as it was made beside it at High contrast, and the three drag distances drawn to size, so you can rest a finger on them.
+
+{{shot: prefs-access | Prefs, Touch and text: Settings.}}
+
+**Presets** has three tiles. Each says what it is for and sets **Text size**, **Contrast**, **Control size**, **A drag starts after** and **Perform's holds** at once; your theme stays as it is. The tile lit is the one your settings match. Change any setting afterwards on **Settings**, and no tile is lit.
+
+| Preset | For | What it sets |
+|---|---|---|
+| **Standard** | bigger words; the rest as before | Text size Standard, Contrast the theme's own, Control size Standard, a drag after 12 px, holds Hold |
+| **Large** | bigger buttons and steadier taps, for a finger that shakes | Text size Standard, Contrast the theme's own, Control size Large, a drag after 20 px, holds Hold or tap twice |
+| **Stage** | dark stages and bright sun | as Large, with Contrast High: every word at 7:1 |
+
+Large text isn't laid out yet, so Large and Stage use Standard's words for now. To go back to how MPFree came, use **Reset Touch and text**.
+
+{{shot: prefs-presets | Prefs, Touch and text: Presets, with Large picked.}}
 
 | Setting | What it does |
 |---|---|
@@ -135,7 +149,7 @@ Settings for you rather than for the music: for playing under stage light, with 
 {{shot: browser-standard | The browser at the Standard text size: Projects, with Night drive picked.}}
 
 > [!NOTE]
-> Standard text, Large controls, High contrast, the longer drag and the second tap haven't been checked on an MPC yet.
+> Standard text, Large controls, High contrast, the longer drag, the second tap and the presets haven't been checked on an MPC yet.
 
 ## Projects
 
@@ -191,7 +205,7 @@ Nothing runs while you play: a line says what happens at the next start, with th
 
 ## Putting a tab back
 
-Playing, Sound, Touch and text and Projects each have a **Reset** button at the foot of the list on the left (**Reset Playing**, and so on). Tap it and it asks **Tap again to reset**; tap again and that tab's settings go back to how MPFree came. Change a setting or pick another tab instead, and nothing is reset. Appearance and System have no Reset: to undo a theme, pick the one you had.
+Playing, Sound, Touch and text (on both its views) and Projects each have a **Reset** button at the foot of the list on the left (**Reset Playing**, and so on). Tap it and it asks **Tap again to reset**; tap again and that tab's settings go back to how MPFree came. Change a setting or pick another tab instead, and nothing is reset. Appearance and System have no Reset: to undo a theme, pick the one you had.
 
 Prefs are yours, not the song's: they are kept on the stick and stay the same whichever project you open (see [Saving your work](../making-music/saving.md#your-song-and-your-setup)). The line input is the exception: it is off every time MPFree starts.
 

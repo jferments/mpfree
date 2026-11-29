@@ -1109,6 +1109,9 @@ pub enum Item {
     EmptyPads,
     /// Prefs › Screen and lights: how much the hint line says.
     Hints,
+    /// Prefs › Touch and text: Standard, Large or Stage, the five below
+    /// set at once ([`crate::access::Preset`]).
+    Preset,
     /// Prefs › Touch and text: Compact or Standard text.
     TextSize,
     /// Prefs › Touch and text: the theme's own contrast, or High.
@@ -5641,6 +5644,12 @@ impl App {
             Item::PadsShow => ("Pads show", s.pads_show.name().to_string()),
             Item::EmptyPads => ("Empty pads", s.empty_pads.name().to_string()),
             Item::Hints => ("Hints", s.hints.name().to_string()),
+            Item::Preset => (
+                "Set all five at once",
+                crate::access::Preset::of(s)
+                    .map_or("Your own", |p| p.name())
+                    .to_string(),
+            ),
             Item::TextSize => (
                 "Text size",
                 crate::access::size_name(s.text_size).to_string(),
@@ -6011,6 +6020,7 @@ impl App {
             | Item::PadsShow
             | Item::EmptyPads
             | Item::Hints
+            | Item::Preset
             | Item::TextSize
             | Item::Contrast
             | Item::ControlSize
@@ -6465,6 +6475,18 @@ impl App {
                 s.empty_pads = cycle(&crate::pad_look::EmptyPads::ALL, s.empty_pads, d)
             }
             Item::Hints => s.hints = cycle(&crate::hints::Hints::ALL, s.hints, d),
+            Item::Preset => {
+                // The wheel steps through the presets; from your own
+                // settings it starts at either end.
+                use crate::access::Preset;
+                let n = Preset::ALL.len() as i32;
+                let next = match Preset::of(s) {
+                    Some(p) => (p as i32 + d).clamp(0, n - 1),
+                    None if d > 0 => 0,
+                    None => n - 1,
+                };
+                Preset::ALL[next as usize].apply(s)
+            }
             Item::TextSize => s.text_size = cycle(&crate::access::TEXT_SIZES, s.text_size, d),
             Item::Contrast => s.contrast = cycle(&crate::access::Contrast::ALL, s.contrast, d),
             Item::ControlSize => {
