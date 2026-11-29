@@ -357,6 +357,9 @@ enum ToWorker {
     /// Read a loop layer's file this run wrote back, for UNDO (phase
     /// 4d.4): its audio comes back whole.
     LayerRead(RecordingId),
+    /// A project opened from this `samples/`: its loops' layer files are
+    /// there, for [`ToWorker::LayerRead`] (phase 5e).
+    LayerDir(PathBuf),
     /// Write a sound brought in, or a stretched copy, as recording
     /// `rec`'s take file in the work folder, for the tracks of generation
     /// `gen` (the audio is dropped once written, or comes back).
@@ -1162,6 +1165,14 @@ impl AudioHost {
         true
     }
 
+    /// A project opened from `samples` (its `samples/` folder): its loops'
+    /// layer files are there, and [`AudioHost::layer_read`] reads them
+    /// (phase 5e: UNDO of a Print brings a loop opened with the project
+    /// back from them). Allocates the message: between periods.
+    pub fn layer_dir(&self, samples: PathBuf) {
+        self.send(ToWorker::LayerDir(samples));
+    }
+
     /// A layer's file read back ([`AudioHost::layer_read`]), oldest first:
     /// its audio, interleaved stereo, or why not. Give the audio back
     /// with [`AudioHost::drop_audio`] once done with it.
@@ -1789,6 +1800,23 @@ impl AudioHost {
         cuts: Vec<u64>,
         bpm: f64,
     ) -> Result<u16, ImportRefused> {
+        self.import_with(track, at, channels, audio, cuts, bpm, None)
+    }
+
+    /// [`AudioHost::import`], the recording made by a render as `prov`
+    /// says (a Print of a loop, phase 5e): kept with its take, saved on
+    /// its take line.
+    #[allow(clippy::too_many_arguments)]
+    fn import_with(
+        &mut self,
+        track: usize,
+        at: Tick,
+        channels: usize,
+        audio: Vec<f32>,
+        cuts: Vec<u64>,
+        bpm: f64,
+        prov: Option<Provenance>,
+    ) -> Result<u16, ImportRefused> {
         let refuse = |h: &mut AudioHost, audio: Vec<f32>, why| {
             h.send(ToWorker::Drop(audio));
             Err(why)
@@ -1808,7 +1836,7 @@ impl AudioHost {
             .map_or(0, |g| g + 1);
         let frames = audio.len().checked_div(channels).unwrap_or(0);
         let mut file = TakeFile {
-            prov: None,
+            prov,
             id,
             // A sound brought in is a new recording: the tracks give its id.
             rec: crate::RecordingId::NONE,
@@ -1841,8 +1869,11 @@ impl AudioHost {
             self.import_cuts = cuts;
             return Ok(id);
         }
+        let prov = file.prov.take();
         match self.tracks.load_take(file) {
             Ok(()) => {
+                let rec = self.tracks.take(id).map_or(RecordingId::NONE, |t| t.rec);
+                self.keep_prov(rec, prov);
                 self.importing = Some(id);
                 self.import_cuts = cuts;
                 Ok(id)
@@ -1856,14 +1887,17 @@ impl AudioHost {
     /// the song doesn't play: once it is in (copied in, or written to its
     /// file and open), [`AudioHost::imported`] gives it, for a clip to
     /// name. Refused as for [`AudioHost::import`].
+    /// A render's recording (a Print of a loop, phase 5e) gives `prov`,
+    /// kept with its take and saved on its take line.
     pub fn import_for_clip(
         &mut self,
         track: usize,
         channels: usize,
         audio: Vec<f32>,
         bpm: f64,
+        prov: Option<Provenance>,
     ) -> Result<u16, ImportRefused> {
-        let id = self.import(track, 0, channels, audio, Vec::new(), bpm)?;
+        let id = self.import_with(track, 0, channels, audio, Vec::new(), bpm, prov)?;
         self.import_place = false;
         Ok(id)
     }
@@ -3736,10 +3770,14 @@ impl Worker {
                 drop(p);
                 return None;
             }
+            ToWorker::LayerDir(dir) => {
+                files.layer_dir(dir);
+                return None;
+            }
             ToWorker::LayerRead(rec) => {
                 let name = files::layer_file_name(rec);
                 let audio = match files.layer_path(&name) {
-                    None => Err(format!("{name} isn't a file this run wrote")),
+                    None => Err(format!("{name} isn't a file this run wrote or opened")),
                     Some(path) => std::fs::read(path)
                         .map_err(|e| e.to_string())
                         .and_then(|b| crate::save::from_wav(&b))

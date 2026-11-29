@@ -478,6 +478,8 @@ fn other_render(st: &TimeState) -> Option<String> {
         Some("A run is being consolidated: one at a time".to_string())
     } else if st.committing.is_some() || clip_committing(st).is_some() {
         Some("A stretch is being committed: one at a time".to_string())
+    } else if st.loops.overdub.is_some() {
+        Some("A take clip is being overdubbed: one at a time".to_string())
     } else {
         None
     }
@@ -780,6 +782,108 @@ pub fn clip_consolidate_words(st: &TimeState, c: &ClipInfo) -> (String, Option<S
     (words, why)
 }
 
+/// `bytes` as "41 MB", or below 10 MB to a tenth, "8.5 MB".
+pub fn mb_words(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb < 10.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{} MB", mb.round() as u64)
+    }
+}
+
+/// What an audio clip's Tools' Overdub (phase 6.2, board 7) does, in
+/// words, with the loop memory one pass of it takes and what is free
+/// ("Turns it into a loop at its next pass, to record layers over. Needs
+/// 41 MB of loop memory; 120 MB free"), and when it can't run now, its
+/// faint line and the whole reason a tap puts on the hint line: another
+/// render or Overdub is under way, it plays once, a recording it plays
+/// isn't here, a take is still recording or on its file, its regions
+/// follow the tempo differently (or one on Stretch was made at another
+/// tempo), every loop slot is in use, or the loop memory is short.
+pub fn clip_overdub_words(st: &TimeState, c: &ClipInfo) -> (String, Option<(String, String)>) {
+    use mpfree_seq::FollowTempo as F;
+    let Some(a) = &c.audio else {
+        let no = "That cell holds no take clip".to_string();
+        return (String::new(), Some((no.clone(), no)));
+    };
+    let name = &c.name;
+    let (need, free) = (mb_words(a.loop_bytes), mb_words(st.loops.free_bytes));
+    let words = format!(
+        "Turns it into a loop at its next pass, to record layers over. Needs {need} of loop memory; {free} free"
+    );
+    let follow = a.follow();
+    let fitted = a.tempos.iter().any(|&t| (t - a.bpm).abs() >= 0.05);
+    let why = |line: &str, hint: String| Some((line.to_string(), format!("Overdub: {hint}")));
+    let no = if a.consolidating.is_some()
+        || a.committing.is_some()
+        || other_render(st).is_some()
+        || st.loops.printing.is_some()
+        || st.loops.coming_back.is_some()
+    {
+        why(
+            "One at a time",
+            "another clip is being rendered or loaded".into(),
+        )
+    } else if c.settings.once {
+        why(
+            "Plays once",
+            format!("{name} plays once: set its Mode to Restart first"),
+        )
+    } else if let Some(m) = &a.missing {
+        why(
+            "A recording it plays isn't here",
+            format!("a recording {name} plays isn't here: {m}"),
+        )
+    } else if a.recording {
+        why(
+            "Still recording",
+            format!("{name}'s take is still recording"),
+        )
+    } else if a.on_file {
+        why(
+            "A take it plays is on its file",
+            format!("a take {name} plays is on its file: Overdub reads its takes from memory"),
+        )
+    } else if follow.is_none() {
+        why(
+            "Its regions don't all follow the tempo alike",
+            format!("{name}'s regions don't all follow the tempo alike: set its Tempo first"),
+        )
+    } else if follow.is_some_and(|f| f.0 == F::Stretch) && fitted {
+        why(
+            "A region on Stretch was made at another tempo",
+            format!(
+                "a region of {name} on Stretch was made at another tempo: commit its stretch first"
+            ),
+        )
+    } else if !st.loops.slot_free {
+        why(
+            "All 8 loops are in use",
+            "all 8 loops are in use \u{b7} clear a loop first (Looper tab)".into(),
+        )
+    } else if a.loop_bytes > st.loops.free_bytes {
+        Some((
+            format!("Needs {need} of loop memory; {free} free"),
+            format!(
+                "Overdub: {name} needs {need} of loop memory and {free} is free \u{b7} clear a loop to make room (Looper tab)"
+            ),
+        ))
+    } else {
+        None
+    };
+    (words, no)
+}
+
+/// The Overdub under way on cell `slot` of `track` (6.2), if it is that
+/// cell's: how far, or the tick it waits for.
+fn overdub_of(st: &TimeState, track: usize, slot: usize) -> Option<Result<f32, Tick>> {
+    st.loops
+        .overdub
+        .filter(|o| o.0 == (track, slot))
+        .map(|o| o.1)
+}
+
 /// The audio clip in cell `slot` of `track`'s tools (phase 6.1.3, board
 /// 1a), as they open over the grid from its card's Tools ›: Consolidate,
 /// its line saying what it would make, or while it runs how far it has
@@ -843,19 +947,61 @@ pub fn clip_tools(
             }
         }
     };
+    // Overdub (6.2, board 7): its line and memory; loading, how far; in,
+    // where it becomes a loop. A tap while it runs calls it off.
+    let overdub = match overdub_of(st, track, slot) {
+        Some(Ok(p)) => ToolButton {
+            name: "Overdub".to_string(),
+            line: format!(
+                "Loading into the looper: {} %",
+                (p.clamp(0.0, 1.0) * 100.0).floor() as u32
+            ),
+            ok: true,
+            progress: Some(p),
+        },
+        Some(Err(at)) => ToolButton {
+            name: "Overdub".to_string(),
+            line: format!("Ready: a loop at {}", bar_beat(at, st.transport.meter)),
+            ok: true,
+            progress: Some(1.0),
+        },
+        None => {
+            let (line, why) = clip_overdub_words(st, c);
+            ToolButton {
+                name: "Overdub".to_string(),
+                line: why.as_ref().map_or(line, |w| w.0.clone()),
+                ok: why.is_none(),
+                progress: None,
+            }
+        }
+    };
     Some(ClipTools {
         title: format!("{} \u{b7} TOOLS", c.name.to_uppercase()),
-        tools: vec![consolidate, second],
+        tools: vec![consolidate, second, overdub],
     })
 }
 
 /// What a tap on tool `k` of the focused audio clip's tools asks for
-/// (phase 6.1.3 and 6.1.4): Consolidate's [`AudioSet::Consolidate`];
+/// (phase 6.1.3, 6.1.4 and 6.2): Consolidate's [`AudioSet::Consolidate`];
 /// Commit stretch's [`AudioSet::CommitStretch`], or in its place once
 /// committed and the tempo moved, Stretch from the original's
-/// [`AudioSet::Unstretch`]; or why it can't run now.
+/// [`AudioSet::Unstretch`]; Overdub's [`AudioSet::Overdub`] (while it
+/// runs, a tap calls it off); or why it can't run now.
 pub fn tool_action(st: &TimeState, k: usize) -> Result<TimeAction, String> {
     let (track, slot, c) = focused_audio(st).ok_or("Pick an audio clip first")?;
+    if k == 2 {
+        if overdub_of(st, track, slot).is_none() {
+            if let Some((_, hint)) = clip_overdub_words(st, c).1 {
+                return Err(hint);
+            }
+        }
+        return Ok(TimeAction::AudioClip {
+            track,
+            slot,
+            row: AUDIO_TOOLS as u8,
+            set: AudioSet::Overdub,
+        });
+    }
     let why = match k {
         0 => clip_consolidate_words(st, c).1,
         1 if c.audio.as_ref().is_some_and(|a| clip_original(st, a)) => clip_original_why(st, c),
@@ -1619,6 +1765,11 @@ pub enum AudioSet {
         was: Box<mpfree_seq::AudioClip>,
         now: Box<mpfree_seq::AudioClip>,
     },
+    /// Its Tools' Overdub (phase 6.2, board 7): the app loads one pass of
+    /// it into a free loop, a moment, and at its next pass start sends
+    /// [`TimeAction::Overdubbed`]; tapped again while it loads or waits,
+    /// that is called off.
+    Overdub,
 }
 /// The clip card's Continue row (composing tools, phase 1 step 4): either
 /// arrow opens the note editor on the clip with Continue open.
@@ -1868,6 +2019,12 @@ pub struct AudioCellInfo {
     /// tempo its original was made at, and whether the original is here,
     /// for its Tools' Stretch from the original. The app sets it.
     pub committed: Option<Committed>,
+    /// The loop memory one pass of it takes as its Tools' Overdub makes it
+    /// (phase 6.2), in bytes. The app sets it.
+    pub loop_bytes: u64,
+    /// A take one of its regions plays is still recording (6.2: Overdub
+    /// waits for it). The app sets it.
+    pub recording: bool,
 }
 
 impl AudioCellInfo {
@@ -1924,6 +2081,8 @@ pub struct LoopFacts {
     pub tempo: LoopTempoFacts,
     /// Its level (the looper's: 1.0 is 0 dB), its cell card's Gain.
     pub level: f32,
+    /// Its layers, for its card's Print line ("Its 3 layers as heard").
+    pub layers: u8,
 }
 
 /// How a loop follows the song's tempo, for its cell's card (audio
@@ -1960,6 +2119,22 @@ pub struct LoopsInfo {
     /// Loops on audio tracks (phase 4): each slot's loop's lasting id (0:
     /// none), so a loop cell finds its loop's facts by its id.
     pub ids: [u128; mpfree_seq::LOOPS],
+    /// A loop cell's Print under way (audio tracks 5e, board 7): its
+    /// loop's lasting id and how far it has got, 0 to 1.
+    pub printing: Option<(u128, f32)>,
+    /// A printed loop coming back for UNDO: the cell it turns back into,
+    /// which shows "loading", and how far it has got, 0 to 1 (a line filling
+    /// along its foot).
+    pub coming_back: Option<((usize, usize), f32)>,
+    /// A take clip's Overdub under way (audio tracks 6.2, board 7): its
+    /// cell, and how far it has got, 0 to 1 (its cell's "loading" and its line),
+    /// or once its loop is in, the song tick of the clip's next pass
+    /// start, where it becomes a loop ("loop at 17.1").
+    pub overdub: Option<((usize, usize), Result<f32, Tick>)>,
+    /// The loop memory free, in bytes, and whether a loop slot is free,
+    /// for an Overdub's line (6.2).
+    pub free_bytes: u64,
+    pub slot_free: bool,
 }
 
 /// Put in a cell's cell (audio tracks phase 2): the armed track's first
@@ -3145,6 +3320,33 @@ pub enum TimeAction {
     LoopCard {
         id: u128,
         set: LoopSet,
+    },
+    /// A loop cell's card's Print to a take clip (audio tracks phase 5e,
+    /// board 7): its loop's layers as heard become a recording, and the
+    /// cell plays it as a take clip. The app answers it: it renders the
+    /// loop, and sends [`TimeAction::Printed`] once the recording is in.
+    PrintLoop {
+        track: usize,
+        slot: usize,
+    },
+    /// The loop cell printed (phase 5e): the same clip, its loop
+    /// `loop_id` replaced by `now`, one region on the new recording, as
+    /// one step UNDO takes back; only if the cell still names that loop.
+    Printed {
+        track: usize,
+        slot: usize,
+        loop_id: mpfree_seq::LoopId,
+        now: Box<mpfree_seq::AudioClip>,
+    },
+    /// A take clip overdubbed (audio tracks phase 6.2, board 7): the same
+    /// clip, its audio `was` replaced by loop `loop_id`, a loop of one
+    /// layer (one pass of `was` as it played) already in a slot, as one
+    /// step UNDO takes back; only if the cell's audio is still `was`.
+    Overdubbed {
+        track: usize,
+        slot: usize,
+        loop_id: mpfree_seq::LoopId,
+        was: Box<mpfree_seq::AudioClip>,
     },
     /// The clip card's Phrase row (composing tools, step 3 of the
     /// phrases): the Make a phrase sheet opens on the clip's notes. The
@@ -4696,6 +4898,11 @@ fn action_of(ev: &UiEvent, st: &TimeState) -> Option<TimeAction> {
                     _ => None,
                 };
             }
+            // A loop cell's Print (5e, board 7): not while it prints.
+            if focused_loop(st).is_some() {
+                return (*b == 0 && focused_printing(st).is_none())
+                    .then_some(TimeAction::PrintLoop { track, slot });
+            }
             if let Some((_, _, c)) = focused_audio(st) {
                 // From its length (phase 5c): one take.
                 let bpm = from_length(c, c.audio.as_ref()?, st.transport.meter).ok()?;
@@ -4763,6 +4970,10 @@ fn why_not_of(ev: &UiEvent, st: &TimeState) -> Option<String> {
         }
         (MORPH, EventKind::Tab(0 | 1)) if !st.morph.on => {
             Some("Move the crossfader first: Snap back and Keep work on a morph".to_string())
+        }
+        (CLIP_CARD, EventKind::Toggle(0)) if focused_printing(st).is_some() => {
+            let (_, _, c, _) = focused_loop(st)?;
+            Some(format!("{} is printing: a moment", c.name))
         }
         (CLIP_CARD, EventKind::Toggle(0)) if focused_audio(st).is_some() => {
             let (_, _, c) = focused_audio(st)?;
@@ -5614,14 +5825,102 @@ pub fn card_buttons(st: &TimeState) -> Vec<OptionButton> {
     if let Some(b) = from_length_button(st) {
         return vec![b];
     }
-    // A loop cell's foot is its two lines alone (5d.4c, board 5b): its
-    // settings are its loop's, with no state of the clip's to keep.
+    // A loop cell's foot is its two lines (5d.4c, board 5b) and Print
+    // (5e, board 7): its settings are its loop's, with no state of the
+    // clip's to keep.
     if focused_loop(st).is_some() {
-        return Vec::new();
+        return print_button(st).into_iter().collect();
     }
     let mut reload = OptionButton::new("Reload", st.saved.contains(&(track, slot)));
     reload.waiting = st.reload_waiting((track, slot));
     vec![OptionButton::new("Save state", true), reload]
+}
+
+/// The loop a loop cell's Print is rendering is the focused cell's: how
+/// far it has got, 0 to 1 (audio tracks 5e).
+fn focused_printing(st: &TimeState) -> Option<f32> {
+    let (_, _, c, _) = focused_loop(st)?;
+    let id = c.loop_id?.0;
+    st.loops.printing.filter(|p| p.0 == id).map(|p| p.1)
+}
+
+/// A loop cell's Print to a take clip (audio tracks 5e, board 7), at the
+/// foot of its card: or, while it prints, how far it has got, a line
+/// filling along it.
+fn print_button(st: &TimeState) -> Option<OptionButton> {
+    focused_loop(st)?;
+    Some(match focused_printing(st) {
+        Some(p) => OptionButton {
+            progress: Some(p),
+            ..OptionButton::new(&format!("Printing: {} %", (p * 100.0).floor() as u32), true)
+        },
+        None => OptionButton::new(PRINT_BUTTON, true),
+    })
+}
+
+/// A loop cell's Print button's label (board 7).
+pub const PRINT_BUTTON: &str = "Print to a take clip";
+
+/// The rows other than `cell` whose cells name loop `id`, by their
+/// scene's name (else "row 4"): they play the loop on after a Print.
+pub fn others_naming(st: &TimeState, id: mpfree_seq::LoopId, cell: (usize, usize)) -> Vec<String> {
+    let mut out = Vec::new();
+    for (t, track) in st.tracks.iter().enumerate() {
+        for (row, c) in track.slots.iter().enumerate() {
+            let Some(c) = c else { continue };
+            if (t, row) == cell || c.loop_id != Some(id) {
+                continue;
+            }
+            let name = st
+                .scenes
+                .get(row)
+                .map(|n| n.trim())
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| format!("row {}", row + 1), str::to_string);
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// "Verse", "Verse and Outro", "Verse, Bridge and Outro".
+pub fn names_and(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => a.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The line under a loop cell's Print (board 7): what it prints, and
+/// what else plays the loop ("Its 3 layers as heard, before the track's
+/// effects. Verse and Outro still play the loop."), or that its slot is
+/// freed. Empty off a loop cell.
+pub fn print_under(st: &TimeState) -> String {
+    let Some((track, slot, c, f)) = focused_loop(st) else {
+        return String::new();
+    };
+    let Some(id) = c.loop_id else {
+        return String::new();
+    };
+    let layers = match f.layers {
+        0 | 1 => "Its layer".to_string(),
+        n => format!("Its {n} layers"),
+    };
+    let others = others_naming(st, id, (track, slot));
+    let after = match others.len() {
+        0 => "The loop's slot is freed.".to_string(),
+        1 => format!("{} still plays the loop.", others[0]),
+        _ => format!("{} still play the loop.", names_and(&others)),
+    };
+    // A sentence of its own: "Row 3 still plays the loop."
+    let mut chars = after.chars();
+    let after = chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect());
+    format!("{layers} as heard, before the track's effects. {after}")
 }
 
 /// The card's rows for a clip `length` ticks long (its own ticks) with
@@ -7009,7 +7308,8 @@ pub fn loop_label(range: Option<(Tick, Tick)>, meter: Meter) -> String {
     }
 }
 
-pub(crate) fn bar_beat(tick: Tick, meter: Meter) -> String {
+/// Song tick `tick` as its bar and beat, "17.1".
+pub fn bar_beat(tick: Tick, meter: Meter) -> String {
     let p = meter.position(tick);
     format!("{}.{}", p.bar, p.beat)
 }
@@ -7696,6 +7996,33 @@ fn audio_cell(
                 }
             }
         }
+    }
+    // A printed loop coming back for UNDO (5e, board 7): "loading", a
+    // line filling along its foot to say how far, while the take clip
+    // plays on. (Board 7's "loading 40 %" is wider than a cell's 72 px.)
+    if let Some((_, p)) = st.loops.coming_back.filter(|b| b.0 == (track, slot)) {
+        cell.foot = "loading".to_string();
+        cell.alert = CellAlert::Info;
+        cell.copy = Some(p);
+        cell.word_plays = cell.state == CellState::Playing;
+    }
+    // Its Overdub (6.2, board 7): "loading" in the accent while its
+    // pass goes into the looper, then "loop at 17.1" in amber, its next
+    // pass start, as a launch that waits says "waits 18.1".
+    match overdub_of(st, track, slot) {
+        Some(Ok(p)) => {
+            cell.foot = "loading".to_string();
+            cell.alert = CellAlert::Info;
+            cell.copy = Some(p);
+            cell.word_plays = cell.state == CellState::Playing;
+        }
+        Some(Err(at)) => {
+            cell.foot = format!("loop at {}", bar_beat(at, t.meter));
+            cell.alert = CellAlert::Warn;
+            cell.copy = None;
+            cell.word_plays = cell.state == CellState::Playing;
+        }
+        None => {}
     }
     cell
 }
@@ -10936,11 +11263,17 @@ impl TimePage {
         }
         let buttons = card_buttons(st);
         let note = card_note(st);
+        let under = print_under(st);
         let focus = st.focus();
         let refocus = focus != self.card_focus;
         self.card_focus = focus;
         if ui.get::<OptionList>(CLIP_CARD).is_some_and(|l| {
-            refocus || l.rows != rows || l.tabs != tabs || l.buttons != buttons || l.note != note
+            refocus
+                || l.rows != rows
+                || l.tabs != tabs
+                || l.buttons != buttons
+                || l.note != note
+                || l.under != under
         }) {
             if let Some(l) = ui.get_mut::<OptionList>(CLIP_CARD) {
                 // Another clip: its card starts at the top.
@@ -10951,6 +11284,7 @@ impl TimePage {
                 l.tabs = tabs.clone();
                 l.buttons = buttons;
                 l.note = note;
+                l.under = under;
             }
         }
         // The Make a phrase sheet, while it shows.
@@ -14403,7 +14737,11 @@ mod tests {
             ]
         );
         assert_eq!(clip_card_row_hint(&st, LOOP_TEMPO), LOOP_CARD_HINT);
-        assert!(card_buttons(&st).is_empty(), "its foot has no buttons");
+        assert_eq!(
+            card_buttons(&st),
+            vec![OptionButton::new(PRINT_BUTTON, true)],
+            "its foot's one button is Print (5e)"
+        );
         let step = |st: &TimeState, index, delta, shift| card_action(st, index, delta, shift);
         let set = |set| Ok(TimeAction::LoopCard { id: 70, set });
         // Length: its loop's bars, with why.
@@ -14538,6 +14876,94 @@ mod tests {
         // A free loop goes by its free clock's tempo.
         st.loops.loops[3].tempo.free = Some(120.0);
         assert_eq!(foot(&st).1, "its free clock's tempo");
+    }
+
+    /// Audio tracks 5e (board 7): a loop cell's card's Print. Its button
+    /// at the foot asks for the Print of its cell; the line under it says
+    /// what it prints and what else plays the loop, by scene name (else
+    /// the row), or that its slot is freed. While it prints, the button
+    /// says how far it has got, a line filling, and a tap says to wait.
+    /// UNDO bringing the loop back: the cell says "loading", a line
+    /// filling along its foot, while its take clip plays on.
+    #[test]
+    fn a_loop_cells_card_prints_it_to_a_take_clip() {
+        let mut st = state();
+        st.tracks[2].audio = true;
+        {
+            let c = st.tracks[2].slots[0].as_mut().unwrap();
+            c.loop_id = Some(mpfree_seq::LoopId(70));
+            c.notes = 0;
+        }
+        st.loops.ids[3] = 70;
+        st.loops.loops[3].layers = 3;
+        let name = st.clip(2, 0).unwrap().name.clone();
+        let print = ev(CLIP_CARD, EventKind::Toggle(0));
+        assert_eq!(
+            action(&print, &st),
+            Some(TimeAction::PrintLoop { track: 2, slot: 0 })
+        );
+        assert_eq!(why_not(&print, &st), None);
+        assert_eq!(
+            print_under(&st),
+            "Its 3 layers as heard, before the track's effects. The loop's slot is freed."
+        );
+        // Other rows naming it: by their scene's name, else the row.
+        let mut other = st.tracks[2].slots[0].clone();
+        other.as_mut().unwrap().name = "Again".into();
+        while st.tracks[2].slots.len() < 4 {
+            st.tracks[2].slots.push(None);
+        }
+        st.tracks[2].slots[3] = other.clone();
+        st.scenes = vec!["".into(), "".into(), "".into(), "Outro".into()];
+        assert_eq!(
+            print_under(&st),
+            "Its 3 layers as heard, before the track's effects. Outro still plays the loop."
+        );
+        st.tracks[2].slots[2] = other;
+        assert_eq!(
+            print_under(&st),
+            "Its 3 layers as heard, before the track's effects. Row 3 and Outro still play the loop."
+        );
+        st.loops.loops[3].layers = 1;
+        assert!(print_under(&st).starts_with("Its layer as heard"));
+        // While it prints.
+        st.loops.printing = Some((70, 0.4));
+        let b = &card_buttons(&st)[0];
+        assert_eq!(
+            (b.label.as_str(), b.progress),
+            ("Printing: 40 %", Some(0.4))
+        );
+        assert_eq!(action(&print, &st), None);
+        assert_eq!(
+            why_not(&print, &st),
+            Some(format!("{name} is printing: a moment"))
+        );
+        // Another loop printing: this one's button as it was.
+        st.loops.printing = Some((71, 0.4));
+        assert_eq!(card_buttons(&st)[0].label, PRINT_BUTTON);
+        // Off a loop cell: no line.
+        st.loops.ids[3] = 0;
+        assert_eq!(print_under(&st), "");
+        // A printed loop coming back for UNDO into its take clip's cell.
+        let mut st = state();
+        st.armed = None;
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 4.0,
+            wave: [9; crate::widgets::CELL_WAVE],
+            ..AudioCellInfo::default()
+        });
+        assert_eq!(cell_of(&st, 2, 0).foot, "");
+        st.loops.coming_back = Some(((2, 0), 0.4));
+        let c = cell_of(&st, 2, 0);
+        assert_eq!(
+            (c.foot.as_str(), c.alert, c.copy),
+            ("loading", CellAlert::Info, Some(0.4))
+        );
+        st.loops.coming_back = Some(((2, 1), 0.4));
+        assert_eq!(cell_of(&st, 2, 0).foot, "");
     }
 
     /// Audio tracks 5d.4d: a loop's cell on keep pitch whose launch waits
@@ -15280,6 +15706,116 @@ mod tests {
             });
         });
         assert_eq!(why(&st), "A: Its original recording isn't here");
+    }
+
+    /// Board 7 (phase 6.2): an audio clip's tools' third button, Overdub,
+    /// says the loop memory one pass takes and what is free, and asks for
+    /// it; it is faint, a tap saying why, when it can't; while it loads
+    /// it counts up and the cell says "loading", then "Ready: a loop
+    /// at 17.1" and the cell "loop at 17.1", and a tap calls it off.
+    #[test]
+    fn an_audio_clips_tools_overdub_it_into_a_loop() {
+        use mpfree_seq::FollowTempo as F;
+        let mut st = state();
+        st.armed = None;
+        st.tracks[2].audio = true;
+        st.tracks[2].slots[0].as_mut().unwrap().audio = Some(AudioCellInfo {
+            bpm: 120.0,
+            gain: 1.0,
+            secs: 4.0,
+            tempo: (F::Stretch, false),
+            tempos: vec![120.0],
+            loop_bytes: 41_000_000,
+            ..AudioCellInfo::default()
+        });
+        st.audio_focus = Some(2);
+        st.loops.slot_free = true;
+        st.loops.free_bytes = 120_000_000;
+        let third = |st: &TimeState| clip_tools(st, 2, 0).unwrap().tools[2].clone();
+        let t = third(&st);
+        assert_eq!(
+            (t.name.as_str(), t.line.as_str(), t.ok, t.progress),
+            (
+                "Overdub",
+                "Turns it into a loop at its next pass, to record layers over. Needs 41 MB of loop memory; 120 MB free",
+                true,
+                None
+            )
+        );
+        let tap = Ok(TimeAction::AudioClip {
+            track: 2,
+            slot: 0,
+            row: AUDIO_TOOLS as u8,
+            set: AudioSet::Overdub,
+        });
+        assert_eq!(tool_action(&st, 2), tap);
+        // Why it can't: faint, with its line, and the tap's hint.
+        let why = |st: &TimeState| {
+            let t = third(st);
+            assert!(!t.ok);
+            (t.line, tool_action(st, 2).unwrap_err())
+        };
+        st.loops.free_bytes = 12_000_000;
+        assert_eq!(
+            why(&st),
+            (
+                "Needs 41 MB of loop memory; 12 MB free".to_string(),
+                "Overdub: A needs 41 MB of loop memory and 12 MB is free \u{b7} clear a loop to make room (Looper tab)".to_string()
+            )
+        );
+        st.loops.slot_free = false;
+        assert_eq!(
+            why(&st),
+            (
+                "All 8 loops are in use".to_string(),
+                "Overdub: all 8 loops are in use \u{b7} clear a loop first (Looper tab)"
+                    .to_string()
+            )
+        );
+        st.loops.slot_free = true;
+        st.loops.free_bytes = 120_000_000;
+        st.tracks[2].slots[0].as_mut().unwrap().settings.once = true;
+        assert_eq!(
+            why(&st).1,
+            "Overdub: A plays once: set its Mode to Restart first"
+        );
+        st.tracks[2].slots[0].as_mut().unwrap().settings.once = false;
+        st.loops.printing = Some((1, 0.4));
+        assert_eq!(
+            why(&st).1,
+            "Overdub: another clip is being rendered or loaded"
+        );
+        st.loops.printing = None;
+        // Loading: its button counts up, its cell says so, and a tap calls
+        // it off (the app's to say).
+        assert_eq!(cell_of(&st, 2, 0).foot, "");
+        st.loops.overdub = Some(((2, 0), Ok(0.4)));
+        let t = third(&st);
+        assert_eq!(
+            (t.line.as_str(), t.ok, t.progress),
+            ("Loading into the looper: 40 %", true, Some(0.4))
+        );
+        let c = cell_of(&st, 2, 0);
+        assert_eq!(
+            (c.foot.as_str(), c.alert, c.copy),
+            ("loading", CellAlert::Info, Some(0.4))
+        );
+        assert_eq!(tool_action(&st, 2), tap);
+        // In: it waits for the clip's next pass start, bar 17.
+        st.loops.overdub = Some(((2, 0), Err(16 * BAR)));
+        assert_eq!(third(&st).line, "Ready: a loop at 17.1");
+        let c = cell_of(&st, 2, 0);
+        assert_eq!(
+            (c.foot.as_str(), c.alert),
+            ("loop at 17.1", CellAlert::Warn)
+        );
+        // Another cell's Overdub: one at a time, this cell as it was.
+        st.loops.overdub = Some(((2, 1), Ok(0.4)));
+        assert_eq!(cell_of(&st, 2, 0).foot, "");
+        assert_eq!(
+            why(&st).1,
+            "Overdub: another clip is being rendered or loaded"
+        );
     }
 
     /// Board 1b (phase 6.1.3): the Edit card's Consolidate says what it
@@ -17361,9 +17897,10 @@ mod tests {
         );
         let open = ui.get::<ClipGrid>(CLIPS).unwrap().tools.clone().unwrap();
         assert_eq!(open.title, "A \u{b7} TOOLS");
-        assert_eq!(open.tools.len(), 2);
+        assert_eq!(open.tools.len(), 3);
         assert_eq!(open.tools[0].name, "Consolidate");
         assert_eq!(open.tools[1].name, "Commit stretch");
+        assert_eq!(open.tools[2].name, "Overdub");
         assert!(open.tools[0].ok);
         assert_eq!(open.tools[0].line, words(&st).0);
         // Over the grid they take its touches: a tool, or one off them.
@@ -17383,7 +17920,7 @@ mod tests {
                 Some(EventKind::Toggle(TOOLS_CLOSE))
             );
             let ids: Vec<&str> = g.targets(r).iter().map(|t| t.id).collect();
-            assert_eq!(ids, ["tool", "tool", "tools-close"]);
+            assert_eq!(ids, ["tool", "tool", "tool", "tools-close"]);
         }
         // Its tap asks for it; one that can't run says why.
         let tap = ev(CLIPS, EventKind::Toggle(TOOLS_TAP));

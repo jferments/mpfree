@@ -3455,3 +3455,17 @@ fn the_log_says_what_the_beat_played_into_a_loop_said() {
         "3 bars at 100.00 BPM, from the beat you played"
     );
 }
+
+/// One Print at a time (phase 5e): while a Print's pass is still going
+/// into its cell (its render done, the audio tracks bringing it in),
+/// another cell's Print is refused, and allowed again once it is in.
+#[test]
+fn a_print_whose_pass_is_going_in_keeps_another_out() {
+    let mut h = LoopHost::new(44_100, 8);
+    h.print_bringing(Some(7));
+    let e = h.print_cell(0, (8, 0)).unwrap_err();
+    assert!(e.contains("Another Print is under way"), "{e}");
+    h.print_bringing(None);
+    let e = h.print_cell(0, (8, 0)).unwrap_err();
+    assert!(!e.contains("Another Print"), "{e}");
+}

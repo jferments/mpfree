@@ -213,6 +213,10 @@ pub enum RenderOutcome {
         rec: RecordingId,
         song: bool,
     },
+    /// A looping clip's steady pass played (audio tracks 6.2, Overdub):
+    /// `frames` frames, interleaved stereo, for [`AudioHost::take_pass`].
+    /// No recording was made.
+    Pass { frames: usize },
     /// What it read changed under it, as said: nothing committed; its file
     /// is kept, a recording no lane plays (in Recordings from the next
     /// start).
@@ -337,6 +341,30 @@ pub struct Consolidate {
     pub song: bool,
     /// Regions read at another tempo than their own, fitted to it.
     pub fitted: usize,
+    /// A looping clip's steady pass, for Overdub (audio tracks 6.2,
+    /// [`AudioHost::overdub_pass`]): no recording is made.
+    pub(crate) pass: Option<Pass>,
+}
+
+impl Consolidate {
+    /// A steady pass's frames, for Overdub (6.2): one pass, without its
+    /// ring. None for any other run.
+    pub fn pass_frames(&self) -> Option<usize> {
+        self.pass.map(|p| p.frames)
+    }
+}
+
+/// A looping clip's steady pass (audio tracks 6.2, Overdub): one pass as
+/// it plays after the first, its first region opening and its last
+/// closing with the clip's own seam ([`crate::clips::seam`]), what the
+/// pass before plays past its end ([`Pass::ring`] frames) laid onto its
+/// start, at the clip's gain. The render is its `frames`, then the ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pass {
+    pub seam: crate::Join,
+    pub frames: usize,
+    pub ring: usize,
+    pub gain: f32,
 }
 
 /// A region's stretch to commit (phase 6.1.4, Commit stretch): what
@@ -434,6 +462,14 @@ impl What {
         }
     }
 
+    /// A steady pass's shape, for Overdub (6.2).
+    fn pass(&self) -> Option<Pass> {
+        match self {
+            What::Run(r) => r.pass,
+            _ => None,
+        }
+    }
+
     fn channels(&self) -> usize {
         match self {
             What::Take(t) => t.channels,
@@ -477,6 +513,8 @@ pub(super) enum Rendering {
 pub(super) struct RenderSide {
     pub(super) state: Option<Rendering>,
     pub(super) outcome: Option<RenderOutcome>,
+    /// A steady pass played for Overdub (6.2), until it is taken.
+    pub(super) pass: Option<Vec<f32>>,
     /// How far its job has got, 0 to 1, as f32 bits.
     pub(super) progress: Arc<AtomicU32>,
     /// Each engine track's lasting number in the project (0: none), for
@@ -489,6 +527,7 @@ impl RenderSide {
         RenderSide {
             state: None,
             outcome: None,
+            pass: None,
             progress: Arc::new(AtomicU32::new(0)),
             ids: [0; MAX_TRACKS],
         }
@@ -542,6 +581,9 @@ impl AudioHost {
     fn start_render(&mut self, desc: RenderDesc, what: What, n: usize, at: u64) {
         let rec = self.tracks.fresh_rec();
         self.render.outcome = None;
+        if let Some(a) = self.render.pass.take() {
+            self.leave(Leftovers::audio(a));
+        }
         self.render.progress.store(0, Ordering::Relaxed);
         self.send(ToWorker::RenderBuffer {
             n,
@@ -760,6 +802,76 @@ impl AudioHost {
         self.run_job(track, regions, (0, length), RunAt::Clip { bpm, ring }, read)
     }
 
+    /// An audio clip's steady pass, for Overdub (audio tracks 6.2): its
+    /// regions (on its ticks, `0..length`) as the clip plays them on each
+    /// pass after its first, at its own tempo `bpm` (regions made at
+    /// another fitted to it, on Repitch, as Consolidate does), its seam
+    /// as the player joins one pass to the next ([`crate::clips::seam`]),
+    /// and at its gain `gain`. Rendered as a run is
+    /// ([`AudioHost::consolidate`]); no recording is made: once played,
+    /// [`RenderOutcome::Pass`] says so and [`AudioHost::take_pass`] hands
+    /// over its audio, interleaved stereo. `clip` and `rev` name the clip
+    /// and its revision. Allocates: for the screen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn overdub_pass(
+        &self,
+        track: usize,
+        clip_regions: &[ClipRegion],
+        length: Tick,
+        bpm: f64,
+        gain: f32,
+        clip: u32,
+        rev: u64,
+    ) -> Result<(Box<Consolidate>, RenderDesc), RunRefused> {
+        let (mut job, mut desc) =
+            self.consolidate_clip(track, clip_regions, length, bpm, 0, clip, rev)?;
+        let rate = self.tracks.rate();
+        let (a, b) = (job.regions[job.regions.len() - 1], job.regions[0]);
+        let placed = |r: &Region| r.frames_to(&job.map, r.start as f64, r.end as f64, rate);
+        let a_frames = self.tracks.take(a.take).map(|t| t.frames);
+        let seam = crate::clips::seam(
+            &a,
+            placed(&a),
+            a.end == length,
+            &b,
+            placed(&b),
+            b.start == 0,
+            a_frames,
+            rate,
+        );
+        let frames = job
+            .made
+            .frames_to(&job.map, 0.0, length as f64, rate)
+            .max(0) as usize;
+        let ring = if seam == crate::Join::Straight {
+            0
+        } else {
+            crate::FADE
+        };
+        job.frames = frames + ring;
+        job.channels = 2;
+        job.pass = Some(Pass {
+            seam,
+            frames,
+            ring,
+            gain,
+        });
+        desc.tail = ring as u64;
+        Ok((job, desc))
+    }
+
+    /// A run's job and description that won't start (its caller found
+    /// it can't): they go to the worker to be freed. Does not allocate.
+    pub fn drop_run(&self, job: Box<Consolidate>, desc: RenderDesc) {
+        self.leave(Leftovers::of(desc, What::Run(job)));
+    }
+
+    /// The audio of the steady pass played last ([`RenderOutcome::Pass`]),
+    /// once: taken by the asking. Moves it out; does not allocate.
+    pub fn take_pass(&mut self) -> Option<Vec<f32>> {
+        self.render.pass.take()
+    }
+
     /// A run's job and description.
     fn run_job(
         &self,
@@ -871,6 +983,7 @@ impl AudioHost {
             channels,
             song,
             fitted,
+            pass: None,
         };
         Ok((Box::new(job), desc))
     }
@@ -1143,6 +1256,8 @@ impl AudioHost {
     pub fn render_progress(&self) -> Option<f32> {
         let reads = |what: &What| match what {
             What::Take(_) => 0.1,
+            // A steady pass (Overdub) is all reading.
+            What::Run(r) if r.pass.is_some() => 1.0,
             What::Run(_) => 0.6,
             What::Stretch(_) => 0.05,
         };
@@ -1277,8 +1392,9 @@ impl AudioHost {
                         // a few times over.
                         let to = (frame + budget / RUN_SLOWER).min(total);
                         let dst = &mut audio[2 * frame..2 * to];
+                        let seam = run.pass.map(|p| p.seam);
                         self.tracks
-                            .render_run(&run.regions, &run.map, frame as u64, dst);
+                            .render_run(&run.regions, &run.map, frame as u64, dst, seam);
                         Some(to - frame)
                     }
                     What::Stretch(c) => crate::copying::read_source(
@@ -1293,6 +1409,15 @@ impl AudioHost {
                     .map(|done| done - frame),
                 };
                 match read {
+                    Some(n) if frame + n >= total && what.pass().is_some() => {
+                        // A steady pass (Overdub): the ring onto its start,
+                        // at the clip's gain; no recording.
+                        let p = what.pass().expect("checked");
+                        fold_pass(&mut audio, &p);
+                        self.render.pass = Some(audio);
+                        self.render.outcome = Some(RenderOutcome::Pass { frames: p.frames });
+                        self.leave(Leftovers::of(desc, what));
+                    }
                     Some(n) if frame + n >= total => {
                         let ch = what.channels();
                         if let What::Run(_) = what {
@@ -1814,5 +1939,22 @@ impl sched::Work for RenderWork {
 
     fn refused(self: Box<Self>, _why: String) {
         self.gone(RenderOutcome::Failed(RenderFailure::NoMemory));
+    }
+}
+
+/// A steady pass as played ([`Pass`]): its frames, then what the pass
+/// before plays past its end, laid onto its start; at the clip's gain,
+/// the ring cut off. In place; does not allocate.
+fn fold_pass(audio: &mut Vec<f32>, p: &Pass) {
+    let n = 2 * p.frames;
+    for i in 0..(2 * p.ring).min(audio.len().saturating_sub(n)) {
+        let tail = audio[n + i];
+        audio[i] += tail;
+    }
+    audio.truncate(n);
+    if p.gain != 1.0 {
+        for v in audio.iter_mut() {
+            *v *= p.gain;
+        }
     }
 }

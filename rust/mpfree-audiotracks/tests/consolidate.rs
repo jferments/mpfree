@@ -471,3 +471,103 @@ fn a_run_that_cant_be_one_is_refused_in_words() {
         "a region on Stretch was made at another tempo: commit its stretch first"
     );
 }
+
+/// Overdub's pass (audio tracks 6.2): a take clip's steady pass, as the
+/// player plays it on every pass after its first, is what
+/// `AudioHost::overdub_pass` renders, at the clip's gain: sample for
+/// sample (within a rounding) for a clip of 16 slices of two takes
+/// (joined to the next pass with a ramp), one region whose recording
+/// runs on past the pass (its ring laid onto the next pass's start,
+/// ramped), and one whose recording ends right at the pass end (straight
+/// on). No recording is made.
+#[test]
+fn an_overdub_pass_is_what_a_take_clip_plays_on_each_pass_after_its_first() {
+    let takes = vec![
+        tone(0, 441.0, 0.5, 240.0, 5 * BAR_F),
+        tone(1, 330.0, 0.4, 240.0, 5 * BAR_F),
+        tone(2, 523.0, 0.6, 240.0, 2 * BAR_F),
+    ];
+    let mut r = Rig::new("pass", takes, vec![]);
+    let step = BAR / 4;
+    let slices: Vec<ClipRegion> = (0..16)
+        .map(|i| ClipRegion {
+            start: i * step,
+            end: (i + 1) * step,
+            rec: rec((i % 2) as u16),
+            src: i * BAR_F as i64 / 4 + if i % 2 == 1 { 333 } else { 0 },
+            phase: 0.0,
+            gain: 0.5 + 0.03 * i as f32,
+            fade_in: 0,
+            fade_out: 0,
+            into: 0,
+            left: 0,
+            follow: FollowTempo::Off,
+            keep_pitch: false,
+            bpm: 0.0,
+            reverse: false,
+        })
+        .collect();
+    let one = |take: u16, len: i64, gain: f32, fade_in: u32| ClipRegion {
+        start: 0,
+        end: len,
+        rec: rec(take),
+        src: 0,
+        gain,
+        fade_in,
+        ..slices[0]
+    };
+    let cases = [
+        ("16 slices", slices.clone(), 4 * BAR, 0.8f32, 0usize),
+        (
+            "rings on",
+            vec![one(0, 2 * BAR, 0.7, 300)],
+            2 * BAR,
+            1.0,
+            FADE,
+        ),
+        ("ends there", vec![one(2, 2 * BAR, 1.0, 0)], 2 * BAR, 0.5, 0),
+    ];
+    for (k, (name, regions, len, gain, ring)) in cases.into_iter().enumerate() {
+        let frames = len as usize * BAR_F / BAR as usize;
+        let play = ClipPlay {
+            regions: Box::leak(regions.clone().into_boxed_slice()),
+            origin: 0.0,
+            len,
+            last_frame: 5 * BAR_F as i64,
+            gain,
+            clip: 7,
+            stamp: k as u64 + 1,
+        };
+        let heard = r.play_clip(play, 4 * frames);
+        let (job, desc) =
+            r.h.overdub_pass(0, &regions, len, 240.0, gain, 7, 42)
+                .unwrap();
+        let ring = if name == "16 slices" { FADE } else { ring };
+        assert_eq!(job.frames, frames + ring, "{name}: its pass, then its ring");
+        assert!(r.h.consolidate(job, desc, 0).is_ok(), "{name}");
+        let (mut got, mut last) = (None, 0.0f32);
+        r.until(|r| {
+            if let Some(p) = r.h.render_progress() {
+                assert!(p >= last, "{name}: progress {p} after {last}");
+                last = p;
+            }
+            got = r.h.render_outcome();
+            got.is_some()
+        });
+        assert_eq!(got, Some(RenderOutcome::Pass { frames }), "{name}");
+        let pass = r.h.take_pass().expect("its audio");
+        assert_eq!(pass.len(), 2 * frames, "{name}: stereo, one pass");
+        assert!(r.h.take_pass().is_none(), "taken once");
+        let left: Vec<f32> = pass.iter().step_by(2).copied().collect();
+        for p in 1..4 {
+            let (d, at) = worst(&heard[p * frames..(p + 1) * frames], &left);
+            assert!(d < 1e-5, "{name}, pass {}: {d} at frame {at}", p + 1);
+        }
+        assert!(left.iter().any(|v| v.abs() > 0.1), "{name}: it sounds");
+        r.period();
+        assert!(
+            r.h.tracks.regions(0).is_empty(),
+            "{name}: the song isn't touched"
+        );
+    }
+}

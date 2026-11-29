@@ -490,6 +490,28 @@ impl Desk<'_> {
                     fx.extend(loop_card(looper, id, set));
                     return None;
                 }
+                // A loop cell's Print to a take clip (phase 5e, board 7).
+                if let mpfree_time_ui::TimeAction::PrintLoop { track, slot } = a {
+                    let line = crate::loop_print::press(out, time, tracks, looper, track, slot);
+                    fx.push(app::Effect::Tell(line));
+                    return None;
+                }
+                // A take clip's Tools' Overdub (phase 6.2, board 7), or a
+                // tap again calling it off.
+                if let mpfree_time_ui::TimeAction::AudioClip {
+                    track,
+                    slot,
+                    set: mpfree_time_ui::view::AudioSet::Overdub,
+                    ..
+                } = a
+                {
+                    let has_input = tracks.loop_input(track, mix).is_some();
+                    let line = crate::loop_overdub::press(
+                        out, time, tracks, looper, track, slot, has_input,
+                    );
+                    fx.push(app::Effect::Tell(line));
+                    return None;
+                }
                 // SHIFT + an audio track's loop cell dropped on another
                 // audio track: a new loop, a copy of its audio (phase 4b).
                 if let mpfree_time_ui::TimeAction::DropClip {
@@ -873,6 +895,7 @@ impl Desk<'_> {
             | gui::FromUi::CardUse
             | gui::FromUi::StorageAsk
             | gui::FromUi::AudioSavedInto(_)
+            | gui::FromUi::LayerDir(_)
             | gui::FromUi::TrackInstrument(_)
             // A MIDI file's notes go on the pads the instruments play them on.
             | gui::FromUi::MidiFile(_)

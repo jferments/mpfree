@@ -135,6 +135,22 @@ pub struct ClipMade {
     pub committed: bool,
 }
 
+/// A take clip's Overdub starting (phase 6.2, board 7), for the loop
+/// host: one pass of it, `frames` long and `ticks` long at its own tempo
+/// `bpm` (as it plays at the tempo now when its regions are Off), how its
+/// loop will follow the tempo, its name, and its audio as it is rendered
+/// from. Its pass comes with [`TrackHost::take_overdub_pass`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverdubPass {
+    pub frames: usize,
+    pub ticks: Tick,
+    pub bpm: f64,
+    pub follow: mpfree_seq::FollowTempo,
+    pub keep_pitch: bool,
+    pub name: String,
+    pub was: mpfree_seq::AudioClip,
+}
+
 /// Put in a cell under way ([`TrackHost::bring_to_cell`]): the sound
 /// copying in as a take of its own, for a clip in project track `track`.
 struct CellSound {
@@ -486,11 +502,26 @@ fn plays_in<'r>(p: &AudioPlays, room: &'r mut [ClipRegion; MAX_CLIP_REGIONS]) ->
     }
 }
 
-/// What a track plays as the loops see it (phase 4b): a loop as it is,
-/// anything else as nothing (the loop player only tells a loop from what
-/// isn't one), so no regions are copied.
+/// What a track plays as the loops see it (phase 4b): a loop as it is, a
+/// take clip by its id alone (its own loop crosses with it at equal gain,
+/// audio tracks 5e), anything else as nothing, so no regions are copied.
 fn loop_plays(p: &AudioPlays) -> Plays<'static> {
     match *p {
+        AudioPlays::Clip {
+            origin,
+            len,
+            clip,
+            stamp,
+            ..
+        } => Plays::Clip(ClipPlay {
+            regions: &[],
+            origin,
+            len,
+            last_frame: 0,
+            gain: 1.0,
+            clip: clip.0,
+            stamp,
+        }),
         AudioPlays::Loop {
             id,
             origin,
@@ -623,6 +654,9 @@ pub struct TrackHost {
     /// A clip consolidated, until the app puts it in its cell
     /// ([`TrackHost::take_clip_made`]).
     clip_made: Option<ClipMade>,
+    /// A take clip's Overdub pass rendering (phase 6.2): its clip's lasting
+    /// id and name ([`TrackHost::take_overdub_pass`]).
+    overdub_run: Option<(u32, String)>,
     /// What the open couldn't put back, for the screen
     /// ([`TrackHost::take_left_out`]).
     left_out: Option<String>,
@@ -669,6 +703,8 @@ pub struct TrackHost {
     waits_looked: u32,
     /// Put in a cell, the sound copying in.
     cell_sound: Option<CellSound>,
+    /// A loop's Print (phase 5e), its recording copying in: its frames.
+    print_sound: Option<usize>,
     /// The frame the last period ended on, for a ringing clip's playhead.
     frame_now: u64,
     /// The frames of the last period, for the player's end when it is
@@ -743,6 +779,7 @@ impl TrackHost {
             pending: None,
             note: None,
             consolidating: None,
+            overdub_run: None,
             shown_pct: 0,
             clip_made: None,
             left_out: None,
@@ -764,6 +801,7 @@ impl TrackHost {
             copy_waits: Vec::new(),
             waits_looked: 0,
             cell_sound: None,
+            print_sound: None,
             frame_now: 0,
             period_frames: 0,
             opened: Vec::new(),
@@ -2314,6 +2352,7 @@ impl TrackHost {
         }
         self.clearing = true;
         self.cell_sound = None;
+        self.print_sound = None;
         self.tend_open();
     }
 
@@ -2463,6 +2502,8 @@ impl TrackHost {
             }
             RenderOutcome::Cancelled => format!("{who}: consolidating stopped"),
             RenderOutcome::Committed { .. } => return None,
+            // An Overdub's pass is the loop host's (6.2), never a run's.
+            RenderOutcome::Pass { .. } => return None,
         };
         Some(line)
     }
@@ -2555,6 +2596,135 @@ impl TrackHost {
         self.shown_pct = 0;
         self.changed = true;
         Ok(line)
+    }
+
+    /// An audio clip's Tools' Overdub (phase 6.2, board 7): one pass of
+    /// clip `slot` of project track `track` in `project`, as it plays on
+    /// every pass after its first, starts rendering on the worker, a
+    /// moment: at its own tempo when its regions follow the tempo (those
+    /// made at another fitted to it), else as it plays at `bpm`, the tempo
+    /// now; its gains, fades, slip, reverse, joins and its seam into the
+    /// next pass as the player plays them, at the clip's gain. No
+    /// recording is made: [`TrackHost::take_overdub_pass`] hands over the
+    /// pass once it is played. `room` says whether the loop host has room
+    /// for a pass of so many frames, before anything starts. What the
+    /// loop host needs, or why not, in the board's words. Allocates: for
+    /// the screen.
+    pub fn overdub_clip(
+        &mut self,
+        project: &mpfree_seq::Project,
+        track: usize,
+        slot: usize,
+        bpm: f64,
+        room: impl FnOnce(usize) -> Result<(), String>,
+    ) -> Result<OverdubPass, String> {
+        let t = project.tracks.get(track).ok_or("that track is gone")?;
+        let c = project
+            .clip(track, slot)
+            .filter(|c| c.audio.is_some())
+            .ok_or("that cell holds no take clip")?;
+        let a = c.audio.as_ref().ok_or("that cell holds no take clip")?;
+        let name = c.name.clone();
+        if self.host.rendering() {
+            return Err("another clip is being rendered or loaded".into());
+        }
+        let engine = self
+            .slots
+            .slot_of(t.id)
+            .ok_or_else(|| format!("{name}'s track isn't ready yet"))?;
+        let regions: Vec<ClipRegion> = a.regions.iter().map(clip_region_in).collect();
+        let follows = a
+            .regions
+            .iter()
+            .any(|r| r.follow != mpfree_seq::FollowTempo::Off);
+        let at = if follows { a.bpm } else { bpm };
+        let mut h = Fnv::new();
+        for r in &a.regions {
+            h.add(r.start as u64);
+            h.add(r.end as u64);
+            h.add(r.rec.0 as u64);
+            h.add((r.rec.0 >> 64) as u64);
+            h.add(r.src as u64);
+        }
+        let (job, desc) = self
+            .host
+            .overdub_pass(engine, &regions, c.length, at, a.gain, c.id.0, h.0)
+            .map_err(|why| why.words().to_string())?;
+        let frames = job.pass_frames().unwrap_or(0);
+        let (follow, keep_pitch) = (follow_out(job.made.follow), job.made.keep_pitch);
+        if let Err(why) = room(frames) {
+            self.host.drop_run(job, desc);
+            return Err(why);
+        }
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.host
+            .consolidate(job, desc, secs)
+            .map_err(refused_words)?;
+        self.overdub_run = Some((c.id.0, name.clone()));
+        self.changed = true;
+        Ok(OverdubPass {
+            frames,
+            ticks: c.length,
+            bpm: at,
+            follow,
+            keep_pitch,
+            name,
+            was: a.clone(),
+        })
+    }
+
+    /// Whether a render (Consolidate, Commit stretch, an Overdub's pass) is
+    /// under way: one at a time.
+    pub fn rendering(&self) -> bool {
+        self.host.rendering()
+    }
+
+    /// The Overdub's pass, once played (phase 6.2): its audio, interleaved
+    /// stereo, one pass; or why it wasn't made (what it read changed, it
+    /// failed, it was stopped). Each period while one renders.
+    pub fn take_overdub_pass(&mut self) -> Option<Result<Vec<f32>, String>> {
+        self.overdub_run.as_ref()?;
+        let outcome = match self.host.render_outcome() {
+            Some(o) => o,
+            None if self.host.rendering() => return None,
+            None => {
+                self.overdub_run = None;
+                return Some(Err("its render stopped".into()));
+            }
+        };
+        let (_, name) = self.overdub_run.take()?;
+        self.changed = true;
+        Some(match outcome {
+            RenderOutcome::Pass { .. } => self
+                .host
+                .take_pass()
+                .ok_or_else(|| "its pass went missing".to_string()),
+            RenderOutcome::Changed(d) => Err(d.changed_words(&name)),
+            RenderOutcome::Failed(f) => Err(failure_words(f).to_string()),
+            RenderOutcome::Cancelled => Err("it was stopped".into()),
+            _ => Err("its render made something else".into()),
+        })
+    }
+
+    /// How far the Overdub's pass has got, 0 to 1, while it renders.
+    pub fn overdub_progress(&self) -> Option<f32> {
+        self.overdub_run.as_ref()?;
+        Some(self.host.render_progress().unwrap_or(1.0))
+    }
+
+    /// The Overdub's render is called off: it stops, and nothing comes of
+    /// it.
+    pub fn overdub_cancel(&mut self) {
+        if self.overdub_run.take().is_some() {
+            self.host.cancel_render();
+            let _ = self.host.render_outcome();
+            if let Some(a) = self.host.take_pass() {
+                self.drop_audio(a);
+            }
+            self.changed = true;
+        }
     }
 
     /// An audio clip's Tools' Commit stretch (phase 6.1.4): clip `slot` of
@@ -3181,6 +3351,22 @@ impl TrackHost {
                         .is_some_and(|r| !tr.in_memory(r.take));
                     on_file.then(|| REVERSE_ON_FILE.to_string())
                 };
+                // Its Tools' Overdub (6.2): the loop memory one pass takes
+                // at the tempo it renders at, and whether a take it plays
+                // still records.
+                let follows = a
+                    .regions
+                    .iter()
+                    .any(|r| r.follow != mpfree_seq::FollowTempo::Off);
+                let at_bpm = if follows { a.bpm } else { bpm };
+                let pass = c.length as f64 * f64::from(self.rate) * 60.0
+                    / (at_bpm.max(1.0) * f64::from(mpfree_transport::time::PPQ));
+                info.loop_bytes = crate::looping::overdub_bytes(pass.round() as usize);
+                let recording = at.and_then(|s| tr.recording(s));
+                info.recording = recording.is_some()
+                    && a.regions
+                        .iter()
+                        .any(|r| tr.take_of(RecordingId(r.rec.0)) == recording);
                 // Its Tools' Consolidate (6.1.3): whether a take it plays
                 // is on its file, and how far it has got while it runs.
                 info.on_file = a
@@ -4250,7 +4436,7 @@ impl TrackHost {
         };
         let frames = audio.len() / channels.max(1);
         let secs = frames as f64 / f64::from(self.rate);
-        match self.host.import_for_clip(engine, channels, audio, bpm) {
+        match self.host.import_for_clip(engine, channels, audio, bpm, None) {
             Ok(_) => {
                 let who = self.who(engine);
                 self.cell_sound = Some(CellSound {
@@ -4272,6 +4458,93 @@ impl TrackHost {
                 "{secs:.1} s is more than the audio tracks' memory has left: erase takes, or more memory in Prefs > Audio track memory"
             )),
         }
+    }
+
+    /// A loop's Print (phase 5e, [`crate::loop_print`]): its pass, stereo,
+    /// as a recording of its own on project track `track` (an audio
+    /// track) that the song doesn't play, made at `bpm`, with `prov`. Once
+    /// it is in, [`TrackHost::tend_print_sound`] gives it. Err says why
+    /// not, its audio dropped on the worker. Between periods.
+    pub fn bring_print(
+        &mut self,
+        audio: Vec<f32>,
+        bpm: f64,
+        prov: mpfree_audiotracks::render::Provenance,
+        track: usize,
+        project: &mpfree_seq::Project,
+    ) -> Result<(), String> {
+        let engine = project
+            .tracks
+            .get(track)
+            .filter(|t| t.is_audio())
+            .and_then(|t| self.slots.slot_of(t.id));
+        let busy = self.cell_sound.is_some() || self.print_sound.is_some();
+        let Some(engine) = engine.filter(|_| !busy) else {
+            self.host.drop_audio(audio);
+            return Err(if busy {
+                "a sound is still going into a cell: a moment".into()
+            } else {
+                format!("there is no audio track {}", track + 1)
+            });
+        };
+        let frames = audio.len() / 2;
+        let secs = frames as f64 / f64::from(self.rate);
+        match self.host.import_for_clip(engine, 2, audio, bpm, Some(prov)) {
+            Ok(_) => {
+                self.print_sound = Some(frames);
+                Ok(())
+            }
+            Err(ImportRefused::Busy) => {
+                Err("a sound is still going onto its track: a moment".into())
+            }
+            Err(ImportRefused::NoTake) => Err(format!(
+                "the audio tracks hold {} takes, the most: forget some takes first",
+                mpfree_audiotracks::MAX_TAKES
+            )),
+            Err(ImportRefused::NoRoom) => Err(format!(
+                "{secs:.1} s is more than the audio tracks' memory or the stick has room for"
+            )),
+        }
+    }
+
+    /// Each loop: a Print's recording ([`TrackHost::bring_print`]) has
+    /// come in. Some once it has: its recording and frames, or why not.
+    pub fn tend_print_sound(&mut self) -> Option<Result<(RecId, usize), String>> {
+        self.print_sound?;
+        let id = match self.host.imported() {
+            Some(id) => id,
+            None if self.host.importing().is_some() => return None,
+            None => {
+                self.print_sound = None;
+                return Some(Err("its recording didn't come in: try again".into()));
+            }
+        };
+        let frames = self.print_sound.take()?;
+        match self.host.tracks.take(id) {
+            Some(t) => Some(Ok((RecId(t.rec.0), frames))),
+            None => Some(Err("its recording didn't come in: try again".into())),
+        }
+    }
+
+    /// Why a loop can't be printed now, as far as the audio tracks go
+    /// (phase 5e): a render is under way, or a sound is still coming in.
+    pub fn print_refused(&self) -> Option<&'static str> {
+        if self.host.rendering() {
+            Some("a render is under way: one at a time")
+        } else if self.cell_sound.is_some()
+            || self.print_sound.is_some()
+            || self.host.importing().is_some()
+        {
+            Some("the audio tracks are still bringing a sound in: a moment")
+        } else {
+            None
+        }
+    }
+
+    /// A project opened from `samples` (its `samples/`): its loops' layer
+    /// files are read from there for UNDO of a Print (phase 5e).
+    pub fn layer_dir(&self, samples: std::path::PathBuf) {
+        self.host.layer_dir(samples);
     }
 
     /// Each loop: the sound Put in a cell has come in. Some once it has:

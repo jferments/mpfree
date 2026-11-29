@@ -319,6 +319,45 @@ fn a_take_clip_and_a_loop_cross_over_once_with_equal_power() {
     }
 }
 
+/// A cell's content changed between its take and its loop, the same
+/// clip from the same origin (audio tracks 5e's Print, 6.2's Overdub and
+/// their UNDO): the two cross over at equal gain on the same frame, so
+/// where they play the same audio the track plays that audio, untouched
+/// (equal power would be 3 dB louder in the middle). Here the take is
+/// ones and loop 4 plays 1 on the left (-1 on the right, which shows the
+/// straight ramp); the loop then hands back to its take alike.
+#[test]
+fn a_clips_take_and_its_loop_hand_over_at_equal_gain() {
+    let lp50 = Plays::Loop(LoopPlay {
+        id: 4,
+        origin: BT as f64,
+        len: BT,
+        clip: 50,
+        stamp: 2,
+    });
+    let (a, b, c) = (fr(BT), fr(BT + BT / 2), fr(2 * BT + BT / 2));
+    for period in PERIODS {
+        let mut r = Rig::new(period, vec![ones(4 * BAR as usize)]);
+        let evs = [ev(a, take_clip(BT)), ev(b, lp50), ev(c, take_clip(BT))];
+        r.run(fr(3 * BT), &evs);
+        for g in a + FADE as u64..fr(3 * BT) {
+            assert!(
+                (r.l(g) - 1.0).abs() < 1e-6,
+                "period {period} at {g}: {}",
+                r.l(g)
+            );
+        }
+        for k in 0..=FADE as u64 {
+            let ramp = k as f32 / FADE as f32;
+            let want = (1.0 - ramp) - ramp;
+            assert!((r.r(b + k) - want).abs() < 1e-6, "period {period} into {k}");
+            assert!((r.r(c + k) + want).abs() < 1e-6, "period {period} back {k}");
+        }
+        assert_eq!(r.r(b + 2 * FADE as u64), -1.0);
+        assert_eq!(r.r(c + 2 * FADE as u64), 1.0);
+    }
+}
+
 #[test]
 fn the_tracks_mute_ramps_a_loop_and_it_comes_back_in_place() {
     let (launch, m, u) = (fr(BT), fr(2 * BT), fr(3 * BT));

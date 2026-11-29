@@ -482,3 +482,51 @@ fn a_sound_brought_in_plays_from_its_bar_as_one_undo_step() {
     );
     assert_eq!(r.h.importing(), None);
 }
+
+/// A loop's Print (phase 5e): its pass brought in for a clip, as a take
+/// of its own the song doesn't play, keeps what it was made from (the
+/// loop, at its version, for a recording) and a save writes it on its
+/// take line; a sound brought in with none keeps none.
+#[test]
+fn a_loops_print_brought_in_for_a_clip_keeps_what_it_was_made_from() {
+    use mpfree_audiotracks::render::{Provenance, RenderDesc};
+    let mut r = Rig::new();
+    r.live = false;
+    let half = (BAR / 2) as usize;
+    let audio: Vec<f32> = (0..half)
+        .flat_map(|g| {
+            let s = tone(g as u64);
+            [s, s]
+        })
+        .collect();
+    let id = 0x5EED_u128 << 64 | 7;
+    let desc = RenderDesc::loop_print(id, 3, half as u64);
+    let prov = Provenance::of(&desc, 1_700_000_000);
+    let print =
+        r.h.import_for_clip(1, 2, audio.clone(), 120.0, Some(prov))
+            .unwrap();
+    r.run_until(|r| r.h.importing().is_none());
+    assert_eq!(r.h.imported(), Some(print));
+    assert!(r.h.tracks.regions(1).is_empty(), "the song doesn't play it");
+    let plain = r.h.import_for_clip(2, 2, audio, 120.0, None).unwrap();
+    r.run_until(|r| r.h.importing().is_none());
+    assert_eq!(r.h.imported(), Some(plain));
+    assert!(r.h.save());
+    let mut saved = None;
+    r.run_until(|r| {
+        saved = r.h.take_saved();
+        saved.is_some()
+    });
+    let saved = saved.unwrap();
+    let k = saved.takes.iter().find(|k| k.id == print).unwrap();
+    let p = k.prov.as_ref().expect("its provenance");
+    assert!(p.matches(&desc));
+    let words = p.words();
+    assert!(
+        words.contains(&format!("reads=l{id:032x}.3")) && words.contains("for=recording"),
+        "{words}"
+    );
+    assert_eq!(p.sources().count(), 0, "it read no recording");
+    let k = saved.takes.iter().find(|k| k.id == plain).unwrap();
+    assert!(k.prov.is_none());
+}

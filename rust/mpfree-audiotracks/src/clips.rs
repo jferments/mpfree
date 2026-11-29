@@ -144,6 +144,24 @@ impl<'a> Plays<'a> {
             p => p,
         }
     }
+
+    /// The clip's id, for a clip or a loop clip; 0 for the song or
+    /// nothing.
+    pub(crate) fn clip(&self) -> u32 {
+        match self {
+            Plays::Clip(c) => c.clip,
+            Plays::Loop(l) => l.clip,
+            Plays::Nothing | Plays::Song => 0,
+        }
+    }
+
+    /// A loop clip's id, 0 for anything else.
+    pub(crate) fn loop_clip(&self) -> u32 {
+        match self {
+            Plays::Loop(l) => l.clip,
+            _ => 0,
+        }
+    }
 }
 
 /// What a track plays from frame `frame` of the period on.
@@ -797,6 +815,11 @@ pub(crate) struct Lane {
     pub song_from: f64,
     pub song_to: f64,
     pub mode: Mode,
+    /// The loop clip the track plays (the looper's, so [`Mode::Nothing`]
+    /// here), 0 for none: a take clip that is the same clip after it
+    /// (audio tracks 5e and 6.2, a cell's content changed between its
+    /// loop and its take) crosses over at equal gain.
+    pub loop_clip: u32,
     /// 1 heard, 0 muted by the answer.
     pub mute: Glide,
     pub declick: Declick,
@@ -810,6 +833,7 @@ impl Lane {
             song_from: f64::NEG_INFINITY,
             song_to: f64::INFINITY,
             mode: Mode::Unknown,
+            loop_clip: 0,
             mute: Glide::steady(1.0),
             declick: Declick::NONE,
         }
@@ -822,6 +846,7 @@ impl Lane {
             v.on = false;
         }
         self.mode = Mode::Unknown;
+        self.loop_clip = 0;
         self.declick = Declick::NONE;
         self.song = Window::OPEN;
         self.song_from = f64::NEG_INFINITY;

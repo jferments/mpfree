@@ -9,7 +9,8 @@
 //! period, before the looper runs, the track player's runs for its id go
 //! to the looper ([`mpfree_looper::Looper::play`]), and after it runs its
 //! own buffer goes to the track ([`OnTracks::out`]). A slot no loop cell
-//! names plays on the Loop strip, launched at once.
+//! names plays on the Loop strip, launched at once; but a printed loop
+//! (audio tracks 5e) stays on its track, silent, until its slot is free.
 //!
 //! Which ids the project names is looked at every [`LOOK_EVERY`] periods
 //! (a project's cells and blocks are walked, without allocating), as the
@@ -35,6 +36,13 @@ pub struct OnTracks {
     track: [Option<u8>; MAX_LOOPS],
     /// The slots in a first pass last period ([`OnTracks::follow_passes`]).
     passing: [bool; MAX_LOOPS],
+    /// The slots whose loop is going for good, fading out (a printed loop
+    /// no cell names, audio tracks 5e: [`OnTracks::let_go`]): no id until
+    /// they are empty.
+    going: [bool; MAX_LOOPS],
+    /// Periods since each slot was last told runs, up to 255: its track
+    /// still sounds it until this passes 1 ([`OnTracks::quiet`]).
+    unheard: [u8; MAX_LOOPS],
     /// Periods since the last look.
     since: u32,
     /// Runs left out: a loop told more than [`MAX_PLAY_RUNS`] in a period.
@@ -81,6 +89,40 @@ impl OnTracks {
         }
     }
 
+    /// Slot `n`'s loop goes for good (a printed loop no cell names, audio
+    /// tracks 5e): it forgets its id, and isn't given another while it
+    /// fades out ([`OnTracks::needs_id`]), so the fade is never taken for
+    /// a new loop; once empty ([`OnTracks::follow_going`]) it is a slot
+    /// like any other.
+    pub fn let_go(&mut self, n: usize) {
+        if n < MAX_LOOPS {
+            self.ids[n] = 0;
+            self.going[n] = true;
+        }
+    }
+
+    /// Whether no track has sounded slot `n`'s loop for two periods: its
+    /// last switch away, fades and all, is over (audio tracks 5e: a
+    /// printed loop is forgotten only then).
+    pub fn quiet(&self, n: usize) -> bool {
+        self.unheard.get(n).is_none_or(|&u| u >= 2)
+    }
+
+    /// Whether slot `n`'s loop is going for good, still fading out.
+    pub fn going(&self, n: usize) -> bool {
+        self.going.get(n).copied().unwrap_or(false)
+    }
+
+    /// The slots going for good that are empty now (`empty(n)`) are slots
+    /// like any other. Call it each period before [`OnTracks::needs_id`].
+    pub fn follow_going(&mut self, empty: impl Fn(usize) -> bool) {
+        for n in 0..MAX_LOOPS {
+            if self.going[n] && empty(n) {
+                self.going[n] = false;
+            }
+        }
+    }
+
     /// Every slot forgets its loop (an open or New project).
     pub fn forget(&mut self) {
         *self = OnTracks {
@@ -112,6 +154,7 @@ impl OnTracks {
     pub fn needs_id(&self, looper: &Looper) -> Option<usize> {
         (0..MAX_LOOPS).find(|&n| {
             self.ids[n] == 0
+                && !self.going[n]
                 && looper
                     .loop_status(n)
                     .is_some_and(|s| s.phase != Phase::Empty)
@@ -121,12 +164,21 @@ impl OnTracks {
     /// Before the looper's period: each slot whose loop the project names
     /// is told where its runs are ([`LoopPlayer::runs`] of every track, by
     /// its id), silent where there are none; a slot named no more leaves
-    /// its track. A free loop a cell names is on its track as a free cell
-    /// (phase 4e.4, [`Looper::free_on_track`]): it launches itself on the
-    /// free clock, its sound for its track. One made a song loop (Make
-    /// song) plays itself on until its track first tells it runs. Does
-    /// not allocate.
-    pub fn tell(&mut self, looper: &mut Looper, project: &Project, loops: &LoopPlayer) {
+    /// its track, but for a printed loop (`printed`, by its id: audio
+    /// tracks 5e) and one going for good ([`OnTracks::let_go`]), which
+    /// stay on it, silent, so that they never sound on the Loop strip
+    /// while their slot empties. A free loop a cell names is on its track
+    /// as a free cell (phase 4e.4, [`Looper::free_on_track`]): it launches
+    /// itself on the free clock, its sound for its track. One made a song
+    /// loop (Make song) plays itself on until its track first tells it
+    /// runs. Does not allocate.
+    pub fn tell(
+        &mut self,
+        looper: &mut Looper,
+        project: &Project,
+        loops: &LoopPlayer,
+        printed: impl Fn(u128) -> bool,
+    ) {
         if self.since == 0 {
             for n in 0..MAX_LOOPS {
                 let id = self.ids[n];
@@ -137,8 +189,29 @@ impl OnTracks {
         }
         self.since = (self.since + 1) % LOOK_EVERY;
         for n in 0..MAX_LOOPS {
+            self.unheard[n] = self.unheard[n].saturating_add(1);
             if !self.named[n] {
-                if looper.on_track(n) || looper.free_tracked(n) {
+                // Named no more by the project, which the audio may not
+                // have caught up with yet (a Print's step, a deleted
+                // cell): told on while a track still sounds it, so its
+                // switch away plays out; then it leaves its track, unless
+                // it was printed or is going (silent there until its slot
+                // is free).
+                let id = self.ids[n];
+                let mut runs = [PlayRun::default(); MAX_PLAY_RUNS];
+                let k = if id == 0 || !looper.on_track(n) {
+                    0
+                } else {
+                    self.runs_of(id, loops, &mut runs)
+                };
+                if k > 0 {
+                    self.unheard[n] = 0;
+                    if !looper.play(n, &runs[..k]) {
+                        self.refused += 1;
+                    }
+                } else if self.going[n] || (id != 0 && printed(id)) {
+                    // Told nothing: silent.
+                } else if looper.on_track(n) || looper.free_tracked(n) {
                     looper.leave_track(n);
                 }
                 continue;
@@ -154,20 +227,9 @@ impl OnTracks {
             }
             let id = self.ids[n];
             let mut runs = [PlayRun::default(); MAX_PLAY_RUNS];
-            let mut k = 0;
-            for t in 0..MAX_TRACKS {
-                for r in loops.runs(t).iter().filter(|r| r.id == id) {
-                    if k == MAX_PLAY_RUNS {
-                        self.dropped += 1;
-                        continue;
-                    }
-                    runs[k] = PlayRun {
-                        from: r.from,
-                        to: r.to,
-                        origin: r.origin,
-                    };
-                    k += 1;
-                }
+            let k = self.runs_of(id, loops, &mut runs);
+            if k > 0 {
+                self.unheard[n] = 0;
             }
             // A free cell's loop made a song loop goes on playing itself
             // until its track has runs for it.
@@ -178,6 +240,32 @@ impl OnTracks {
                 self.refused += 1;
             }
         }
+    }
+
+    /// Loop `id`'s runs this period, on every track, into `runs`: how
+    /// many (more than [`MAX_PLAY_RUNS`] are counted and left out).
+    fn runs_of(
+        &mut self,
+        id: u128,
+        loops: &LoopPlayer,
+        runs: &mut [PlayRun; MAX_PLAY_RUNS],
+    ) -> usize {
+        let mut k = 0;
+        for t in 0..MAX_TRACKS {
+            for r in loops.runs(t).iter().filter(|r| r.id == id) {
+                if k == MAX_PLAY_RUNS {
+                    self.dropped += 1;
+                    continue;
+                }
+                runs[k] = PlayRun {
+                    from: r.from,
+                    to: r.to,
+                    origin: r.origin,
+                };
+                k += 1;
+            }
+        }
+        k
     }
 
     /// The free cells' loops on their tracks (phase 4e.4): (project track,
@@ -642,7 +730,7 @@ mod tests {
         let mut o = OnTracks::default();
         o.set(0, 5);
         o.set(1, 6);
-        o.tell(&mut looper, &p, &loops);
+        o.tell(&mut looper, &p, &loops, |_| false);
         assert!(!looper.on_track(0) && !looper.on_track(1));
         // A loop cell on an audio track names loop 6: slot 1 goes on it
         // at the next look (told no runs, so silent).
@@ -654,16 +742,56 @@ mod tests {
         p.tracks[at].slots[0] = Some(Clip::new_audio_loop(LoopId(6), "Loop", 3_840));
         p.give_clip_ids();
         for _ in 0..LOOK_EVERY {
-            o.tell(&mut looper, &p, &loops);
+            o.tell(&mut looper, &p, &loops, |_| false);
         }
         assert!(looper.on_track(1) && !looper.on_track(0));
         assert_eq!(o.refused, 0);
         // Named no more: it leaves the track at the next look.
         p.tracks[at].slots[0] = None;
         for _ in 0..LOOK_EVERY {
-            o.tell(&mut looper, &p, &loops);
+            o.tell(&mut looper, &p, &loops, |_| false);
         }
         assert!(!looper.on_track(1));
+    }
+
+    /// A printed loop (audio tracks 5e) named no more stays on its track,
+    /// told nothing (silent), so that it never sounds on the Loop strip
+    /// while its slot empties; let go, it stays on until its slot is
+    /// empty, then leaves.
+    #[test]
+    fn a_printed_loop_named_no_more_stays_silent_on_its_track() {
+        let mut looper = Looper::new(44_100, 4);
+        let loops = LoopPlayer::new();
+        let mut p = Project::default();
+        let mut o = OnTracks::default();
+        o.set(1, 6);
+        let mut a = Track::new_audio("Audio 1", 0);
+        a.id = TrackId(p.next_track.max(1));
+        p.next_track = a.id.0 + 1;
+        p.tracks.push(a);
+        let at = p.tracks.len() - 1;
+        p.tracks[at].slots[0] = Some(Clip::new_audio_loop(LoopId(6), "Loop", 3_840));
+        p.give_clip_ids();
+        for _ in 0..LOOK_EVERY {
+            o.tell(&mut looper, &p, &loops, |id| id == 6);
+        }
+        assert!(looper.on_track(1));
+        // Its cell is a take clip now: it stays on, silent.
+        p.tracks[at].slots[0] = None;
+        for _ in 0..2 * LOOK_EVERY {
+            o.tell(&mut looper, &p, &loops, |id| id == 6);
+        }
+        assert!(looper.on_track(1), "on its track, told nothing");
+        assert!(o.quiet(1));
+        // Let go: still on while it fades out (going), then a slot like
+        // any other, off its track.
+        o.let_go(1);
+        o.tell(&mut looper, &p, &loops, |_| false);
+        assert!(looper.on_track(1), "going: on until empty");
+        o.follow_going(|_| true);
+        o.tell(&mut looper, &p, &loops, |_| false);
+        assert!(!looper.on_track(1));
+        assert_eq!(o.refused, 0);
     }
 
     /// The whole chain as the audio thread runs it (main.rs): a loop

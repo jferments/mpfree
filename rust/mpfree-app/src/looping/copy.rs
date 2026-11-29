@@ -6,7 +6,7 @@ use super::*;
 /// ([`LoopHost::copy_loop`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LoopCopy {
-    from: usize,
+    pub(crate) from: usize,
     pub(crate) to: usize,
     /// The source's layers by id, in play order, and how many.
     ids: [u8; MAX_LAYERS],
