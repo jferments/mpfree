@@ -204,7 +204,17 @@ fn events(block: usize) -> Vec<(u32, Event)> {
 
 /// Every pad's pair of every block, played from memory or, with a rig,
 /// from the stick (the player's period round each block).
-fn perform(e: &mut Engine, mut rig: Option<&mut Rig>, blocks: usize) -> Vec<Vec<f32>> {
+fn perform(e: &mut Engine, rig: Option<&mut Rig>, blocks: usize) -> Vec<Vec<f32>> {
+    perform_with(e, rig, blocks, events)
+}
+
+/// [`perform`] with the events `events` gives each block.
+fn perform_with(
+    e: &mut Engine,
+    mut rig: Option<&mut Rig>,
+    blocks: usize,
+    events: impl Fn(usize) -> Vec<(u32, Event)>,
+) -> Vec<Vec<f32>> {
     let mut pads = vec![Vec::new(); PAIRS];
     let mut ch = Channels::new();
     let far = || Instant::now() + Duration::from_secs(5);
@@ -285,6 +295,94 @@ fn a_pad_from_the_stick_plays_what_it_plays_from_memory() {
     let st = e.stats();
     assert_eq!(st.stream_missed, 0, "held in memory, never late");
     assert_eq!(rig.p.stats().missed, 0);
+}
+
+#[test]
+fn a_slice_and_a_keygroup_from_the_stick_play_what_they_play_from_memory() {
+    let data = sound(40_000, 5);
+    let s = Source::new("long", RATE, 2, data.clone()).unwrap();
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    // Pad 0: the fourth of eight slices of the sound, played forward.
+    let chop = ChopSet::grid("long", &s, 8).unwrap();
+    let mut sliced = Pad::new("sliced", Layer::new(chop.sliced(&s).unwrap()));
+    sliced.slice = 3;
+    p.set_pad(0, Some(sliced), None).unwrap();
+    // Pad 1: a keygroup rooted at its top key, so no note reads faster
+    // than the sound's own speed.
+    let mut keys = Pad::new("keys", Layer::new(Region::whole(&s)));
+    keys.keys = Some(Keys {
+        lo: 48,
+        hi: 60,
+        root: 60,
+    });
+    p.set_pad(1, Some(keys), None).unwrap();
+    p.set_keys_play(Some(KeysPlay::Both));
+    let make = |streamed: bool| {
+        let mut view = EngineView::build(&p, RATE);
+        if streamed {
+            for pad in 0..2 {
+                let l = StreamLayer {
+                    source: source(0),
+                    top: 1.0,
+                };
+                assert!(view.set_stream(pad, 0, Some(l)), "pad {pad} streams");
+            }
+        }
+        let mut e = Engine::new(RATE, 8);
+        e.set_view(view);
+        if streamed {
+            e.enable_streams();
+        }
+        e
+    };
+    let key = |note| Event::Key {
+        note,
+        velocity: 100,
+    };
+    let events = |b: usize| match b {
+        0 => vec![(
+            7,
+            Event::NoteOn {
+                pad: 0,
+                velocity: 100,
+            },
+        )],
+        2 => vec![(50, key(60))],
+        40 => vec![(90, key(55))],
+        _ => Vec::new(),
+    };
+    let mut rig = memory_rig(&data);
+    let mem = perform_with(&mut make(false), None, 120, events);
+    let mut e = make(true);
+    let stick = perform_with(&mut e, Some(&mut rig), 120, events);
+    assert!(mem[0].iter().any(|x| x.abs() > 0.05), "the slice plays");
+    assert!(mem[1].iter().any(|x| x.abs() > 0.05), "the keys play");
+    // Both pads really play from the stick: 12 blocks in, the slice and
+    // the root key are streamed voices.
+    let mut early = make(true);
+    let mut rig2 = memory_rig(&data);
+    perform_with(&mut early, Some(&mut rig2), 12, events);
+    assert_eq!(early.streamed_voices(), 2, "the slice and the key stream");
+    // The slice, at its own pitch: bit for bit.
+    assert!(mem[0] == stick[0], "slice: {}", worst(&mem[0], &stick[0]));
+    // The root key, at its own pitch, bit for bit until the second note.
+    let second = 40 * BLOCK * 2;
+    assert!(
+        mem[1][..second] == stick[1][..second],
+        "root key: {}",
+        worst(&mem[1][..second], &stick[1][..second])
+    );
+    // Five keys down, the pads' 8-point read: the same, but within its
+    // first frames, where memory holds the sound's first frame and the
+    // stick's read finds silence before the file.
+    let settled = second + 2 * BLOCK * 2;
+    assert!(
+        worst(&mem[1][settled..], &stick[1][settled..]) == 0.0,
+        "five keys down: {}",
+        worst(&mem[1][settled..], &stick[1][settled..])
+    );
+    assert_eq!(e.stats().stream_missed, 0, "held in memory, never late");
 }
 
 #[test]
