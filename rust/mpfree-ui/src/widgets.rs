@@ -1078,18 +1078,22 @@ impl Widget for Label {
     fn paint(&self, cx: &mut PaintCx, r: Rect) {
         let t = &cx.theme;
         let px = self.role.map_or(t.size_small, |r| t.sized(r, t.size_small));
+        let bigger = self.role.is_some() && t.text_size.bigger();
         let mut c = t.tone(self.tone);
         if self.on_bg && matches!(self.tone, Tone::Good | Tone::Warn | Tone::Bad) {
             c = cx.theme.readable(c, cx.theme.bg);
         }
-        cx.text(
-            FontId::Sans,
-            px,
-            r.inset_xy(self.inset, 0),
-            self.align,
-            c,
-            &self.text,
-        );
+        let r = r.inset_xy(self.inset, 0);
+        // At a bigger Text size a line of parts ("a   ·   b   ·   c", the
+        // hint line) leaves out its last parts rather than cut one.
+        let mut text = self.text.as_str();
+        while bigger && cx.measure(FontId::Sans, px, text) > r.w {
+            match text.rsplit_once(" \u{b7} ") {
+                Some((rest, _)) => text = rest.trim_end(),
+                None => break,
+            }
+        }
+        cx.text(FontId::Sans, px, r, self.align, c, text);
     }
 }
 

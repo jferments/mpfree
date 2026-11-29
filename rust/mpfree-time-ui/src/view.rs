@@ -7617,6 +7617,7 @@ pub fn bar_of(st: &TimeState) -> TransportBar {
     bar.overdub = t.overdub;
     bar.undo = st.done.last().map(TakeRow::short);
     bar.chips = st.chips.clone();
+    bar.big = st.perform;
     bar
 }
 
@@ -10708,6 +10709,7 @@ impl TimePage {
                 && b.overdub == bar.overdub
                 && b.undo == bar.undo
                 && b.chips == bar.chips
+                && b.big == bar.big
         });
         if !same_bar {
             if let Some(b) = ui.get_mut::<TransportBar>(TRANSPORT) {
@@ -10717,6 +10719,7 @@ impl TimePage {
                 b.overdub = bar.overdub;
                 b.undo = bar.undo;
                 b.chips = bar.chips;
+                b.big = bar.big;
             }
         }
         // The grid, the song or the note editor, as the app has it.
@@ -11072,6 +11075,7 @@ impl TimePage {
             params: m.params,
             reload: focus.is_some_and(|f| st.saved.contains(&f)),
             reload_waiting: focus.is_some_and(|f| st.reload_waiting(f)),
+            big: st.perform,
             ..MorphBar::default()
         };
         if ui.get::<MorphBar>(MORPH).is_some_and(|b| *b != bar) {

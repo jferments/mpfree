@@ -26,7 +26,8 @@
 //! at 28, the position and tempo at 36, and nothing under 16 but the marks
 //! a fixed space holds; the Perform mixer (`mixer-perform-standard`) with
 //! its names, levels and buttons at 20 and nothing under 16 but the
-//! master's safety title.
+//! master's safety title; the Perform clip grid (`clips-perform-standard`)
+//! with its names at 20, a clip's lines at 16 and the position at 28.
 
 mod common;
 
@@ -311,6 +312,43 @@ fn the_perform_mixer_at_standard_draws_names_levels_and_buttons_at_twenty() {
     let small: Vec<Small> = lines
         .iter()
         .filter(|l| l.px < 16.0 && l.text != "MASTER SAFETY")
+        .cloned()
+        .collect();
+    assert!(
+        small.is_empty(),
+        "{page}: {} lines under 16 px at Standard:\n{}",
+        small.len(),
+        show(&small)
+    );
+}
+
+#[test]
+fn the_perform_clip_grid_at_standard_draws_its_names_at_twenty() {
+    let page = "clips-perform-standard";
+    let text = std::fs::read_to_string(dump().join(format!("{page}.text.tsv")))
+        .unwrap_or_else(|e| panic!("{page}: {e}"));
+    let lines = read_lines(&text);
+    let at = |words: &str| -> Vec<f32> {
+        lines
+            .iter()
+            .filter(|l| l.text == words)
+            .map(|l| l.px)
+            .collect()
+    };
+    assert_eq!(at("Drums"), [20.0], "a track's name");
+    assert_eq!(at("Intro"), [20.0], "a scene's name");
+    assert_eq!(at("Hats 16"), [20.0], "a clip's name");
+    assert_eq!(at("5.3.242"), [28.0], "the position");
+    let bars = at("2 bars");
+    assert!(
+        bars.len() >= 5 && bars.iter().all(|&p| p == 16.0),
+        "a clip's line: {bars:?}"
+    );
+    // A clip's name too wide for its cell at 16 px keeps Compact's 15
+    // ("Arp chords", queued, beside its marks).
+    let small: Vec<Small> = lines
+        .iter()
+        .filter(|l| l.px < 16.0 && !(l.text == "Arp chords" && l.px >= 15.0))
         .cloned()
         .collect();
     assert!(

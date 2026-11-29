@@ -27372,6 +27372,11 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             Err(e) => eprintln!("{name} sample: {e}"),
         }
     }
+    // The same grid at Prefs' Standard Text size (touch A10), folded.
+    match sample_clips_perform(fonts(), false) {
+        Ok(p) => out.push(("clips-perform-standard", standard(p))),
+        Err(e) => eprintln!("clips-perform-standard sample: {e}"),
+    }
     // Perform's Capture scene (the Arrange refactor's 5.3) with a set
     // open: Show left of it, and nothing playing, so it is faint.
     match mpfree_time_ui::sample::playing() {

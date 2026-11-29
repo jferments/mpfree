@@ -38,6 +38,41 @@ impl PaintCx<'_> {
         self.fonts.measure(font, px, s)
     }
 
+    /// The size a line of `role` draws `s` at to fit `w`: `today` at
+    /// Compact; at a bigger Text size the role's size, a pixel at a time
+    /// smaller while `s` is wider than `w`, down to the Annotation size or
+    /// today's if that is smaller (an annotation down to the 14 px floor),
+    /// where it is cut with "…" as before. For a word with a fixed space
+    /// (a button, a cell).
+    pub fn fit_size(
+        &mut self,
+        font: FontId,
+        role: crate::sizes::TextRole,
+        today: f32,
+        s: &str,
+        w: i32,
+    ) -> f32 {
+        use crate::sizes::{TextRole, SIZE_FLOOR};
+        let size = self.theme.text_size;
+        let Some(most) = size.px(role) else {
+            return today;
+        };
+        // Never smaller than Compact draws it, or the floor.
+        let least = match role {
+            TextRole::Annotation => SIZE_FLOOR,
+            _ => size
+                .px(TextRole::Annotation)
+                .unwrap_or(SIZE_FLOOR)
+                .min(today.max(SIZE_FLOOR))
+                .min(most),
+        };
+        let mut px = most;
+        while px > least && self.measure(font, px, s) > w {
+            px -= 1.0;
+        }
+        px
+    }
+
     /// `s` in lines no wider than `w` ([`Fonts::wrap`]).
     pub fn wrap(&mut self, font: FontId, px: f32, s: &str, w: i32) -> Vec<String> {
         self.fonts.wrap(font, px, s, w)
@@ -1588,6 +1623,51 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_fits_its_space_at_a_bigger_text_size() {
+        use crate::sizes::{TextRole, TextSize};
+        let mut canvas = SoftCanvas::new(10, 10);
+        let mut fonts = Fonts::embedded();
+        let compact = Theme::dark();
+        let mut standard = Theme::dark();
+        standard.text_size = TextSize::Standard;
+        let mut cx = PaintCx {
+            canvas: &mut canvas,
+            theme: &compact,
+            fonts: &mut fonts,
+        };
+        // Compact: today's size, whatever the room.
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Arp chords", 10),
+            15.0
+        );
+        cx.theme = &standard;
+        // Room enough: the role's size.
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Kick", 200),
+            20.0
+        );
+        // Less: smaller, as big as fits.
+        let w = cx.measure(FontId::Bold, 18.0, "Arp chords");
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Arp chords", w),
+            18.0
+        );
+        // None: no smaller than Compact draws it, or an annotation's floor.
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Arp chords", 10),
+            15.0
+        );
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Label, 17.0, "Reload clip", 10),
+            16.0
+        );
+        assert_eq!(
+            cx.fit_size(FontId::Sans, TextRole::Annotation, 14.0, "2 bars", 1),
+            14.0
+        );
+    }
     use crate::canvas::SoftCanvas;
 
     struct Probe {
