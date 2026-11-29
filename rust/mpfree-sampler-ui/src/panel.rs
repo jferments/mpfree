@@ -31,7 +31,7 @@
 //! instrument" (`sampler/sample-tab-panel/` in the project files).
 
 use mpfree_ui::{
-    Align, Color, EventKind, FontId, Fonts, PaintCx, Rect, Role, Shape, Target, Touch,
+    Align, Color, EventKind, FontId, Fonts, PaintCx, Rect, Role, Shape, Target, Tone, Touch,
 };
 use std::f32::consts::PI;
 
@@ -107,6 +107,9 @@ pub struct Control {
     /// Outlined while another row is picked: the Grain tool's route its
     /// pickers edit (sampler step 17c).
     pub outlined: bool,
+    /// A button that is on, filled in this tone with words that read on
+    /// it: the Grain tool's Original (sampler step 21, amber).
+    pub lit: Option<Tone>,
 }
 
 impl Control {
@@ -117,7 +120,14 @@ impl Control {
             why: String::new(),
             tint: None,
             outlined: false,
+            lit: None,
         }
+    }
+
+    /// Filled in `tone` while on ([`Control::lit`]).
+    pub fn lit_if(mut self, on: bool, tone: Tone) -> Control {
+        self.lit = on.then_some(tone);
+        self
     }
 
     /// Outlined when `on` ([`Control::outlined`]).
@@ -234,6 +244,9 @@ pub struct Section {
     /// Outlined in the accent: the section picked (the FX page's effect
     /// on the Q-Links).
     pub lit: bool,
+    /// The note's tone: dim, or the Grain tool's amber while Original
+    /// plays (sampler step 21).
+    pub note_tone: Tone,
 }
 
 impl Section {
@@ -246,11 +259,18 @@ impl Section {
             lines,
             from_top: false,
             lit: false,
+            note_tone: Tone::Dim,
         }
     }
 
     pub fn note(mut self, note: &str) -> Section {
         self.note = note.to_string();
+        self
+    }
+
+    /// The note in `tone` ([`Section::note_tone`]).
+    pub fn note_in(mut self, tone: Tone) -> Section {
+        self.note_tone = tone;
         self
     }
 
@@ -974,7 +994,11 @@ pub fn paint(
         if !s.note.is_empty() {
             let tw = cx.measure(FontId::Bold, 12.0, &s.title.to_uppercase());
             let note = Rect::new(head.x + tw + 8, head.y, (head.w - tw - 8).max(0), head.h);
-            cx.text(FontId::Sans, 12.0, note, Align::Right, t.text_dim, &s.note);
+            let ink = match s.note_tone {
+                Tone::Dim => t.text_dim,
+                tone => t.readable(t.tone(tone), t.surface),
+            };
+            cx.text(FontId::Sans, 12.0, note, Align::Right, ink, &s.note);
         }
         if !s.foot.is_empty() {
             let foot = sr.inset(PAD).take_bottom(FOOT_H).0;
@@ -1145,9 +1169,14 @@ pub fn paint(
                     cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
                 }
                 let primary = matches!(c.look, Look::Primary(_));
-                let (fill, fg, px) = match (primary, c.faint) {
-                    (true, false) => (t.accent, t.on_accent, 17.0),
-                    (true, true) => (ctrl, ink, 17.0),
+                let (fill, fg, px) = match (primary, c.faint, c.lit) {
+                    (true, false, _) => (t.accent, t.on_accent, 17.0),
+                    (true, true, _) => (ctrl, ink, 17.0),
+                    // On: filled in its tone.
+                    (false, false, Some(tone)) => {
+                        let fill = t.tone(tone);
+                        (fill, t.ink_on(fill), 14.0)
+                    }
                     _ => (ctrl, ink, 14.0),
                 };
                 cx.canvas.fill_round_rect(p.control, t.round(10), fill);

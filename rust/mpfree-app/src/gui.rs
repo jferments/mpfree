@@ -1221,7 +1221,13 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
 /// What the Sample and Pads pages' hint depends on ([`Player::sample_after`]):
 /// the keyboard shown, a row that pad hits edit or the kit's Tuning picked,
 /// the Wave page's REC, a take shown, and its Warp, Grain or Slice tool.
-type SampleKeys = (bool, (bool, bool), bool, bool, (bool, bool, bool));
+type SampleKeys = (
+    bool,
+    (bool, bool),
+    bool,
+    bool,
+    (bool, bool, bool, bool, bool),
+);
 
 pub enum ToUi {
     /// Controller mode (controller_out.rs) is on, as shown, or off.
@@ -3636,7 +3642,13 @@ impl Player {
             screen_row: ("-".to_string(), Tone::Dim),
             timed,
             menu_editing: false,
-            sample_keys: (false, (false, false), false, false, (false, false, false)),
+            sample_keys: (
+                false,
+                (false, false),
+                false,
+                false,
+                (false, false, false, false, false),
+            ),
             here_chip: None,
             sample_qlinks: String::new(),
             sample_live: false,
@@ -10197,6 +10209,11 @@ impl Player {
                     format!("Tap a hit: pin it to the grid   ·   Q-Links 1-4: pin, its beat, warp tempo, scroll   ·   \
                      {ROWS_HINT}   ·   SHIFT + - / +: zoom")
                 }
+                // Its Original (sampler step 21): the pad plays without grains.
+                View::Sample if self.sample.grain_original() => {
+                    format!("Original: the pad plays its sound without grains, as Gate does   ·   \
+                     tap Original, or turn a grain setting, for the grains   ·   hit the pad to hear it   ·   {ROWS_HINT}")
+                }
                 // Its Mod part (sampler step 17c): the routes.
                 View::Sample if self.sample.grain_mod_part() => {
                     format!("Touch a route's knob, then pick its From and To   ·   hit the pad to hear it   ·   \
@@ -13630,7 +13647,9 @@ impl Player {
                     self.browser_qlink(k, ticks);
                 } else if self.view.sampler() {
                     let fine = self.fine();
+                    let was = self.sample.grain_original();
                     self.sample.qlink(&mut self.ui, k, ticks, fine);
+                    self.original_hint(was);
                 }
             }
             ToUi::SampleLift => self.sample.lift(),
@@ -13647,7 +13666,11 @@ impl Player {
                 self.refresh_perform();
             }
             ToUi::SampleUndo(redo) if self.perform_showing() => self.perform_undo(redo),
-            ToUi::SampleWheel(d) => self.sample.wheel(&mut self.ui, d),
+            ToUi::SampleWheel(d) => {
+                let was = self.sample.grain_original();
+                self.sample.wheel(&mut self.ui, d);
+                self.original_hint(was);
+            }
             ToUi::Rows(k) => self.rows(k),
             ToUi::SamplePad(d) => {
                 self.sample.step_pad(d);
@@ -14443,6 +14466,14 @@ impl Player {
     /// After an edit on the Sample page: show the page again if it changed
     /// (Wave to Play, or a pad without a sound), and give the Play page the
     /// names of pads a chop filled.
+    /// A turn of a Q-Link or the wheel ended the Grain tool's Original
+    /// (sampler step 21): the hint line goes back to the grains'.
+    fn original_hint(&mut self, was: bool) {
+        if self.sample.grain_original() != was && self.view.sampler() {
+            self.refresh_hint();
+        }
+    }
+
     fn sample_after(&mut self, before: &str) {
         self.sample_names();
         if let Some(t) = self.sample.take_new_kit_track() {
@@ -14455,8 +14486,9 @@ impl Player {
         // edit (or the kit's Tuning) was picked, another section (with its own Q-Links) opened,
         // the Slice tool went live, the Wave page's REC went on or off, a
         // take kept on the page came or went on the Wave page, or its
-        // Slice, Warp or Grain tool was picked or put down: its hint with
-        // it.
+        // Slice, Warp or Grain tool was picked or put down, or the Grain
+        // tool's Mod part or Original (step 21) opened or closed: its hint
+        // with it.
         let tuning =
             self.sample.play_row(&self.ui) == Some(mpfree_sampler_ui::play_tab::Row::KitTuning);
         let keys = (
@@ -14468,6 +14500,8 @@ impl Player {
                 self.sample.warp_tool(),
                 self.sample.grain_tool(),
                 self.sample.slice_tool(),
+                self.sample.grain_mod_part(),
+                self.sample.grain_original(),
             ),
         );
         // The Wave page's REC take is named on the REC chip by where it
@@ -28854,37 +28888,50 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             ),
             String,
         >;
-        type Screen = (&'static str, fn() -> Made, GrainPart);
-        let screens: [Screen; 6] = [
+        // The part open, and whether Original plays (sampler step 21).
+        type Screen = (&'static str, fn() -> Made, GrainPart, bool);
+        let screens: [Screen; 7] = [
             (
                 "sample-grain",
                 || grain_section_project(GrainView::Grains),
                 GrainPart::Grains,
+                false,
             ),
             (
                 "sample-grain-movement",
                 || grain_section_project(GrainView::Movement),
                 GrainPart::Lfo,
+                false,
             ),
             (
                 "sample-grain-filter",
                 || grain_section_project(GrainView::FilterKeys),
                 GrainPart::Filter,
+                false,
             ),
             (
                 "sample-grain-shape",
                 || grain_section_project(GrainView::FilterKeys),
                 GrainPart::Shape,
+                false,
             ),
             (
                 "sample-grain-presets",
                 || grain_section_project(GrainView::Presets),
                 GrainPart::Presets,
+                false,
             ),
             // Mod (sampler step 17c): three routes, route 1 outlined.
-            ("sample-grain-mod", grain_mod_project, GrainPart::Mod),
+            ("sample-grain-mod", grain_mod_project, GrainPart::Mod, false),
+            // Original on: the pad plays its sound without grains.
+            (
+                "sample-grain-original",
+                || grain_section_project(GrainView::Grains),
+                GrainPart::Grains,
+                true,
+            ),
         ];
-        for (name, make, part) in screens {
+        for (name, make, part, original) in screens {
             let mut grain = sample_sampler(fonts());
             let Ok((project, _)) = make() else {
                 continue;
@@ -28925,6 +28972,14 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
                     .map(|(h, r)| r.start + (f64::from(h) * r.frames() as f64) as u64);
                 c.live = live;
                 grain.apply(ToUi::SampleGrains(c));
+            }
+            if original {
+                if let Some(k) = grain.sample.original_row() {
+                    grain.on_event(UiEvent {
+                        widget: mpfree_sampler_ui::wave_tab::REGION.into(),
+                        kind: EventKind::Tab(k),
+                    });
+                }
             }
             out.push((name, grain));
         }
@@ -49136,6 +49191,74 @@ mod tests {
         assert_eq!(p.page(), sample_page::PAGE);
         assert!(!p.sample.grain_tool());
         assert!(take(&mut p).is_empty());
+    }
+
+    /// The Grain tool's Original (sampler step 21): a tap sends the kit a
+    /// view with the layer played as Gate, the project left as it is; a
+    /// second tap, or a grain setting turned, sends the grains back.
+    #[test]
+    fn original_sends_a_view_that_plays_the_layer_without_grains() {
+        use mpfree_sampler::model::PlayMode;
+        use mpfree_sampler_ui::grain_tool;
+        use mpfree_sampler_ui::wave_tab::{self, Tool};
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        // The kit views sent (each back at once).
+        let sent = |p: &mut Player| {
+            let (sent, _) = views(p.take_actions());
+            let kits: Vec<usize> = sent.iter().map(|v| v.kit).collect();
+            for v in sent {
+                p.apply(ToUi::SampleViewBack(v));
+            }
+            kits
+        };
+        pick_tool(&mut p, Tool::Grain);
+        p.apply(ToUi::SampleLift);
+        sent(&mut p);
+        let tap = |p: &mut Player| {
+            let st = p.sample.state().unwrap();
+            let k = grain_tool::original_row(&st.region, p.sample.grain_part());
+            p.on_event(UiEvent {
+                widget: wave_tab::REGION.into(),
+                kind: EventKind::Tab(k),
+            });
+        };
+        tap(&mut p);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), Some((0, pad, 0)));
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        assert!(
+            hint(&p).starts_with("Original: the pad plays its sound without grains"),
+            "{}",
+            hint(&p)
+        );
+        let region = |p: &Player| {
+            p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+                .region
+                .clone()
+        };
+        assert_eq!(region(&p).mode, PlayMode::Granular, "the project as it was");
+        assert!(sent(&mut p).is_empty(), "one view");
+        // A second tap: the grains again.
+        tap(&mut p);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), None);
+        assert!(hint(&p).starts_with("Drag GRAIN"));
+        // A grain setting turned ends it in the edit's own view.
+        tap(&mut p);
+        sent(&mut p);
+        assert_eq!(p.sample.plain_sent(), Some((0, pad, 0)));
+        p.apply(ToUi::SampleQLink(0, 4));
+        p.apply(ToUi::SampleLift);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), None);
+        assert!(hint(&p).starts_with("Drag GRAIN"), "{}", hint(&p));
+        // Leaving the tool ends it too.
+        tap(&mut p);
+        sent(&mut p);
+        pick_tool(&mut p, Tool::Trim);
+        assert_eq!(sent(&mut p), [0]);
+        assert_eq!(p.sample.plain_sent(), None);
     }
 
     /// The Grain tool's device checks (R7, round 2: `grain-stretch-hits`,

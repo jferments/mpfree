@@ -950,6 +950,9 @@ pub struct SamplePage {
     dirty: Vec<bool>,
     /// A view is on its way to the audio thread (or back).
     in_flight: bool,
+    /// The kit, pad (the take at `PADS`) and layer the last view sent
+    /// plays without grains: the Grain tool's Original (sampler step 21).
+    plain_sent: Option<(usize, usize, usize)>,
     /// The scene crossfader, once moved: the kit and where it is (0 is
     /// A). A new view of that kit clears the engine's live values, so they
     /// go again after it.
@@ -1301,6 +1304,7 @@ impl SamplePage {
             editing: false,
             dirty: Vec::new(),
             in_flight: false,
+            plain_sent: None,
             morph: None,
             auditioning: None,
             synth: false,
@@ -2010,6 +2014,23 @@ impl SamplePage {
         self.state.as_ref()
     }
 
+    /// The Grain section's Original button's row (sampler step 21), with
+    /// a pad shown: a screen sample taps it.
+    pub fn original_row(&self) -> Option<usize> {
+        let (tab, st) = (self.tab.as_ref()?, self.state.as_ref()?);
+        Some(mpfree_sampler_ui::grain_tool::original_row(
+            &st.region,
+            tab.grain_part(),
+        ))
+    }
+
+    /// The kit, pad and layer the last view sent plays without grains (the
+    /// Grain tool's Original).
+    #[cfg(test)]
+    pub fn plain_sent(&self) -> Option<(usize, usize, usize)> {
+        self.plain_sent
+    }
+
     /// The Grain tool's part open on the Grain section.
     #[cfg(test)]
     pub fn grain_part(&self) -> mpfree_sampler_ui::grain_tool::GrainPart {
@@ -2219,6 +2240,11 @@ impl SamplePage {
     }
 
     /// The Grain tool shows its Mod part (sampler step 17c).
+    /// The Grain tool's Original plays the pad without grains (step 21).
+    pub fn grain_original(&self) -> bool {
+        self.grain_tool() && self.tab.as_ref().is_some_and(|t| t.original().is_some())
+    }
+
     pub fn grain_mod_part(&self) -> bool {
         self.grain_tool()
             && self
@@ -8420,8 +8446,29 @@ impl SamplePage {
         self.refresh(ui);
     }
 
+    /// The kit, pad (the take at `PADS`) and layer the Grain tool's
+    /// Original plays without grains (sampler step 21), while it does.
+    fn plain(&self) -> Option<(usize, usize, usize)> {
+        let (pad, layer) = self.tab.as_ref()?.original()?;
+        let pad = if pad == wave_tab::TAKE {
+            mpfree_sampler::model::PADS
+        } else {
+            pad
+        };
+        Some((self.kit, pad, layer))
+    }
+
     pub fn take_view(&mut self) -> Option<FromUi> {
         self.take_copies();
+        // Original on or off: the kits it was and is on get a new view.
+        let plain = self.plain();
+        if plain != self.plain_sent {
+            for k in [plain, self.plain_sent].into_iter().flatten().map(|p| p.0) {
+                if let Some(d) = self.dirty.get_mut(k) {
+                    *d = true;
+                }
+            }
+        }
         if self.in_flight {
             return None;
         }
@@ -8431,8 +8478,17 @@ impl SamplePage {
         self.views_sent += 1;
         // The take the Wave page shows plays from its kit's view.
         let take = self.open.filter(|_| kit == self.kit);
-        let view =
-            EngineView::build_with_take(&self.projects[kit], self.rate, &mut self.warps, take);
+        let here = plain.filter(|p| p.0 == kit);
+        if here.is_some() || self.plain_sent.is_some_and(|p| p.0 == kit) {
+            self.plain_sent = here;
+        }
+        let view = EngineView::build_with_take_plain(
+            &self.projects[kit],
+            self.rate,
+            &mut self.warps,
+            take,
+            here.map(|p| (p.1, p.2)),
+        );
         self.ask_for_copies(kit);
         // The new view clears the crossfader's values: they follow it.
         if let Some((k, x)) = self.morph.filter(|m| m.0 == kit) {

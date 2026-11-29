@@ -25,16 +25,22 @@
 //! - **Q-Links 1 to 4** turn Position, Size, Density and Pitch, as on the
 //!   Grain page (with SHIFT: the spray, finer size and density, the pitch
 //!   spray).
+//! - **Original** (sampler refactor step 21, the owner's approval 29 Nov
+//!   2026), a button right of the parts switch: tapped, the pad plays its
+//!   sound without grains, as Gate does, to compare; it lights amber, the
+//!   grain window goes faint and the note says so. Never saved and never an
+//!   undo step: it ends on a second tap, any grain setting turned, another
+//!   pad or layer, or another tool ([`crate::wave_tab::WaveTab::original`]).
 //!
 //! The rows, their values and how they step are the Grain page's own
 //! ([`crate::grain_tab`]), so the two never disagree.
 
 use mpfree_sampler::grain_presets;
 use mpfree_sampler::model::{
-    GrainFilterKind, GrainQuality, MotionTarget, Region, RouteFrom, GRAIN_ROUTES,
+    GrainFilterKind, GrainQuality, MotionTarget, PlayMode, Region, RouteFrom, GRAIN_ROUTES,
 };
 use mpfree_ui::wave::{GrainSpan, Marker, MarkerKind, TabSide};
-use mpfree_ui::{Paint, Role};
+use mpfree_ui::{ColorKey, Paint, Role, Tone};
 
 use crate::grain_tab::{self, size_ms_at, Row};
 use crate::panel::{Control, Item, Look, Panel, Section};
@@ -249,6 +255,19 @@ pub fn route_note(r: &Region, route: usize) -> String {
 pub const PARTS_ROW: usize = 0;
 /// What a tap on Width says on a mono sound, where it is faint.
 pub const MONO_WIDTH: &str = "A mono sound has no width: Pan spray spreads its grains";
+/// The Original button's word, and its width right of the parts switch.
+pub const ORIGINAL: &str = "Original";
+const ORIGINAL_W: i32 = 112;
+/// The section's note while Original plays (in amber).
+pub const ORIGINAL_NOTE: &str = "Original: plays without grains · tap Original for the grains";
+/// What a tap on Original says when the sound doesn't play as grains.
+pub const ORIGINAL_WHY: &str = "The pad plays its sound without grains already";
+
+/// The Original button's row in the Grain section with part `part` of
+/// `r` open: after the part's rows, so the wheel reaches it last.
+pub fn original_row(r: &Region, part: GrainPart) -> usize {
+    1 + part.rows(r).len()
+}
 /// The Mod part's From and To pickers.
 const ROUTE_PICK_W: i32 = 150;
 /// The grain filter's passes (Off, Low pass, Band pass, High pass).
@@ -257,13 +276,14 @@ const PASSES_W: i32 = 330;
 /// The Grain section as the panel's rows, controls and layout, for part
 /// `part` of `r`, a sound of `channels`. `note` is the section's note
 /// (what the cloud is doing); `route` the Mod part's route outlined (from
-/// 0), the one its pickers edit.
+/// 0), the one its pickers edit; `original` whether Original plays.
 pub fn section(
     r: &Region,
     channels: u8,
     part: GrainPart,
     note: &str,
     route: usize,
+    original: bool,
 ) -> (Vec<Setting>, Vec<Control>, Panel) {
     let mono = channels < 2;
     let mut rows = vec![Setting {
@@ -331,8 +351,27 @@ pub fn section(
         }
         lines.push(items);
     }
+    // Original, right of the parts switch (the parts a little narrower).
+    debug_assert_eq!(rows.len(), original_row(r, part));
+    lines[0].push(Item::new(rows.len()).wide(ORIGINAL_W));
+    rows.push(Setting {
+        name: ORIGINAL.into(),
+        value: if original { "On" } else { "Off" }.into(),
+    });
+    controls.push(
+        Control::new(Look::Button(ORIGINAL.into()))
+            .lit_if(original, Tone::Warn)
+            .faint_because(r.mode != PlayMode::Granular, ORIGINAL_WHY),
+    );
+    let section = if original {
+        Section::new("Grain", 760, lines)
+            .note(ORIGINAL_NOTE)
+            .note_in(Tone::Warn)
+    } else {
+        Section::new("Grain", 760, lines).note(note)
+    };
     let panel = Panel {
-        sections: vec![Section::new("Grain", 760, lines).note(note).from_top()],
+        sections: vec![section.from_top()],
     };
     (rows, controls, panel)
 }
@@ -379,11 +418,21 @@ pub fn span(r: &Region, rate: u32, bpm: f64, spray_now: Option<f32>) -> GrainSpa
     }
 }
 
+/// The grain window faint, its tabs too ([`markers`]): Original plays,
+/// not the grains. They still drag (moving them turns the grains back).
+pub fn faded(s: GrainSpan) -> GrainSpan {
+    GrainSpan {
+        color: Paint::Alpha(ColorKey::Role(Role::Grain), 90),
+        ..s
+    }
+}
+
 /// The window's two tabs, after the other marks: GRAIN where grains
 /// start, SIZE where the first one ends; GRAIN's tab sits left of its
-/// line and SIZE's right of it, so a short window keeps both clear.
+/// line and SIZE's right of it, so a short window keeps both clear. In
+/// the window's colour.
 pub fn markers(s: &GrainSpan) -> [Marker; 2] {
-    let c = Paint::from(Role::Grain);
+    let c = s.color;
     [
         Marker::new(s.at, GRAIN_TAB, MarkerKind::Cue)
             .colored(c)

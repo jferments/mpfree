@@ -411,7 +411,7 @@ impl EngineView {
     /// as they were recorded; [`EngineView::build_warped`] plays them at
     /// the project tempo.
     pub fn build(project: &Project, rate: u32) -> EngineView {
-        Self::resolve(project, rate, None, None)
+        Self::resolve(project, rate, None, None, None)
     }
 
     /// As [`EngineView::build`], with warped regions at the tempo of
@@ -420,7 +420,7 @@ impl EngineView {
     /// to repitch always repitches. The engine needs the same tempo
     /// ([`Engine::set_tempo`]).
     pub fn build_warped(project: &Project, rate: u32, warps: &mut Warps) -> EngineView {
-        Self::resolve(project, rate, Some(warps), None)
+        Self::resolve(project, rate, Some(warps), None, None)
     }
 
     /// As [`EngineView::build_warped`], with take `take` of the project
@@ -431,7 +431,21 @@ impl EngineView {
         warps: &mut Warps,
         take: Option<usize>,
     ) -> EngineView {
-        Self::resolve(project, rate, Some(warps), take)
+        Self::resolve(project, rate, Some(warps), take, None)
+    }
+
+    /// As [`EngineView::build_with_take`], with layer `plain.1` of pad
+    /// `plain.0` (or of the take, at [`PADS`]) played without grains, as
+    /// Gate plays it, if it is granular: the Grain tool's Original
+    /// (sampler step 21), to compare. The project is left as it is.
+    pub fn build_with_take_plain(
+        project: &Project,
+        rate: u32,
+        warps: &mut Warps,
+        take: Option<usize>,
+        plain: Option<(usize, usize)>,
+    ) -> EngineView {
+        Self::resolve(project, rate, Some(warps), take, plain)
     }
 
     /// Whether the view has a take to play.
@@ -453,6 +467,7 @@ impl EngineView {
         rate: u32,
         mut warps: Option<&mut Warps>,
         take: Option<usize>,
+        plain: Option<(usize, usize)>,
     ) -> EngineView {
         let mut pads = Vec::with_capacity(PADS);
         // Pad `i`'s view (a take's: `i` is PADS, past every pad).
@@ -464,7 +479,17 @@ impl EngineView {
                 .enumerate()
                 .filter_map(|(li, l)| {
                     let s = project.source(l.region.source)?;
-                    let r = &l.region;
+                    // Original: this layer as Gate, its grains set aside.
+                    let gate;
+                    let r = if plain == Some((i, li)) && l.region.mode == PlayMode::Granular {
+                        gate = crate::model::Region {
+                            mode: PlayMode::Gate,
+                            ..l.region.clone()
+                        };
+                        &gate
+                    } else {
+                        &l.region
+                    };
                     let (pl, pr) = pan_gains(l.pan + p.pan);
                     let unit_gain = db_to_gain(r.gain_db) * db_to_gain(l.level_db);
                     let g = unit_gain * pad_gain;

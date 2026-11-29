@@ -230,17 +230,18 @@ fn note(s: &Sample) -> String {
 }
 
 /// The rows the Grain section's panel places, in its order (the parts'
-/// switch left out).
+/// switch and Original beside it left out).
 fn placed(s: &Sample) -> Vec<Row> {
     let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
     let rows = shown(s);
+    let original = grain_tool::original_row(&s.state.region, s.tab.grain_part());
     list.panel
         .as_ref()
         .unwrap()
         .sections
         .iter()
         .flat_map(|sec| sec.lines.iter().flatten().map(|i| i.row))
-        .filter(|k| *k != PARTS_ROW)
+        .filter(|k| *k != PARTS_ROW && *k != original)
         .map(|k| rows[k - 1])
         .collect()
 }
@@ -1537,9 +1538,11 @@ fn every_grain_sample_screen_draws() {
 }
 
 /// The Mod part's names and values, in its order.
+/// The Mod part's rows: names and values (the parts' switch and Original
+/// left out).
 fn mod_rows(s: &Sample) -> Vec<(String, String)> {
     let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
-    list.rows[1..]
+    list.rows[1..list.rows.len() - 1]
         .iter()
         .map(|r| (r.name.clone(), r.value.clone()))
         .collect()
@@ -1748,4 +1751,97 @@ fn spray_shape_is_a_button_a_tap_flips() {
         assert_eq!(list.controls[k].look, Look::Button(value.into()));
         assert_eq!(row_value(&mut s, Row::SprayShape), value);
     }
+}
+
+/// Original (step 21), right of the parts switch: a tap plays the layer
+/// without grains, as Gate does, to compare: lit amber, the note and the
+/// hint say so, the grain window goes faint. Nothing is saved or undone;
+/// a second tap, a grain setting turned, another layer or another tool
+/// ends it.
+#[test]
+fn original_plays_the_sound_without_grains_until_a_grain_setting_turns() {
+    let mut s = grain(true);
+    open(&mut s, GrainPart::Grains);
+    let k = grain_tool::original_row(&s.state.region, GrainPart::Grains);
+    let r = s.ui.rect_of(wave_tab::REGION).unwrap();
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    assert_eq!(list.rows[k].name, "Original");
+    assert_eq!(list.controls[k].look, Look::Button("Original".into()));
+    assert_eq!(list.controls[k].lit, None);
+    let places = list.panel.as_ref().unwrap().place(r, &list.controls);
+    let button = places.iter().find(|p| p.row == k).unwrap();
+    let parts = places.iter().find(|p| p.row == PARTS_ROW).unwrap();
+    assert_eq!(button.rect.w, 112);
+    assert_eq!(button.rect.y, parts.rect.y, "on the parts switch's line");
+    assert!(button.rect.x > parts.rect.right(), "right of it");
+    assert_eq!(s.tab.original(), None);
+    let steps = undo_steps(&s.project);
+
+    let tap = |s: &mut Sample| {
+        let k = grain_tool::original_row(&s.state.region, s.tab.grain_part());
+        let st = s.state.clone();
+        s.tab.action(&mut s.ui, &region_ev(EventKind::Tab(k)), &st)
+    };
+    assert_eq!(tap(&mut s), None, "no edit");
+    assert_eq!(s.tab.original(), Some((PAD, 0)));
+    assert_eq!(s.tab.hint(), wave_tab::ORIGINAL_HINT);
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    assert_eq!(list.controls[k].lit, Some(mpfree_ui::Tone::Warn));
+    let sec = &list.panel.as_ref().unwrap().sections[0];
+    assert_eq!(sec.note, grain_tool::ORIGINAL_NOTE);
+    assert_eq!(sec.note_tone, mpfree_ui::Tone::Warn);
+    assert_ne!(
+        window(&s).color,
+        grain_tool::span(&s.state.region, RATE, s.state.bpm, None).color
+    );
+    assert_eq!(s.state.region.mode, PlayMode::Granular);
+    assert_eq!(undo_steps(&s.project), steps);
+    // Another part keeps it; a second tap ends it.
+    open(&mut s, GrainPart::Shape);
+    assert_eq!(s.tab.original(), Some((PAD, 0)));
+    assert_eq!(tap(&mut s), None);
+    assert_eq!(s.tab.original(), None);
+    assert_eq!(s.tab.hint(), wave_tab::GRAIN_HINT);
+
+    // A grain setting turned: the grains again, in the same step.
+    open(&mut s, GrainPart::Grains);
+    tap(&mut s);
+    step_apply(&mut s, Row::Spray, 1);
+    assert_eq!(s.tab.original(), None);
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    assert_eq!(list.controls[k].lit, None);
+    // The window dragged, too.
+    tap(&mut s);
+    let (i, at) = tab(&s, grain_tool::GRAIN_TAB);
+    let a = on_wave(
+        &mut s,
+        EventKind::Marker {
+            index: i,
+            frame: at + 2_000,
+        },
+    )
+    .expect("the window moves");
+    assert_eq!(s.tab.original(), None);
+    apply(&mut s, &a);
+
+    // Another layer, or another tool.
+    tap(&mut s);
+    let mut st = s.state.clone();
+    st.layer = 1;
+    s.tab.update(&mut s.ui, &st);
+    assert_eq!(s.tab.original(), None);
+    let st = s.state.clone();
+    s.tab.update(&mut s.ui, &st);
+    tap(&mut s);
+    s.tab.set_tool(&mut s.ui, &st, Tool::Trim);
+    assert_eq!(s.tab.original(), None);
+}
+
+/// On a sound that doesn't play as grains Original is faint and says why.
+#[test]
+fn original_is_faint_on_a_sound_without_grains() {
+    let s = grain(false);
+    let k = grain_tool::original_row(&s.state.region, s.tab.grain_part());
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    assert_eq!(list.why_faint(k), Some(grain_tool::ORIGINAL_WHY));
 }
