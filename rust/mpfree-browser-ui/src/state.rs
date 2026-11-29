@@ -1015,6 +1015,11 @@ pub const OVERVIEW_COLUMNS: usize = 360;
 /// The most search results shown.
 pub const MAX_FOUND: usize = 200;
 
+/// The drive words in Projects' where column for a project on the SD card
+/// (the SD card plan's screen 5a); the view draws the card's mark beside
+/// them.
+pub const ON_CARD: &str = "SD card";
+
 /// What the list holds besides a place's folder.
 /// What an open of a project changed here, as it was before
 /// ([`Browser::open_refused`] puts it back).
@@ -2033,7 +2038,7 @@ impl Browser {
                         let top = mpfree_library::Library::card_projects();
                         rows.extend(self.card_projects.iter().filter_map(|e| {
                             Some(Row {
-                                detail: "SD card".into(),
+                                detail: ON_CARD.into(),
                                 favourite: false,
                                 name: e.name.clone(),
                                 kind: Kind::Project,

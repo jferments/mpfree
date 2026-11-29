@@ -6,7 +6,9 @@
 use crate::export::{
     ExportBits, ExportInput, ExportPanel, ExportPhase, ExportRange, StemsBy, EXPORT_RATES,
 };
-use crate::state::{Button, Filter, Input, Key, Modal, Row, Screen, Sort, Source, SOURCES};
+use crate::state::{
+    Button, Filter, Input, Key, Modal, Row, Screen, Sort, Source, ON_CARD, SOURCES,
+};
 use mpfree_library::{AudioFormat, Kind, Place};
 use mpfree_ui::draw;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
@@ -1551,12 +1553,16 @@ fn paint_row(cx: &mut PaintCx, rr: Rect, row: &Row, selected: bool) {
     } else {
         rest
     };
+    // A project on the SD card: its drive in the accent, the card's mark
+    // before the words (the SD card plan's screen 5a).
+    let on_card = row.kind == Kind::Project
+        && row.detail == ON_CARD
+        && row.loc.as_ref().is_some_and(|l| l.place == Place::Card);
+    let mark_w = if on_card { CARD_MARK_W } else { 0 };
     let dw = if row.detail.is_empty() {
         0
     } else {
-        cx.measure(FontId::Sans, t.size_small, &row.detail)
-            .min(rest.w / 2)
-            + 16
+        (cx.measure(FontId::Sans, t.size_small, &row.detail) + mark_w).min(rest.w / 2) + 16
     };
     let (detail, name) = rest.take_right(dw);
     let name = name.inset_xy(10, 0);
@@ -1573,18 +1579,51 @@ fn paint_row(cx: &mut PaintCx, rr: Rect, row: &Row, selected: bool) {
         &fitted,
     );
     if dw > 0 {
+        let ink = if on_card { t.accent } else { t.text_dim };
         let fitted = cx
             .fonts
             .face(FontId::Sans)
-            .fit(t.size_small, &row.detail, detail.w);
+            .fit(t.size_small, &row.detail, detail.w - mark_w);
         cx.text(
             FontId::Sans,
             t.size_small,
             detail,
             Align::Right,
-            t.text_dim,
+            ink,
             &fitted,
         );
+        if on_card {
+            let words = cx.measure(FontId::Sans, t.size_small, &fitted);
+            let x = detail.right() - words - mark_w;
+            card_mark(cx, Rect::new(x, detail.y, mark_w - 6, detail.h), ink);
+        }
+    }
+}
+
+/// Width of the SD card's mark before a row's drive words, with its gap.
+const CARD_MARK_W: i32 = 18;
+
+/// The SD card's mark at a row's size: its outline, the top right corner
+/// cut and its contacts, as the SD card place's icon, smaller.
+fn card_mark(cx: &mut PaintCx, r: Rect, c: Color) {
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    // Left, bottom, right and top, the top stopping where the corner is
+    // cut, and the cut in steps a pixel wide down to the right side.
+    for e in [
+        Rect::new(x - 6, y - 8, 2, 16),
+        Rect::new(x - 6, y + 6, 12, 2),
+        Rect::new(x + 4, y - 4, 2, 12),
+        Rect::new(x - 6, y - 8, 8, 2),
+    ] {
+        cx.canvas.fill_rect(e, c);
+    }
+    for k in 0..4 {
+        cx.canvas
+            .fill_rect(Rect::new(x + 2 + k, y - 8 + k, 2, 2), c);
+    }
+    for k in 0..2 {
+        cx.canvas
+            .fill_rect(Rect::new(x - 3 + 3 * k, y - 5, 2, 4), c);
     }
 }
 
