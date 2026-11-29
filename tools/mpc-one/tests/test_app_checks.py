@@ -510,6 +510,21 @@ class JudgeTests(unittest.TestCase):
         got = dict((what, ok) for ok, what in self.judge("sd-card", checks.Window(lines(opened, loaded, failed))))
         self.assertFalse(got["the card closed with nothing written to it"])
 
+    def test_tap_test_needs_the_page_a_finished_part_and_its_taps(self):
+        """The tap test's lines as taptest.rs writes them: a part counts as finished when done=N/N."""
+        tap = ("touch-tap: part=sizes trial=1 layout=isolated w=64 h=64 gap=0 dir=- aim=412,380 down=415,377 "
+               "up=416,378 moved=2.2 to_ms=640 held_ms=88 press=target lift=target region=m extra=0")
+        got = dict((what, ok) for ok, what in self.judge("tap-test", checks.Window(lines(
+            "touch-tap-open: parts=5 px_per_mm=8.49", tap,
+            "touch-tap-part: part=sizes done=72/72 target=70 neighbour=0 miss=2", "touch-tap-exit"))))
+        self.assertTrue(all(got.values()), got)
+        got = dict((what, ok) for ok, what in self.judge("tap-test", checks.Window(lines(
+            "touch-tap-open: parts=5 px_per_mm=8.49", tap,
+            "touch-tap-part: part=sizes done=1/72 target=1 neighbour=0 miss=0", "touch-tap-exit"))))
+        self.assertFalse(got["a part was finished"])
+        self.assertTrue(got["the tap test ran"] and got["every tap was logged"])
+        self.assertIsNone(checks.BY_NAME["tap-test"].ask)
+
     def test_sample_names_needs_the_pad_and_its_sound_named(self):
         got = dict((what, ok) for ok, what in self.judge("sample-names", checks.Window(lines(
             "sample: pad A5 named Ox", "sample: pad A5's sound named Loop", midi("button 67 pressed")))))

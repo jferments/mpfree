@@ -70,7 +70,7 @@ const BUTTONS: &[&str] = &[
 /// tests and the calibration keep the screen's touches for themselves, by
 /// design) and the console.
 fn off_limits(label: &str) -> bool {
-    matches!(label, "Dev" | "Calibrate touch" | "Touch lab")
+    matches!(label, "Dev" | "Calibrate touch" | "Touch lab" | "Tap test")
 }
 
 /// One step of a walk, as the report names it.

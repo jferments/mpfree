@@ -1042,6 +1042,15 @@ class AppTests(unittest.TestCase):
                           (35.0, "mpfree[211]: time: transport: Record"),
                           (40.0, "mpfree[211]: touch-lab: step=taps result=pass downs=5 note=ok"),
                           (45.0, "mpfree[211]: touch-calibrate: result=match"),
+                          (50.0, "mpfree[211]: touch-tap-open: parts=5 px_per_mm=8.49"),
+                          (51.0, "mpfree[211]: touch-tap: part=sizes trial=1 layout=isolated w=64 h=64 gap=0 dir=- "
+                                 "aim=412,380 down=415,377 up=416,378 moved=2.2 to_ms=640 held_ms=88 press=target "
+                                 "lift=target region=m extra=0"),
+                          (52.0, "mpfree[211]: touch-tap: part=glance trial=1 layout=glance w=196 h=64 gap=24 dir=- "
+                                 "aim=640,400 down=600,402 up=600,402 moved=0.0 to_ms=900 held_ms=70 press=neighbour "
+                                 "lift=neighbour region=m extra=0 shown=Cued picked=Overdub"),
+                          (53.0, "mpfree[211]: touch-tap-part: part=glance done=1/6 target=0 neighbour=1 miss=0"),
+                          (54.0, "mpfree[211]: touch-tap-exit"),
                           (60.0, "mpfree[211]: status: 1 hits (0 from the screen), 0 underruns; sampler: render mean 90 us")])
         res = self.run_helper("", MPFREE_APP_STEPS="app", FAKE_SPLASH="1")
         self.assertEqual(res.returncode, 0, res.stdout)
@@ -1058,12 +1067,26 @@ class AppTests(unittest.TestCase):
                      "    perf: cpu 30.1 % of a core (mpfree (812) 25.0)",
                      "    touch-lab: step=taps result=pass downs=5 note=ok",
                      "    touch-calibrate: result=match",
+                     "    touch-tap-part: part=glance done=1/6 target=0 neighbour=1 miss=0",
+                     "    touch-tap-exit",
+                     "The tap test: 2 taps (glance, sizes), written to ",
                      "pad hits from the controller: 1; buttons pressed: 39",
                      "touch interrupts now: 61: 42 0 rockchip_gpio_irq 6 Edge ili2117",
                      "    status: 1 hits (0 from the screen), 0 underruns; sampler: render mean 90 us"):
             self.assertIn(text, out)
         self.assertEqual([l for l in self.log_lines("systemctl: ")
                           if not l.startswith(("is-active ", "show -p "))], [])
+        # Each tap a row of tap-test.tsv beside the report, a point's x and y in two columns.
+        with open(os.path.splitext(self.report)[0] + "-tap-test.tsv") as fh:
+            rows = [line.split("\t") for line in fh.read().splitlines()]
+        self.assertEqual(rows[0][:4], ["t", "part", "trial", "layout"])
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(len(r) == len(rows[0]) for r in rows))
+        row = dict(zip(rows[0], rows[2]))
+        self.assertEqual((row["t"], row["part"], row["aim_x"], row["aim_y"], row["down_x"], row["press"]),
+                         ("52.000", "glance", "640", "400", "600", "neighbour"))
+        self.assertEqual((row["shown"], row["picked"]), ("Cued", "Overdub"))
+        self.assertEqual(dict(zip(rows[0], rows[1]))["shown"], "")
 
     def make_acva(self):
         """The ACVA card's procfs files as the MPC shows them while nothing records, and a card before it."""

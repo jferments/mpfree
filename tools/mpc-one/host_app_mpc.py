@@ -639,6 +639,7 @@ SUMMARY_PREFIXES = ("touchscreen: ", "touch-reader: ", "touch: doorbell", "touch
                     "map: ", "map summary: ", "bank", "pad level: ", "kit ", "synth: ", "pads: ", "Latch ",
                     "arp: ", "arp order: ", "arp pattern: ", "pattern ", "recording ", "time: ", "tempo ",
                     "touch-lab-open", "touch-lab: ", "touch-lab-exit", "touch-calibrate", "touch-orientation: ",
+                    "touch-tap-open", "touch-tap-part: ", "touch-tap-exit",
                     "STOP: ", "track mute: ", "morph: ", "song: ", "chain: ", "macros: ", "q-link bank: ",
                     "mixer: ", "playing ", "sound cores", "status: sound cores ", "status: screen ", "browser: ",
                     "preview",
@@ -960,6 +961,53 @@ def line_check(mpc, out, n, total):
         out.say(f"    {message}")
 
 
+# The tap test's columns in tap-test.tsv (the touch plan's A5): t, the seconds since boot of the app's line,
+# then each key of its touch-tap: line, a point's x and y in two columns (tools/touch/fit.py reads it).
+TAP_COLUMNS = ("t", "part", "trial", "layout", "w", "h", "gap", "dir", "aim_x", "aim_y", "down_x", "down_y",
+               "up_x", "up_y", "moved", "to_ms", "held_ms", "press", "lift", "region", "extra", "shown", "picked")
+TAP_POINTS = ("aim", "down", "up")
+
+
+def tap_test_rows(lines):
+    """The tap test's taps, a dict per touch-tap: line of the app's log (time, message), in the order logged."""
+    rows = []
+    for t, message in lines:
+        if not message.startswith("touch-tap: "):
+            continue
+        row = {"t": f"{t:.3f}"}
+        for pair in message[len("touch-tap: "):].split():
+            key, sep, value = pair.partition("=")
+            if not sep:
+                continue
+            if key in TAP_POINTS:
+                x, _, y = value.partition(",")
+                row[f"{key}_x"], row[f"{key}_y"] = x, y
+            else:
+                row[key] = value
+        rows.append(row)
+    return rows
+
+
+def write_tap_test(out, lines):
+    """tap-test.tsv beside the report, when the session has tap test taps; says where. Text only, from the log."""
+    rows = tap_test_rows(lines)
+    if not rows:
+        return None
+    report = getattr(out.fh, "name", None)
+    if not report:
+        out.say(f"  The tap test: {len(rows)} taps (no report file, so no tap-test.tsv)")
+        return None
+    path = os.path.splitext(report)[0] + "-tap-test.tsv"
+    with open(path, "w") as fh:
+        fh.write("\t".join(TAP_COLUMNS) + "\n")
+        for row in rows:
+            fh.write("\t".join(row.get(c, "") for c in TAP_COLUMNS) + "\n")
+    parts = sorted({row.get("part", "?") for row in rows})
+    out.say(f"  The tap test: {len(rows)} taps ({', '.join(parts)}), written to {path}")
+    out.say("  (on the workstation: python3 tools/touch/fit.py that file)")
+    return path
+
+
 def touch_interrupts(mpc, out, when):
     rc, text = mpc.run(TOUCH_IRQ, test=True)
     for line in (text.strip() or f"(no answer, exit code {rc})").splitlines()[:4]:
@@ -978,6 +1026,7 @@ def session_summary(mpc, out):
         out.say(f"    ... and {len(picked) - shown} more")
     for _, message in lines:
         log_only(out, f"      | {message}")
+    write_tap_test(out, lines)
     hits = sum(1 for _, m in lines if re.search(r"= pad \d+ down, velocity \d+$", m))
     buttons = sorted({int(b) for _, m in lines for b in re.findall(r"= button (\d+) pressed$", m)})
     out.say(f"    pad hits from the controller: {hits}; buttons pressed: {' '.join(map(str, buttons)) or 'none'}")

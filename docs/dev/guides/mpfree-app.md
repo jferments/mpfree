@@ -287,7 +287,7 @@ With the developer tools on, the Dev strip has a **Touch** page between Map cont
 
 - **The test area** draws each finger with its trail, its untuned position and the panel's raw reading, and names the gestures the current thresholds see. Its bar has Free, Targets (nine rings over the whole page), Swipes and Clear.
 - **The tuning list** shows each value now and suggested, with the reason. The wheel picks a value and - / + changes it at once. Use suggested, Defaults and Save work with wheel and + as well, so they never need the screen.
-- **MENU** opens Calibrate touch and the Touch lab.
+- **MENU** opens Calibrate touch, the Touch lab and the Tap test ([tap-test.md](../design/tap-test.md)).
 - **Save** writes `settings/touch.conf` to the data partition, which is read at the next start. The shift, stretch and hold filter apply to every touch. The gesture values apply to the Touch page and the Touch lab.
 
 ### The factory drum kits

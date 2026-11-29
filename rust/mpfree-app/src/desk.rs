@@ -1063,6 +1063,7 @@ impl Desk<'_> {
             app::Effect::ClearLogs => out.show(gui::ToUi::ClearLogs),
             app::Effect::ClearConsole => out.show(gui::ToUi::ClearConsole),
             app::Effect::TouchLab => out.show(gui::ToUi::TouchLab),
+            app::Effect::TapTest => out.show(gui::ToUi::TapTest),
             app::Effect::PatchList => out.show(gui::ToUi::PatchList),
             app::Effect::SetMenu(m) => out.show(gui::ToUi::SetMenu(m)),
             app::Effect::ShowKey(k) => out.show(gui::ToUi::ShowKey(k)),

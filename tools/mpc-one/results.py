@@ -8,8 +8,9 @@ that folder into one zip to upload.
       COMMAND prints is saved to ~/mpfree-results/current/NN-NAME.log, which ends
       with its exit code. Any report COMMAND writes is copied next to the log:
       a report.txt in a folder under ~/mpfree-work, or a report in research/ in
-      this clone (where collect-over-ssh.sh writes them). Exits with COMMAND's
-      exit code.
+      this clone (where collect-over-ssh.sh writes them), with any table a
+      report comes with there (a .tsv, such as the tap test's). Exits with
+      COMMAND's exit code.
 
   python3 tools/mpc-one/results.py zip
       Packs ~/mpfree-results/current/ into ~/mpfree-results/mpfree-results-<UTC>.zip,
@@ -81,7 +82,8 @@ def git(*args):
 def report_candidates():
     """{path: (mtime_ns, size)} of every report a tool may write."""
     found = {}
-    for pattern in (os.path.join(work_root(), "*", "report.txt"), os.path.join(report_dir(), "*.txt")):
+    for pattern in (os.path.join(work_root(), "*", "report.txt"), os.path.join(report_dir(), "*.txt"),
+                    os.path.join(report_dir(), "*.tsv")):
         for path in glob.glob(pattern):
             try:
                 st = os.stat(path)

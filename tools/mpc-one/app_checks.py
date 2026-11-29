@@ -804,6 +804,22 @@ CHECKS = (
          "clip_and_block_moves_write_their_lines"],
         needs=['MAIN']),
     Check(
+        "tap-test", "The tap test: where taps land, sizes, neighbours and a glance",
+        "the touch plan's A5: the finger spread, the class sizes, the confusable-pair gap and the drag threshold, "
+        "measured on the MPC's own panel", "hands",
+        ["1. SHIFT + MENU for Prefs, tap System, then Tap test's Open (the Buttons and touch card's last row).",
+         "2. Stand as you play. Do each part with its Start, in turn: about 10 minutes, and nothing is timed.",
+         "   Eyes elsewhere, the fifth, is optional. MENU stops a part; finished parts are kept.",
+         "3. Tap Exit at the top right. The tool writes every tap to tap-test.tsv beside the report."],
+        [("the tap test ran", seen(r"^touch-tap-open", r"^touch-tap-exit")),
+         ("a part was finished", seen(r"^touch-tap-part: part=[a-z]+ done=(\d+)/\1 ")),
+         ("every tap was logged", seen(r"^touch-tap: part=[a-z]+ trial=\d+ "))],
+        None,
+        ["the_tap_test_opens_from_prefs_and_its_lines_reach_the_log",
+         "a_part_runs_from_the_list_to_its_result_and_logs_every_tap",
+         "the_glance_part_shows_its_status_for_half_a_second_then_asks",
+         "leaving_part_way_keeps_what_was_done_and_says_so"]),
+    Check(
         "note-repeat", "NOTE REPEAT, Latch and the arp",
         "the button and pads in real time, never reached on the device before", "hands",
         ["1. Hold NOTE REPEAT and a few pads: they repeat. While holding it, - / + switch Repeat, Arp and",

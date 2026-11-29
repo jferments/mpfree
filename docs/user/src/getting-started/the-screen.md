@@ -184,7 +184,7 @@ Hold **UNDO** for a moment for the page's **undo history**: every step, oldest a
 - **Drag** to move a knob, a fader or the XY pad, or to scroll a list. Knobs, faders, sliders and level bars follow your finger from where you touch them, so touching one never makes it jump and a tap leaves it as it was. The XY pad is the one exception: where your finger is, is the point.
 - **Hold** a throw or the XY pad to play it for as long as you hold.
 
-If taps land in the wrong place, calibrate the screen from Prefs (the **Playing** tab, **Calibrate touch**).
+If taps land in the wrong place, calibrate the screen from Prefs (the **System** tab's Buttons and touch card, **Calibrate touch**). The **Tap test** on the same card measures where your own taps land, at your own pace, so MPFree's controls can be sized for your fingers; see [Prefs](../reference/prefs.md).
 
 > [!MPC]
 > There is no Main mode with tracks and programs on screen, and the Play page has no pads on screen: you play the real ones, and the screen uses the room for the loops, the pattern and performance tools. Prefs is not a menu item: it opens with **SHIFT + MENU**. Every page shows what the Q-Links do in the column beside them, so there is no Q-Link Edit mode.
