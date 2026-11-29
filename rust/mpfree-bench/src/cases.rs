@@ -2713,14 +2713,20 @@ fn held_grains(rate: u32, grains: usize) -> Case {
 /// steady stretch (sampler plan step 19, [`GrainParams::align`]) off or
 /// on: what its search costs; and at `width` (step 21,
 /// [`GrainParams::width`]; 1 as recorded): what narrowing or widening every
-/// grain of a stereo sound costs.
+/// grain of a stereo sound costs. A width case is named so that it doesn't
+/// hold "4 stretch pads", which `host_bench_mpc.py --only steady-stretch`
+/// filters on to time the two steady cases alone.
 fn stretch_pads(rate: u32, align: bool, width: f32) -> Case {
-    let mut name = "Sampler, 4 Stretch pads at half speed".to_string();
+    let mut name = if width == 1.0 {
+        "Sampler, 4 Stretch pads at half speed".to_string()
+    } else {
+        format!(
+            "Sampler, Stretch at {} % width, 4 pads at half speed",
+            (width * 100.0).round()
+        )
+    };
     if align {
         name.push_str(", steady");
-    }
-    if width != 1.0 {
-        name.push_str(&format!(", width {} %", (width * 100.0).round()));
     }
     // A saw-like chord, different on each side, 2 s.
     let n = rate as usize * 2;
