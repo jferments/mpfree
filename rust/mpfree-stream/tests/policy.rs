@@ -3,13 +3,15 @@
 //! refill time, and why admission says a workload isn't covered.
 
 use mpfree_stream::coord::Plan;
+use mpfree_stream::coord::{Coordinator, IoThread};
 use mpfree_stream::cursor::MAX_SPEED;
-use mpfree_stream::msg::{Place as At, MAX_CURSORS, MAX_SOURCES};
+use mpfree_stream::msg::{Place as At, MAX_CURSORS, MAX_SOURCES, SAMPLER_CURSORS, SAMPLER_SOURCES};
 use mpfree_stream::player::{Config, Player, MIN_SLOTS, UNIT};
 use mpfree_stream::policy::{
     answer, place, registry, start_frames, Access, Class, Cover, Device, Kind, Need, Place, Refill,
     Registry, Rule, TopSpeed, REGISTERED_MOST, REGISTERED_WARN,
 };
+use mpfree_stream::testkit::memory;
 
 fn kind(class: Class, access: Access, rule: Rule) -> Kind {
     Kind {
@@ -181,6 +183,42 @@ fn the_cache_is_made_for_the_musicians_budget() {
     assert_eq!(Config::for_budget(128_000_000).slots, 1953);
     assert_eq!(Config::default().slots, Config::for_budget(128 << 20).slots);
     assert_eq!(Config::for_budget(0).slots, MIN_SLOTS);
+}
+
+#[test]
+fn the_sampler_has_ids_of_its_own_above_the_audio_tracks() {
+    // Sampler plan step 22: one player for both engines. The audio tracks'
+    // takes keep their ids (0..256, a take's id is its source), their
+    // lanes the first 16 cursors; the sampler has the rest it needs.
+    assert_eq!(SAMPLER_SOURCES, 256..512);
+    assert_eq!(SAMPLER_SOURCES.end, MAX_SOURCES);
+    assert_eq!(SAMPLER_CURSORS.len(), 2 * (64 + 1));
+    const _: () = assert!(SAMPLER_CURSORS.start >= 2 * 8 && SAMPLER_CURSORS.end <= MAX_CURSORS);
+    // The sampler's last source opens and plays; one past it is refused.
+    let cfg = Config::default();
+    let (mut p, rx, tx) = Player::new(cfg);
+    let dev = IoThread::start("policy-test-io").expect("io thread");
+    let mut c = Coordinator::new(cfg, Plan::default(), rx, tx, Box::new(dev));
+    c.new_project();
+    let last = (MAX_SOURCES - 1) as u16;
+    c.open_memory(last, 2, memory(2, 1000, 7))
+        .expect("the sampler's last source opens");
+    assert!(c.open_memory(last + 1, 2, memory(2, 1000, 7)).is_err());
+    assert!(c.open(last + 1, std::path::Path::new("none.wav")).is_err());
+    for _ in 0..100 {
+        c.step();
+        p.begin();
+        p.end(0);
+        if p.shape(last).is_some() {
+            break;
+        }
+    }
+    assert_eq!(p.shape(last), Some((2, 1000)));
+    let mut out = [0.0f32; 20];
+    assert_eq!(p.read(last, 0, &mut out), 0, "a memory source plays whole");
+    assert_eq!(out, memory(2, 10, 7)[..]);
+    // The player knows nothing past the last.
+    assert_eq!(p.source(last + 1), None);
 }
 
 #[test]
