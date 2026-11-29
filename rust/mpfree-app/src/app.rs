@@ -989,7 +989,7 @@ impl Default for Settings {
 
 /// The themes Prefs > Appearance offers: the built-in name and its row.
 /// The same names, in the same order, as `mpfree_ui::theme::BUILTIN`.
-pub const THEMES: [(&str, &str); 7] = [
+pub const THEMES: [(&str, &str); 8] = [
     ("default", "Default"),
     ("slate", "Slate"),
     ("light", "Light"),
@@ -997,6 +997,7 @@ pub const THEMES: [(&str, &str); 7] = [
     ("synthwave", "Synthwave"),
     ("spaceship", "Spaceship"),
     ("abletown", "AbleTown"),
+    ("stage", "Stage"),
 ];
 
 /// The store owner whose files are the themes folder: theme files the
@@ -5703,9 +5704,9 @@ impl App {
                 "The theme: the colours and the panels' style.",
                 "The arrows, - / + or SHIFT + wheel step through",
                 "Default, Slate, Light, Console, Synthwave,",
-                "Spaceship and AbleTown; the screen changes at",
-                "once. The layout and the font stay the same. It",
-                "is kept for the next start.",
+                "Spaceship, AbleTown and Stage; the screen",
+                "changes at once. The layout and the font stay",
+                "the same. It is kept for the next start.",
             ],
             Item::SetupBackup => vec![
                 "A full copy of your MPC, kept on the stick,",
@@ -7762,8 +7763,10 @@ mod tests {
         app.step_item(at, 1);
         assert_eq!(value(&app.step_item(at, 1)), "Spaceship");
         assert_eq!(value(&app.step_item(at, 1)), "AbleTown");
+        assert_eq!(value(&app.step_item(at, 1)), "Stage");
         // It stops at the ends.
-        assert_eq!(value(&app.step_item(at, 1)), "AbleTown");
+        assert_eq!(value(&app.step_item(at, 1)), "Stage");
+        assert_eq!(value(&app.step_item(at, -1)), "AbleTown");
         assert_eq!(value(&app.step_item(at, -1)), "Spaceship");
         assert_eq!(value(&app.step_item(at, -1)), "Synthwave");
         // Kept (Keep under "Keep this theme?"), and it comes back at the
@@ -8035,7 +8038,7 @@ mod tests {
         assert!(lines[at_left + 1].starts_with("fog.theme: nothing could be read:"));
         assert!(!lines.iter().any(|l| l.starts_with("Sunrise:")));
         // On Sunrise (kept): its problem too, wrapped to the panel.
-        for _ in 0..7 {
+        for _ in 0..8 {
             app.step_item(at, 1);
         }
         assert_eq!(app.settings.theme, "sunrise.theme");
@@ -8071,10 +8074,10 @@ mod tests {
             Some(Effect::Menu(m)) => m.rows[at].1.clone(),
             _ => panic!("{fx:?}"),
         };
-        for _ in 0..6 {
+        for _ in 0..7 {
             app.step_item(at, 1);
         }
-        // Past AbleTown: the theme file, by its own name, then the end.
+        // Past Stage: the theme file, by its own name, then the end.
         assert_eq!(value(&app.step_item(at, 1)), "Sunrise");
         assert_eq!(app.settings.theme, "sunrise.theme");
         assert_eq!(value(&app.step_item(at, 1)), "Sunrise");

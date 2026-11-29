@@ -197,6 +197,19 @@ spaceship sequencer-steps 1 # touch A9 step 3 (29 Nov), left to do: lock cells u
 spaceship sequencer-steps-continue 3 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 3
 spaceship sequencer-steps-continue-bar 3 # touch A9 step 3 (29 Nov), left to do: Continue's bar chips 3
 spaceship sequencer-value-lanes 1 # touch A9 step 3 (29 Nov), left to do: lock cells under a glowing theme's halo
+stage sequencer-empty-clip 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-continue 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-continue-aim 4 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-continue-character 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-continue-lane 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-continue-picks 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-continue-sound 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-drums 2 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-ghosts 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-locks 1 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-notes-pressure 2 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-steps-continue 3 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
+stage sequencer-steps-continue-bar 3 # Stage (touch A9 step 5, 29 Nov): as in Default, Continue's faint notes, steps and bar chips, and grab strips with nothing drawn on them
 synthwave arrange-song-panel 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
 synthwave arrange-song-panel-mix 1 # touch A9 step 3 (29 Nov), left to do: a block in a pale colour
 synthwave arrange-song-trim 1 # touch A9 step 3 (29 Nov), left to do: a block's start grip

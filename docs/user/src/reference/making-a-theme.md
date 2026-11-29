@@ -6,7 +6,7 @@ checked: 2026-11-24 680edcc7
 
 # Making your own theme
 
-A theme sets MPFree's colours and the style of its panels. MPFree has seven built in: **Default**, **Slate**, **Light**, **Console**, **Synthwave**, **Spaceship** and **AbleTown** (**Prefs > Appearance**). You can make your own with a short text file.
+A theme sets MPFree's colours and the style of its panels. MPFree has eight built in: **Default**, **Slate**, **Light**, **Console**, **Synthwave**, **Spaceship**, **AbleTown** and **Stage** (**Prefs > Appearance**). You can make your own with a short text file.
 
 The easiest way is on the MPC: **Prefs > Appearance > Customise** changes the theme in use with knobs and saves it as a theme file for you ([Customise](prefs.md#customise)). This page is about the file itself, for when you want to write one on a computer or change one exactly.
 

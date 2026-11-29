@@ -147,7 +147,7 @@ pub struct Theme {
 }
 
 /// The built-in themes, by the name a theme file's `base` uses.
-pub const BUILTIN: [&str; 7] = [
+pub const BUILTIN: [&str; 8] = [
     "default",
     "slate",
     "light",
@@ -155,6 +155,7 @@ pub const BUILTIN: [&str; 7] = [
     "synthwave",
     "spaceship",
     "abletown",
+    "stage",
 ];
 
 /// The least a theme's text and dim text must reach on the page, a panel
@@ -333,6 +334,66 @@ impl Theme {
             (Role::Highlight, 0xFFFFFF),
             (Role::Handle, 0xE6E6E6),
         ])
+    }
+
+    /// Stage: for playing live under strong or coloured light, where a
+    /// shade between two panels or a faint word is the first thing lost
+    /// (touch A9, contrast by meaning). Black page, panels and buttons a
+    /// big step apart, white words with dim and faint ones at 7:1 or more
+    /// on every panel, a yellow accent with black words on it, bright
+    /// status and track colours, and a strong edge on controls with
+    /// nothing written on them. No glow, no backdrop.
+    pub fn stage() -> Theme {
+        let mut t = Theme {
+            name: "Stage".into(),
+            bg: Color::rgb(0x000000),
+            surface: Color::rgb(0x14181F),
+            raised: Color::rgb(0x313A48),
+            outline: Color::rgb(0x6B778A),
+            text: Color::rgb(0xFFFFFF),
+            text_dim: Color::rgb(0xDDE3EC),
+            text_faint: Color::rgb(0xC8D0DB),
+            accent: Color::rgb(0xFFD60A),
+            accent2: Color::rgb(0x5AD1FF),
+            on_accent: Color::rgb(0x000000),
+            good: Color::rgb(0x4CF08F),
+            warn: Color::rgb(0xFFB627),
+            bad: Color::rgb(0xFF6161),
+            track: [
+                0x6EB4FF, 0x4CF08F, 0xFFD60A, 0xE58CFF, 0xFF9466, 0x4FE3F0, 0xFF7DBE, 0xB9F06A,
+            ]
+            .map(Color::rgb),
+            radius: 14,
+            gap: sizes::GAP,
+            pad: sizes::PAD,
+            size_brand: sizes::SIZE_BRAND,
+            size_title: sizes::SIZE_TITLE,
+            size_body: sizes::SIZE_BODY,
+            size_small: sizes::SIZE_SMALL,
+            size_mono: sizes::SIZE_MONO,
+            corners: Corners::Round,
+            glow: 0,
+            text_glow: 0,
+            backdrop: Backdrop::Solid,
+            backdrop_to: Color::rgb(0x14181F),
+            backdrop_line: Color::rgb(0x14181F),
+            backdrop_step: 40,
+            face_body: sizes::FACE_BODY,
+            face_title: sizes::FACE_TITLE,
+            startup: Startup::Synthwave,
+            tint: 0,
+            mode: Mode::Auto,
+            roles: [Color::rgb(0); ROLE_COUNT],
+            sources: Vec::new(),
+        }
+        .with_roles(&[(Role::Highlight, 0xFFFFFF), (Role::Shadow, 0x000000)]);
+        // A stronger edge than the rule's: 7:1 on the panels.
+        t.set_role(
+            Role::ControlEdge,
+            Expr::parse("mix({text}, {surface}, 35%)").expect("a rule"),
+        )
+        .expect("no circle");
+        t
     }
 
     /// Light: the default's layout and blue accent on pale grey, for a
@@ -545,6 +606,7 @@ impl Theme {
             "synthwave" => Some(Theme::synthwave()),
             "spaceship" => Some(Theme::spaceship()),
             "abletown" => Some(Theme::abletown()),
+            "stage" => Some(Theme::stage()),
             _ => None,
         }
     }
@@ -1471,6 +1533,7 @@ mod tests {
             ("synthwave", include_str!("../themes/synthwave.theme")),
             ("spaceship", include_str!("../themes/spaceship.theme")),
             ("abletown", include_str!("../themes/abletown.theme")),
+            ("stage", include_str!("../themes/stage.theme")),
         ];
         for (name, text) in files {
             assert_eq!(
@@ -1544,6 +1607,28 @@ mod tests {
     }
 
     #[test]
+    fn stage_keeps_every_word_at_seven_to_one_and_its_edges_strong() {
+        // Touch A9: the theme for strong or coloured light.
+        let t = Theme::stage();
+        assert!(t.check().is_empty(), "{:?}", t.check());
+        let panels = [t.bg, t.panel(), t.raised];
+        for (what, ink) in [
+            ("text", t.text),
+            ("text_dim", t.text_dim),
+            ("text_faint", t.text_faint),
+        ] {
+            for p in panels {
+                let r = contrast(ink, p);
+                assert!(r >= 7.0, "{what} on {p:?}: {r:.2}");
+            }
+        }
+        // Panels a big step apart, and the edge 7:1 on them.
+        assert!(contrast(t.raised, t.panel()) >= 1.4);
+        assert!(contrast(t.role(Role::ControlEdge), t.panel()) >= 7.0);
+        assert!(contrast(t.on_accent, t.accent) >= 7.0);
+    }
+
+    #[test]
     fn low_contrast_is_reported() {
         let t = Theme::parse("text = #787878").unwrap();
         assert!(
@@ -1556,11 +1641,11 @@ mod tests {
     #[test]
     fn every_built_in_theme_keeps_the_colours_its_screens_drew() {
         // Phase 0 of the theme plan changes no pixel: each role is the
-        // colour the screens it replaces drew before. Light, Slate and
-        // AbleTown came later, and Synthwave was redone on 22 Nov.
+        // colour the screens it replaces drew before. Light, Slate,
+        // AbleTown and Stage came later, and Synthwave was redone on 22 Nov.
         for name in BUILTIN
             .into_iter()
-            .filter(|&n| !matches!(n, "light" | "slate" | "synthwave" | "abletown"))
+            .filter(|&n| !matches!(n, "light" | "slate" | "synthwave" | "abletown" | "stage"))
         {
             let t = Theme::builtin(name).unwrap();
             assert_eq!(t.record(), Color::rgb(0xFF4D5E), "{name}");
