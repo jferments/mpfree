@@ -161,6 +161,18 @@ pub struct Readings {
     /// The SD card is open (read-only, or for saving): Storage offers
     /// Eject card (B2c).
     pub card_open: bool,
+    /// Check card can run on the open card (an exFAT card, on a stick with
+    /// the write window): Storage offers it (the SD card plan's B4b,
+    /// screen 8d).
+    pub card_checks: bool,
+    /// The card had read or write errors and hasn't been checked clean
+    /// since: it opens read-only, and takes record on the stick (B4b).
+    pub card_errors: bool,
+    /// The card is open for saving: Storage offers Test SD card (the SD
+    /// card plan's B4c, screen 8e).
+    pub card_saves: bool,
+    /// Test SD card running, or the open card's last results (B4c).
+    pub card_test: Option<CardTest>,
     /// What the audio tracks last said about their drives, while Storage
     /// shows ([`StorageUse`]).
     pub storage: Option<StorageUse>,
@@ -204,6 +216,101 @@ impl Made {
     }
 }
 
+/// Storage's Test SD card (the SD card plan's B4c, screen 8e): running,
+/// or what the open card took when it was last tested.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CardTest {
+    /// Running, with about `left` to go at most.
+    Running { left: Duration },
+    /// The open card's last results, measured at `when` (Unix seconds),
+    /// against `now`.
+    Done {
+        when: u64,
+        now: u64,
+        results: crate::card_test::Results,
+    },
+}
+
+/// What the test writes and for how long, as its card says (the plan on
+/// the MPC: about 600 MB in about 3 minutes, `card_test::Plan::on_the_mpc`).
+pub const CARD_TEST_WRITES: &str =
+    "The test writes about 600 MB in the card's MPFree folder for 3 minutes, then deletes it.";
+
+/// Test SD card's card, in the words drawn for it (screen 8e).
+fn card_test_card(t: &CardTest) -> mpfree_ui::status_page::TestCard {
+    use mpfree_ui::status_page::TestCard;
+    match t {
+        CardTest::Running { left } => TestCard {
+            title: "Testing the SD card".to_string(),
+            when: format!("about {} min left", left.as_secs().div_ceil(60).max(1)),
+            rows: Vec::new(),
+            note: "MPFree is writing about 600 MB in the card's MPFree folder, then deletes it. Takes record on the USB stick until it's done.".to_string(),
+        },
+        CardTest::Done { when, now, results } => {
+            let r = results;
+            let mix = match r.kept_up {
+                0 => "didn't keep up with recording while playing".to_string(),
+                1 => "kept up with 1 track recording while 1 played".to_string(),
+                n => format!("kept up with {n} tracks recording while {n} played"),
+            };
+            let small = if r.small_per_s < 1.0 {
+                format!("{:.1} files a second", r.small_per_s)
+            } else if r.small_per_s.round() == 1.0 {
+                "1 file a second".to_string()
+            } else {
+                format!("{:.0} files a second", r.small_per_s)
+            };
+            TestCard {
+                title: "What this SD card can take".to_string(),
+                when: format!(
+                    "tested {}",
+                    mpfree_browser_ui::state::when_short(*when, *now)
+                ),
+                rows: vec![
+                    ("Recording and playing at once".to_string(), mix),
+                    (
+                        "Writing, with a save each second".to_string(),
+                        format!(
+                            "{:.1} MB/s · slowest save {} ms (1 in 100)",
+                            r.write_bps / 1e6,
+                            r.slowest_save.as_millis()
+                        ),
+                    ),
+                    ("Reading".to_string(), format!("{:.1} MB/s", r.read_bps / 1e6)),
+                    ("Saving small files".to_string(), small),
+                ],
+                note: format!(
+                    "MPFree keeps this for this card. Arm more tracks than it kept up with, and Storage says so before you record. {CARD_TEST_WRITES}"
+                ),
+            }
+        }
+    }
+}
+
+/// A button of the picked system's own, at the foot of its cards, left of
+/// Save a report: Storage's, while the SD card is open (the SD card plan's
+/// B2c, B4b and B4c, screens 7, 8d and 8e).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foot {
+    CheckCard,
+    /// Test SD card; `again` once the open card has results.
+    TestCard(bool),
+    StopTest,
+    EjectCard,
+}
+
+impl Foot {
+    pub fn label(self) -> &'static str {
+        match self {
+            Foot::CheckCard => "Check card",
+            Foot::TestCard(false) => "Test SD card",
+            Foot::TestCard(true) => "Test SD card again",
+            Foot::StopTest => "Stop the test",
+            Foot::EjectCard => "Eject card",
+        }
+    }
+}
+
 /// Where the page is: the system picked and the Now | This session switch.
 /// The page's cards (and their buttons) as last built, so a tap on a
 /// button finds its job.
@@ -213,6 +320,8 @@ pub struct Place {
     pub window: Window,
     /// Card `i`'s button.
     pub actions: Vec<Option<Action>>,
+    /// The foot's buttons, left to right ([`StatusView::foot`]).
+    pub foot: Vec<Foot>,
     /// Seconds since the page was last filled (its ages move).
     pub drawn: f32,
 }
@@ -223,6 +332,7 @@ impl Default for Place {
             picked: System::Sound,
             window: Window::Session,
             actions: Vec::new(),
+            foot: Vec::new(),
             drawn: 0.0,
         }
     }
@@ -589,8 +699,12 @@ pub fn view(
                             line = format!("{line} · CPU {c:.0} %");
                         }
                     }
-                    // The SD card out: where recording went (B2c).
-                    if p.kind == &kinds::CARD_OUT {
+                    // The SD card out: where recording went (B2c). Its
+                    // read and write errors, in the words drawn for them
+                    // (screen 8d), longer than a short.
+                    if p.kind == &kinds::CARD_ERRORS {
+                        line = "SD card: read and write errors".to_string();
+                    } else if p.kind == &kinds::CARD_OUT {
                         line = format!("{line} · recording on the stick");
                     } else if p.kind == &kinds::CARD_OUT_STOPPED {
                         line = format!("{line} · recording stopped");
@@ -633,7 +747,35 @@ pub fn view(
         .as_ref()
         .filter(|_| place.picked == System::Memory)
         .map(made_audio);
-    let foot = (place.picked == System::Storage && r.card_open).then(|| "Eject card".to_string());
+    // Storage's own buttons while the SD card is open: Check card where it
+    // can run, Test SD card while it is open for saving (Stop the test
+    // while it runs, with nothing else but Eject card), and Eject card.
+    let storage = place.picked == System::Storage;
+    let running = matches!(r.card_test, Some(CardTest::Running { .. }));
+    place.foot = if storage && r.card_open {
+        let mut f = Vec::new();
+        if running {
+            f.push(Foot::StopTest);
+        } else {
+            if r.card_checks {
+                f.push(Foot::CheckCard);
+            }
+            if r.card_saves {
+                let again = matches!(r.card_test, Some(CardTest::Done { .. }));
+                f.push(Foot::TestCard(again));
+            }
+        }
+        f.push(Foot::EjectCard);
+        f
+    } else {
+        Vec::new()
+    };
+    let foot = place.foot.iter().map(|f| f.label().to_string()).collect();
+    let tested = r
+        .card_test
+        .as_ref()
+        .filter(|_| storage && r.card_open)
+        .map(card_test_card);
     StatusView {
         head,
         head_tone,
@@ -645,6 +787,7 @@ pub fn view(
         cards,
         numbers,
         made,
+        tested,
         foot,
     }
 }
@@ -673,6 +816,18 @@ fn what(p: &ProblemView, r: &Readings) -> String {
             ),
             None => "Less than 1 GB is left on the SD card.".to_string(),
         };
+    }
+    // How many are armed, and how many its test kept up with (B4c).
+    if p.kind == &kinds::CARD_TOO_MANY_ARMED && p.is_now() {
+        if let (Some(u), Some(CardTest::Done { results, .. })) = (&r.storage, &r.card_test) {
+            if u.armed > results.kept_up {
+                let n = results.kept_up;
+                return format!(
+                    "{} tracks are armed, and its test kept up with {n} recording while {n} played. With more, a take may fall behind and stop.",
+                    u.armed
+                );
+            }
+        }
     }
     p.kind.what.to_string()
 }
@@ -728,12 +883,22 @@ fn numbers(system: System, r: &Readings, stopped: bool) -> Vec<(String, String)>
                 };
                 // Where the takes go; with the SD card out, until it is
                 // back, and the takes waiting for their part from it.
+                // Read and write errors on the card: the stick, until the
+                // card is checked (screen 8d).
+                let checking = !r.card && r.card_errors;
                 let to = match (out_card, stopped) {
                     (true, true) => "none: the card is out and the stick is full",
                     (true, false) => "USB stick, until the card is back",
+                    _ if checking => "USB stick, until the card is checked",
                     _ => name,
                 };
                 out.push(("Takes recorded on".to_string(), to.to_string()));
+                if checking && r.card_open {
+                    out.push((
+                        "The card".to_string(),
+                        "read only since the errors".to_string(),
+                    ));
+                }
                 if out_card {
                     let what = if stopped {
                         "Takes kept on the card"
@@ -883,6 +1048,10 @@ mod tests {
             stick: None,
             card: false,
             card_open: true,
+            card_checks: false,
+            card_errors: false,
+            card_saves: false,
+            card_test: None,
             storage: None,
             heat: None,
             engines: None,
@@ -891,7 +1060,7 @@ mod tests {
         };
         let v = view(&b, &Watch::default(), &r, &mut place, t);
         assert_eq!(v.head, "The sound dropped out");
-        assert_eq!(v.foot, None, "Eject card is Storage's");
+        assert!(v.foot.is_empty(), "Eject card is Storage's");
         assert_eq!(v.head_tone, Tone::Bad);
         assert_eq!(v.counts, "2 problems now: tap a system to see why.");
         assert_eq!(v.systems.len(), 9);
@@ -904,19 +1073,27 @@ mod tests {
         assert!(v.cards[0].now);
         assert_eq!(v.meters[0].0, "CPU");
         assert_eq!(v.meters[0].3, Tone::Bad);
-        // Storage, with the SD card open: its Eject card button; with
-        // the card closed, none.
+        // Storage, with the SD card open: its Eject card button, and Check
+        // card where a check can run (B4b); with the card closed, none.
         place.step(2);
         let v = view(&b, &Watch::default(), &r, &mut place, t);
-        assert_eq!(v.foot.as_deref(), Some("Eject card"));
-        let closed = Readings {
-            card_open: false,
+        assert_eq!(v.foot, ["Eject card"]);
+        assert_eq!(place.foot, [Foot::EjectCard]);
+        let checks = Readings {
+            card_checks: true,
             ..r.clone()
         };
-        assert_eq!(
-            view(&b, &Watch::default(), &closed, &mut place, t).foot,
-            None
-        );
+        let v = view(&b, &Watch::default(), &checks, &mut place, t);
+        assert_eq!(v.foot, ["Check card", "Eject card"]);
+        assert_eq!(place.foot, [Foot::CheckCard, Foot::EjectCard]);
+        let closed = Readings {
+            card_open: false,
+            ..checks.clone()
+        };
+        assert!(view(&b, &Watch::default(), &closed, &mut place, t)
+            .foot
+            .is_empty());
+        assert!(place.foot.is_empty());
         // Step to MIDI and sync: the port's card.
         for _ in 0..2 {
             place.step(1);
@@ -926,6 +1103,128 @@ mod tests {
         assert_eq!(v.cards[0].title, "A MIDI device isn't plugged in");
         place.step(9);
         assert_eq!(place.picked, System::Mpc, "stops at the end");
+    }
+
+    /// The SD card plan's B4c (screen 8e): Storage's Test SD card while
+    /// the card is open for saving, Stop the test while it runs, and what
+    /// the open card took when it was last tested, in the words drawn; more
+    /// tracks armed than it kept up with, said with how many.
+    #[test]
+    fn storage_says_what_the_sd_card_took_and_offers_its_test() {
+        use crate::card_test::Results;
+        let t = Instant::now();
+        let mut place = Place {
+            picked: System::Storage,
+            ..Place::default()
+        };
+        let open = Readings {
+            card_open: true,
+            card_checks: true,
+            card_saves: true,
+            ..Readings::default()
+        };
+        let v = view(&Board::new(), &Watch::default(), &open, &mut place, t);
+        assert_eq!(v.foot, ["Check card", "Test SD card", "Eject card"]);
+        assert_eq!(v.tested, None);
+        // Read only: no test.
+        let read_only = Readings {
+            card_saves: false,
+            ..open.clone()
+        };
+        let v = view(&Board::new(), &Watch::default(), &read_only, &mut place, t);
+        assert_eq!(v.foot, ["Check card", "Eject card"]);
+        // Running: Stop the test and Eject card, and how long is left.
+        let running = Readings {
+            card_test: Some(CardTest::Running {
+                left: Duration::from_secs(130),
+            }),
+            ..open.clone()
+        };
+        let v = view(&Board::new(), &Watch::default(), &running, &mut place, t);
+        assert_eq!(v.foot, ["Stop the test", "Eject card"]);
+        assert_eq!(place.foot, [Foot::StopTest, Foot::EjectCard]);
+        let tc = v.tested.unwrap();
+        assert_eq!(tc.title, "Testing the SD card");
+        assert_eq!(tc.when, "about 3 min left");
+        assert!(tc.rows.is_empty());
+        // Done: what it took, as drawn, and Test SD card again.
+        let results = Results {
+            kept_up: 8,
+            write_bps: 9.7e6,
+            slowest_save: Duration::from_millis(33),
+            read_bps: 11.5e6,
+            small_per_s: 7.2,
+        };
+        // 29 Nov 2026 07:10 UTC, an hour before now.
+        let when = 1_795_936_200;
+        let done = Readings {
+            card_test: Some(CardTest::Done {
+                when,
+                now: when + 3600,
+                results: results.clone(),
+            }),
+            ..open.clone()
+        };
+        let v = view(&Board::new(), &Watch::default(), &done, &mut place, t);
+        assert_eq!(v.foot, ["Check card", "Test SD card again", "Eject card"]);
+        assert_eq!(
+            place.foot,
+            [Foot::CheckCard, Foot::TestCard(true), Foot::EjectCard]
+        );
+        let tc = v.tested.unwrap();
+        assert_eq!(tc.title, "What this SD card can take");
+        assert_eq!(tc.when, "tested today 07:10 UTC");
+        let rows: Vec<(&str, &str)> = tc
+            .rows
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "Recording and playing at once",
+                    "kept up with 8 tracks recording while 8 played"
+                ),
+                (
+                    "Writing, with a save each second",
+                    "9.7 MB/s · slowest save 33 ms (1 in 100)"
+                ),
+                ("Reading", "11.5 MB/s"),
+                ("Saving small files", "7 files a second"),
+            ]
+        );
+        assert!(tc.note.starts_with("MPFree keeps this for this card."));
+        assert!(tc.note.ends_with(CARD_TEST_WRITES));
+        // Another system, or the card closed: no card, no buttons.
+        let closed = Readings {
+            card_open: false,
+            ..done.clone()
+        };
+        let v = view(&Board::new(), &Watch::default(), &closed, &mut place, t);
+        assert!(v.tested.is_none() && v.foot.is_empty());
+        // More armed than it kept up with: how many, on its card.
+        let mut b = board_with(&[Report::began(&kinds::CARD_TOO_MANY_ARMED)], t);
+        let t = t + Duration::from_secs(2);
+        b.tick(t);
+        let armed = Readings {
+            card: true,
+            storage: Some(StorageUse {
+                armed: 10,
+                ..StorageUse::default()
+            }),
+            ..done.clone()
+        };
+        let v = view(&b, &Watch::default(), &armed, &mut place, t);
+        assert_eq!(
+            v.cards[0].title,
+            "More tracks are armed than the SD card kept up with"
+        );
+        assert_eq!(
+            v.cards[0].what,
+            "10 tracks are armed, and its test kept up with 8 recording while 8 played. With more, a take may fall behind and stop."
+        );
+        assert!(v.tested.is_some(), "after the problems' cards");
     }
 
     #[test]
@@ -1085,7 +1384,7 @@ mod tests {
                 ("The SD card's size".to_string(), "63.9 GB".to_string()),
             ]
         );
-        assert_eq!(v.foot.as_deref(), Some("Eject card"));
+        assert_eq!(v.foot, ["Eject card"]);
         // Nearly full: the minutes left at the tracks armed now.
         let r = Readings {
             stick: Some(Room {
@@ -1175,7 +1474,7 @@ mod tests {
                 ("The stick's size".to_string(), "15.9 GB".to_string()),
             ]
         );
-        assert_eq!(v.foot, None, "nothing to eject");
+        assert!(v.foot.is_empty(), "nothing to eject");
         // The stick couldn't take over: red, and no room to give.
         let mut b = board_with(&[Report::began(&kinds::CARD_OUT_STOPPED)], t);
         b.tick(t + Duration::from_secs(2));

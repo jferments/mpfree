@@ -3,7 +3,9 @@
 //! and a stop handler (signal, unlink, raise) for the safe start
 //! ([`remove_on_stop`], crash.rs); and statvfs, through the `libc` crate's
 //! own definitions for the target, which only reads how full the drive
-//! the audio tracks record to is ([`drive_room`]).
+//! the audio tracks record to is ([`drive_room`]); and posix_fadvise, which
+//! only drops a file's clean pages from the cache, for Test SD card
+//! ([`drop_cache`], card_test.rs).
 //!
 //! Every ioctl request number and structure size here is for the MPC One's
 //! 32-bit ARM (armv7, EABI5 hard-float). They were checked against the
@@ -202,6 +204,19 @@ pub fn drive_room(dir: &Path) -> Option<(bool, u64, u64)> {
     // 64-bit here, as disktest's `free_bytes` reads them.
     let frag = s.f_frsize as u64;
     Some((writable, s.f_bavail as u64 * frag, s.f_blocks as u64 * frag))
+}
+
+/// Drops the file's clean pages from the page cache
+/// (`posix_fadvise(POSIX_FADV_DONTNEED)`, that file only), so the next
+/// reads come from the drive (Test SD card, card_test.rs). Changes nothing
+/// on the drive; a failure only leaves the pages cached.
+pub fn drop_cache(f: &std::fs::File) {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: a valid descriptor for as long as `f` lives; the call takes
+    // only integers and changes no memory of ours.
+    unsafe {
+        libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+    }
 }
 
 /// From now on a stop from outside (SIGTERM as `systemctl stop` sends it,

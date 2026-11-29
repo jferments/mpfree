@@ -1468,6 +1468,12 @@ impl DriveSeen {
         self.card.load(Ordering::Relaxed)
     }
 
+    /// Says the drive watched is the SD card (`card`) or the stick, as
+    /// [`watch_drive`] does at each look: for a drive standing in for one.
+    pub fn set_on_card(&self, card: bool) {
+        self.card.store(card, Ordering::Relaxed);
+    }
+
     /// Bytes a second the armed takes record, at the last look (0 with
     /// none armed).
     pub fn armed_bytes_per_s(&self) -> u64 {

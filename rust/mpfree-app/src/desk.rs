@@ -870,6 +870,7 @@ impl Desk<'_> {
             | gui::FromUi::Preview(_)
             | gui::FromUi::PreviewStop
             | gui::FromUi::SaveBrowserLists(_)
+            | gui::FromUi::SaveCardTests(_)
             | gui::FromUi::ScreenPicture(_)
             | gui::FromUi::SaveReport(_)
             | gui::FromUi::ClearCopies { .. }
