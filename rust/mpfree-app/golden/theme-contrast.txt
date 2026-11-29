@@ -9,6 +9,7 @@ abletown arp-pattern-mine 1 # the Pattern mode's Edit pattern and Record on pads
 abletown arp-pattern-rolls 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
 abletown arp-workspace-record 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+abletown arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 abletown arrange-instruments 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser 2 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown browser-samples 6 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
@@ -94,6 +95,7 @@ abletown synth-table 6 # AbleTown (22 Nov): faded off-state labels and small mar
 abletown synth-voice 7 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown xy-banner 3 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
 console arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+console arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 console arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 console arrange-list-scene-card 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 console arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
@@ -202,6 +204,7 @@ console synth-table 3 # before the theme refactor (phase 0 baseline)
 console synth-voice 2 # before the theme refactor (phase 0 baseline)
 console xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
 default arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+default arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 default arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 default arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 default arrange-song-picks-drag 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
@@ -254,6 +257,7 @@ default synth-voice 2 # before the theme refactor (phase 0 baseline)
 default xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
 light arrange-clips-audio-made-at 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+light arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 light arrange-instruments 2 # Light (phase 4): faint text, under 3:1 in Default too; touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light arrange-list 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 light arrange-list-link 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
@@ -336,6 +340,7 @@ slate arp-pattern-mine 1 # the Pattern mode's Edit pattern and Record on pads bu
 slate arp-pattern-rolls 1 # the Pattern mode's Edit pattern and Record on pads buttons, as before this change; none of the pattern list's
 slate arp-workspace-record 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+slate arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 slate arrange-instruments 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate arrange-song-chord-picker 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 slate arrange-song-chords 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
@@ -407,6 +412,7 @@ slate synth-table 6 # Slate (22 Nov): faded off-state labels and small marks on 
 slate synth-voice 7 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate xy-banner 2 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
 spaceship arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+spaceship arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 spaceship arrange-instruments 1 # before the theme refactor (phase 0 baseline)
 spaceship arrange-show 2 # the transport bar's faint Undo, as on every Arrange page in this theme (live shows B1); touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 spaceship browser 2 # before the theme refactor (phase 0 baseline)
@@ -458,6 +464,7 @@ spaceship synth-table 3 # before the theme refactor (phase 0 baseline)
 spaceship synth-voice 2 # before the theme refactor (phase 0 baseline)
 spaceship xy-banner 1 # the Synth tab's own runs under the XY banner (as synth); the banner's text reads
 stage arrange-clips-loop-card 8 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
+stage arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 stage arrange-instruments 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 stage clips 11 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 stage clips-add-part 8 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
@@ -492,6 +499,7 @@ stage sequencer-gear-lanes 1 # Stage (touch A9 step 5, 29 Nov): as in Default, m
 stage sequencer-silent-locks 1 # Stage (touch A9 step 5, 29 Nov): as in Default, mostly the clip rings' faint tracks (marks), the clip cards' faint lines and Play's 16 Levels cells; what is left to raise
 synthwave arrange-clips-audio-made-at 1 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave arrange-clips-loop-card 8 # 4e.5b (main, 29 Nov): the loop card's page; each loop cell's ring has its track faint on the cell, as a playing clip's (marks under 3:1, as on clips); touch A9: what is left to raise
+synthwave arrange-clips-loop-print 8 # new screen (audio tracks 5e, on main 29 Nov): the Clips grid's runs, as arrange-clips-loop-card (each loop cell's ring and the playing clips' rings, their track faint on the cell: marks); none of the Print row's or its line's (14 px, dim at 4.5:1); touch A9: what is left to raise
 synthwave arrange-instruments 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave arrange-list-scene-card 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
 synthwave arrange-show 2 # touch A9 (29 Nov): a performance page, so words count under 4.5:1 and marks and faded words under 3:1, each by its faintest part; what is left to raise
