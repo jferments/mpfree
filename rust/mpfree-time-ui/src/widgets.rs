@@ -3682,6 +3682,73 @@ mod tests {
     use super::*;
     use mpfree_ui::{Fonts, SoftCanvas, Theme, Ui};
 
+    /// A clip cell's states, two at a time, as each kind of colour vision
+    /// sees them (touch A9, the state-pair report): no two may read as one
+    /// where normal vision tells them apart, in any built-in theme, at
+    /// Make's height or the compact one: a ring, an outline or a word
+    /// tells each pair apart, not their colours alone.
+    #[test]
+    fn a_clip_cells_states_differ_by_more_than_colour() {
+        use mpfree_ui::vision::{apart, Vision, ALIKE};
+        let states = [
+            ("empty", CellState::Empty, false),
+            ("stopped", CellState::Stopped, false),
+            ("queued", CellState::Queued, false),
+            ("playing", CellState::Playing, false),
+            ("cued", CellState::Playing, true),
+            ("recording", CellState::Recording, false),
+            ("armed", CellState::Armed, false),
+        ];
+        let mut fonts = Fonts::embedded();
+        let mut found = Vec::new();
+        for name in mpfree_ui::theme::BUILTIN {
+            let theme = Theme::builtin(name).unwrap();
+            for h in [72, 48] {
+                let looks: Vec<Vec<u8>> = states
+                    .iter()
+                    .map(|&(_, state, cued)| {
+                        let cell = GridCell {
+                            state,
+                            cued,
+                            name: "Verse".into(),
+                            detail: if cued { "until 7.1" } else { "2 bars" }.into(),
+                            foot: "24 notes".into(),
+                            progress: 0.4,
+                            ..GridCell::default()
+                        };
+                        let mut canvas = SoftCanvas::new(180, h + 20);
+                        let mut styled = mpfree_ui::Styled::new(&mut canvas, &theme);
+                        styled.fill_rect(Rect::new(0, 0, 180, h + 20), theme.panel());
+                        let mut cx = PaintCx {
+                            canvas: &mut styled,
+                            theme: &theme,
+                            fonts: &mut fonts,
+                        };
+                        paint_cell(&mut cx, Rect::new(10, 10, 160, h), &cell, theme.track[0]);
+                        canvas.to_rgb()
+                    })
+                    .collect();
+                for i in 0..states.len() {
+                    for j in i + 1..states.len() {
+                        if apart(&looks[i], &looks[j], None) < ALIKE {
+                            continue;
+                        }
+                        for v in Vision::ALL {
+                            if apart(&looks[i], &looks[j], Some(v)) < ALIKE {
+                                found.push((name, states[i].0, states[j].0, v.name(), h));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "clip states that read as one under a kind of colour vision (theme, \
+             states, vision, cell height): {found:?}"
+        );
+    }
+
     #[test]
     fn a_waiting_line_drops_words_until_it_fits() {
         let fits = |n: usize| move |s: &str| s.len() <= n;

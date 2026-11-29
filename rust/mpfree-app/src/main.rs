@@ -49,6 +49,10 @@
 //!                      44.1 kHz, 128-frame periods, 3 periods, as the stock app
 //!                      does) and logs every underrun and late period
 //!   --preview DIR      host only: draws sample screens to new PNG files in DIR
+//!   --vision protan|deutan|tritan|grey
+//!                      with --preview or --contact-sheet: the screens as
+//!                      someone with that kind of colour blindness sees them,
+//!                      or in grey (mpfree_ui::vision; touch A9)
 //!   --display-lists DIR
 //!                      host only: records each sample page's first two frames
 //!                      as display lists, new NAME.mpdl files in DIR (for
@@ -299,6 +303,9 @@ struct Options {
     bold_font: Option<PathBuf>,
     mono_font: Option<PathBuf>,
     theme: Option<String>,
+    /// `--vision NAME`: previews and contact sheets as that kind of colour
+    /// vision sees them ([`mpfree_ui::vision::Vision`]).
+    vision: Option<mpfree_ui::vision::Vision>,
     kits: PathBuf,
     keep_screen: bool,
     /// An arp pattern library file to read at start (read-only). It takes
@@ -372,6 +379,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         bold_font: None,
         mono_font: None,
         theme: None,
+        vision: None,
         kits: PathBuf::from(KIT_PATH),
         keep_screen: false,
         patterns: None,
@@ -424,6 +432,13 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--bold-font" => o.bold_font = Some(PathBuf::from(value()?)),
             "--mono-font" => o.mono_font = Some(PathBuf::from(value()?)),
             "--theme" => o.theme = Some(value()?),
+            "--vision" => {
+                let v = value()?;
+                o.vision =
+                    Some(mpfree_ui::vision::Vision::parse(&v).ok_or_else(|| {
+                        format!("--vision {v:?}: try protan, deutan, tritan or grey")
+                    })?)
+            }
             "--kits" => o.kits = PathBuf::from(value()?),
             "--keep-screen" => o.keep_screen = true,
             "--time-thread" => o.time_thread = true,
@@ -17720,12 +17735,17 @@ impl Gaps {
 
 // ---------------------------------------------------------------- preview (host)
 
-fn write_png(path: &Path, canvas: &SoftCanvas) -> Result<(), String> {
-    let png = mpfree_ui::png::encode_rgb(
-        canvas.width() as u32,
-        canvas.height() as u32,
-        &canvas.to_rgb(),
-    );
+/// A screen as a new PNG file, as `vision` sees it when given (`--vision`).
+fn write_png(
+    path: &Path,
+    canvas: &SoftCanvas,
+    vision: Option<mpfree_ui::vision::Vision>,
+) -> Result<(), String> {
+    let mut rgb = canvas.to_rgb();
+    if let Some(v) = vision {
+        v.apply(&mut rgb);
+    }
+    let png = mpfree_ui::png::encode_rgb(canvas.width() as u32, canvas.height() as u32, &rgb);
     // New files only: never overwrite.
     OpenOptions::new()
         .write(true)
@@ -17764,7 +17784,7 @@ fn preview(o: &Options) -> Result<(), String> {
     }
     c.set_status("up 42 s");
     c.draw()?;
-    write_png(&dir.join("console.png"), c.canvas())?;
+    write_png(&dir.join("console.png"), c.canvas(), o.vision)?;
     let font_error = fonts().err();
     if let Some(e) = font_error {
         return Err(e);
@@ -17774,7 +17794,7 @@ fn preview(o: &Options) -> Result<(), String> {
         let (w, h) = p.ui.size();
         let mut canvas = SoftCanvas::new(w, h);
         p.ui.paint(&mut canvas);
-        write_png(&dir.join(format!("{name}.png")), &canvas)?;
+        write_png(&dir.join(format!("{name}.png")), &canvas, o.vision)?;
     }
     Ok(())
 }
@@ -18096,7 +18116,11 @@ fn contact_sheet(o: &Options) -> Result<(), String> {
             let (w, h) = p.ui.size();
             let mut canvas = SoftCanvas::new(w, h);
             p.ui.paint(&mut canvas);
-            write_png(&dir.join(sub).join(format!("{name}.png")), &canvas)?;
+            write_png(
+                &dir.join(sub).join(format!("{name}.png")),
+                &canvas,
+                o.vision,
+            )?;
         }
         names.push(name);
     }
