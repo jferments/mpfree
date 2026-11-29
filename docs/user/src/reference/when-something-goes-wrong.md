@@ -150,7 +150,7 @@ Each problem below starts with its colour. A **Note** is listed on the System st
 
 ### The SD card came out
 
-**Yellow.** The SD card came out while audio track takes were recording on it. What each take saved there is still on the card, and recording carries on on the USB stick, so nothing is lost. **Try:** put the same card back in: MPFree joins each take's two parts into one take on the USB stick, and nothing is written to the card for it. Until then, each take plays silence where its first part is. System status's **Storage** lists the takes waiting for their part.
+**Yellow.** The SD card came out while audio track takes were recording on it. What each take saved there is still on the card, and recording carries on on the USB stick, so nothing is lost. **Try:** put the same card back in: MPFree joins each take's two parts into one take on the USB stick, and nothing is written to the card for it (the card's spare copy of each first part is removed from its hidden work folder later, once the card is open for recording). Until then, each take plays silence where its first part is. System status's **Storage** lists the takes waiting for their part.
 
 ### The stick is nearly full
 

@@ -1305,6 +1305,12 @@ pub enum ToUi {
     /// Something the project keeps changed with the controls (a Synth tab
     /// option, the arp): the work is unsaved.
     Edited,
+    /// A take that carried on on the stick when the SD card went was made
+    /// whole there (its first part brought back from the card): the
+    /// project's copy of it has the zeros until the next save, so the work
+    /// is unsaved, and the card's spare copy of the part can go
+    /// ([`crate::card_takes::CardTakes::joined`]).
+    TakeJoined,
     /// A line shown in place of the hint for [`TELL_SECONDS`] (it was
     /// logged as a `Line` too): why something did nothing.
     Tell(String),
@@ -12459,6 +12465,7 @@ impl Player {
                 | ToUi::ParamsMoved(_)
                 | ToUi::Macros(_)
                 | ToUi::Edited
+                | ToUi::TakeJoined
         ) {
             self.mark_unsaved();
         }
@@ -13222,6 +13229,10 @@ impl Player {
                 self.refresh_play();
             }
             ToUi::Edited => {}
+            ToUi::TakeJoined => {
+                let dos = self.card_takes.joined();
+                self.card_do(dos);
+            }
             // The engines an open replaced: freed here. The open is in:
             // nothing is unsaved (its own news in the next moments isn't
             // an edit).

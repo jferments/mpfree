@@ -2548,6 +2548,11 @@ impl Session {
         if let Some(line) = self.tracks.take_file_line() {
             self.out.note(&line);
         }
+        // As main.rs: a take made whole is unsaved work, and the SD card's
+        // spare copy of its part can go.
+        if self.tracks.take_joined() {
+            self.out.show(ToUi::TakeJoined);
+        }
         if let Some(what) = self.tracks.take_left_out() {
             self.out.left_out(what);
         }

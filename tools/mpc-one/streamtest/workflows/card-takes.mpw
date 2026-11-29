@@ -75,13 +75,20 @@ button STOP
 wait 2
 # Use the card again: it opens for saving, takes record on it again, and each
 # take that carried on on the stick gets its first part back from it, into its
-# file on the stick (nothing is written to the card for that).
+# file on the stick. The card's recovery leaves those parts for the join (they
+# are no cut-off takes), and once each take is whole its spare part goes from
+# the card's work folder, so the card's Recordings get no second copy.
 mark card-again
 tap browser button Use the card again
 wait 20
 expect audio tracks: each take is saved to a file as it records, on the SD card
+expect have their first part here, left for the join
 expect take came back from it, and the take is whole on the USB stick
+expect removed from the SD card's work folder
 expect-not couldn't come back from the SD card
+expect-not was cut off while it recorded
+expect-not couldn't be checked
+expect-not Takes from last time were recovered
 # The eight takes play back from their files, with the song.
 mark play-back
 tap header tab Arrange
