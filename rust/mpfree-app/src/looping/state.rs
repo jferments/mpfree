@@ -285,6 +285,9 @@ impl LoopHost {
             copy_no_room: std::array::from_fn(|n| self.printer.no_room_for(n)),
             printing: self.print_shown(),
             coming_back: self.print_back_progress(),
+            overdub: self.overdub_shown(),
+            free_bytes: self.loop_free_bytes(),
+            slot_free: self.overdub_slot_free(),
         }
     }
 }

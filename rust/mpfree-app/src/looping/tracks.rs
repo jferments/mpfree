@@ -108,7 +108,9 @@ impl LoopHost {
         loops: &mpfree_audiotracks::LoopPlayer,
     ) {
         let prints = &self.prints;
-        let printed = |id| prints.iter().any(|r| r.id == id);
+        // An Overdub's loop, before its commit (6.2), is silent too.
+        let held = self.overdub_slot_held().and_then(|n| self.on_tracks.id(n));
+        let printed = |id| prints.iter().any(|r| r.id == id) || held.is_some_and(|h| h.0 == id);
         self.on_tracks
             .tell(&mut self.looper, project, loops, printed);
     }

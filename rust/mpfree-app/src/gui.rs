@@ -1217,6 +1217,10 @@ fn loops_info(v: &crate::looping::LooperView) -> mpfree_time_ui::view::LoopsInfo
     // A cell's Print (5e, board 7), and a printed loop coming back.
     info.printing = v.printing;
     info.coming_back = v.coming_back;
+    // A take clip's Overdub (6.2, board 7), and the room for one.
+    info.overdub = v.overdub;
+    info.free_bytes = v.free_bytes;
+    info.slot_free = v.slot_free;
     info.in_use = v.loops.iter().filter(|s| s.phase != Phase::Empty).count();
     info.waiting = v.loops.iter().any(|s| s.phase == Phase::Armed);
     info.recording = v.loops.iter().any(|s| s.phase == Phase::Recording);
@@ -28214,14 +28218,85 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
                 a.tempos = vec![120.0, 96.0, 96.0];
                 a.no_reverse = Some("Consolidate it first (Tools)".into());
             }
-            let mut p = shown(&comp, true);
-            if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
-                l.selected = time_view::AUDIO_TOOLS;
+            // The looper as Overdub sees it (phase 6.2, board 7): a slot
+            // free, `free` bytes of loop memory, and the Overdub under way.
+            let looper = |free: u64, overdub| {
+                ToUi::Looper(Box::new(crate::looping::LooperView {
+                    slot_free: true,
+                    free_bytes: free,
+                    overdub,
+                    ..Default::default()
+                }))
+            };
+            // One pass of Riff at its own 120 BPM: 2 bars, 4 s.
+            let riff_bytes = crate::looping::overdub_bytes(4 * crate::RATE as usize);
+            let tools = |st: &time_view::TimeState, v: ToUi| {
+                let mut p = shown(st, true);
+                p.apply(v);
+                if let Some(l) = p.ui.get_mut::<OptionList>(time_view::CLIP_CARD) {
+                    l.selected = time_view::AUDIO_TOOLS;
+                }
+                p.time_page.clip_tools = Some((guitar, 0));
+                p.time_page.update(&mut p.ui, &p.time);
+                p.refresh_hint();
+                p
+            };
+            if let Some(a) = comp.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.loop_bytes = riff_bytes;
             }
-            p.time_page.clip_tools = Some((guitar, 0));
+            out.push((
+                "arrange-clips-audio-tools",
+                tools(&comp, looper(120_000_000, None)),
+            ));
+            // Riff's Overdub (phase 6.2, board 7): Riff on Stretch, playing
+            // since bar 15, its next pass at 17.1. Its pass loading into
+            // the looper (7a); then waiting for 17.1, the tools closed, with
+            // the hint line a tap left; and refused, the loop memory short
+            // for a longer Riff (7b).
+            let bar = 4 * i64::from(mpfree_transport::time::PPQ);
+            let mut od = state.clone();
+            od.cues.retain(|c| c.track != guitar);
+            od.launches.push(mpfree_play::Launch {
+                track: guitar,
+                slot: 0,
+                origin: 14 * bar,
+                start: 0,
+            });
+            if let Some(a) = od.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.tempo = (mpfree_seq::FollowTempo::Stretch, false);
+                a.loop_bytes = riff_bytes;
+            }
+            let cell = (guitar, 0);
+            out.push((
+                "arrange-clips-audio-overdub",
+                tools(&od, looper(120_000_000, Some((cell, Ok(0.4))))),
+            ));
+            let mut p = shown(&od, true);
+            p.apply(looper(120_000_000, Some((cell, Err(16 * bar)))));
             p.time_page.update(&mut p.ui, &p.time);
-            p.refresh_hint();
-            out.push(("arrange-clips-audio-tools", p));
+            p.tell(
+                "Overdub: Riff plays on as it is, and is a loop from its next pass, 17.1 \u{b7} UNDO takes it back",
+            );
+            out.push(("arrange-clips-audio-overdub-wait", p));
+            if let Some(a) = od.tracks[guitar].slots[0]
+                .as_mut()
+                .and_then(|c| c.audio.as_mut())
+            {
+                a.loop_bytes = 41_000_000;
+            }
+            let mut p = tools(&od, looper(12_000_000, None));
+            if let Some(c) = p.time.tracks[guitar].slots[0].as_ref() {
+                if let (_, Some((_, hint))) = time_view::clip_overdub_words(&p.time, c) {
+                    p.tell(&hint);
+                }
+            }
+            out.push(("arrange-clips-audio-overdub-short", p));
             let mut stretch = state.clone();
             let riff = |st: &mut time_view::TimeState| {
                 st.tracks[guitar].slots[0]

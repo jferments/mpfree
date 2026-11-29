@@ -187,6 +187,7 @@ pub struct Session {
     loop_group: crate::loop_group::LoopGroup,
     /// A loop cell's Print under way (audio tracks 5e), as main.rs.
     loop_prints: crate::loop_print::LoopPrints,
+    loop_overdubs: crate::loop_overdub::LoopOverdubs,
     /// The tempo a free first loop set, for the app at the next period
     /// (main.rs's `loop_tempo`).
     loop_tempo: Option<f64>,
@@ -442,6 +443,7 @@ impl Session {
             one_undo: crate::one_undo::OneUndo::default(),
             loop_group: crate::loop_group::LoopGroup::new(RATE),
             loop_prints: crate::loop_print::LoopPrints::default(),
+            loop_overdubs: crate::loop_overdub::LoopOverdubs::default(),
             tracks: audiotracks::TrackHost::new(RATE, 2),
             needs_rev: 0,
             loop_keeps: [(0, 0.0); mpfree_looper::MAX_LOOPS],
@@ -2187,6 +2189,16 @@ impl Session {
             mpfree_transport::State::Recording | mpfree_transport::State::CountIn
         );
         if let Some(line) = self.loop_prints.tend(
+            &mut self.out,
+            &mut self.time,
+            &mut self.tracks,
+            &mut self.looper,
+            recording,
+        ) {
+            self.out.show(ToUi::Tell(line));
+        }
+        // A take clip's Overdub (6.2), as main.rs.
+        if let Some(line) = self.loop_overdubs.tend(
             &mut self.out,
             &mut self.time,
             &mut self.tracks,

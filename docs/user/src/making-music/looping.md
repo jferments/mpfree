@@ -439,6 +439,8 @@ A project opens with nothing launched, as its clips do: tap a loop's cell, or it
 4. Press **REC**. Press **PLAY** if the music is stopped; the loop starts on the next bar line.
 5. Press **REC** again: the loop closes on the next bar line and plays in that cell, straight on, through the track.
 
+A take clip already in a cell can become a loop too, to record layers over it: **Overdub** in the clip's tools on the Clip tab turns it into a loop at its next pass, sounding the same (see [The Clip tab for an audio clip](audio-tracks.md#the-clip-tab-for-an-audio-clip)).
+
 With a loop's cell picked, **REC** and **OVERDUB** add a layer to it ("REC → Vox loop · overdub"). One loop records at a time: REC on another armed cell while a loop's first pass records closes that loop on the bar line and starts the new one, and the chip says so first, in amber ("REC → Bass · row 2 · closes Vocal's loop"). With all eight loops in cells, REC into an empty cell is refused ("REC: 8 loops · clear one"): clear a loop on the Looper tab first. With song mode on, REC records takes on the song instead of a loop (see [Recording audio tracks](audio-tracks.md)).
 
 ### A loop's cell on the Clip tab

@@ -293,13 +293,15 @@ pub struct OneUndo {
     print_back: Option<PrintPending>,
 }
 
-/// A Print's step whose UNDO waits for its loop to come back into a slot
-/// from its layers' files (phase 5e): the step and its words, the slot,
-/// the layers' recordings in play order, their audio read so far, and
-/// whether the loop is loading.
+/// A Print's step whose UNDO (phase 5e), or an Overdub's whose REDO
+/// (`redo`, phase 6.2), waits for its loop to come back into a slot from
+/// its layers' files: the step and its words, the slot, the layers'
+/// recordings in play order, their audio read so far, and whether the
+/// loop is loading.
 #[derive(Debug)]
 struct PrintPending {
     txn: TransactionId,
+    redo: bool,
     said: String,
     slot: usize,
     recs: Vec<u128>,
@@ -452,11 +454,12 @@ impl OneUndo {
         fx
     }
 
-    /// A Print's loop coming back for its step's UNDO (phase 5e): each
-    /// layer's file read in turn by the audio tracks' worker, then the
-    /// loop loaded into its slot, silent; once it is in, the time engine's
-    /// UNDO puts the cell back to the loop, if the step is still the next.
-    /// Once a period (in [`OneUndo::tend`]).
+    /// A Print's loop coming back for its step's UNDO (phase 5e), or an
+    /// Overdub's for its REDO (6.2): each layer's file read in turn by the
+    /// audio tracks' worker, then the loop loaded into its slot, silent;
+    /// once it is in, the time engine's UNDO (REDO) puts the cell back to
+    /// the loop, if the step is still the next. Once a period (in
+    /// [`OneUndo::tend`]).
     fn tend_print_back(
         &mut self,
         out: &mut Out,
@@ -519,14 +522,16 @@ impl OneUndo {
             return Vec::new();
         };
         let p = self.print_back.take().expect("checked");
-        out.note(&format!(
-            "one undo: the printed loop is back in Loop {}",
-            slot + 1
-        ));
-        if self.next(false).map(|e| e.txn) != Some(p.txn) {
+        out.note(&format!("one undo: the loop is back in Loop {}", slot + 1));
+        if self.next(p.redo).map(|e| e.txn) != Some(p.txn) {
             return Vec::new();
         }
-        match time.act(TimeAction::Undo) {
+        let act = if p.redo {
+            TimeAction::Redo
+        } else {
+            TimeAction::Undo
+        };
+        match time.act(act) {
             Ok(line) => {
                 out.note(&line);
                 // Its cell names it again: on its track from the next
@@ -779,11 +784,11 @@ pub fn press(
     let did = if redo { "Redid" } else { "Undid" };
     let said = format!("{did} {}", e.words);
     match e.part {
-        // A Print's step (phase 5e): its loop comes back first, if no slot
-        // holds it.
-        Part::Time if !redo && looper.print_needs_back(e.txn) => {
+        // A Print's step for its UNDO (phase 5e), or an Overdub's for its
+        // REDO (6.2): its loop comes back first, if no slot holds it.
+        Part::Time if looper.print_needs_back(e.txn, redo) => {
             let txn = e.txn;
-            print_back(one, out, tracks, looper, txn, said)
+            print_back(one, out, tracks, looper, (txn, redo), said)
         }
         Part::Time => {
             let a = if redo {
@@ -870,16 +875,17 @@ fn bring_back(
     vec![app::Effect::Tell(line)]
 }
 
-/// UNDO of Print step `txn` (phase 5e): its loop comes back into a free
-/// slot first, read from its layers' files while the take clip plays on
-/// ([`OneUndo::tend`] then takes the step back). Says why not, changing
+/// UNDO of Print step `txn` (phase 5e), or REDO of an Overdub's
+/// (`redo`, 6.2): its loop comes back into a free slot first, read from
+/// its layers' files while the take clip plays on ([`OneUndo::tend`]
+/// then takes the step back or brings it back). Says why not, changing
 /// nothing.
 fn print_back(
     one: &mut OneUndo,
     out: &mut Out,
     tracks: &mut TrackHost,
     looper: &mut LoopHost,
-    txn: TransactionId,
+    (txn, redo): (TransactionId, bool),
     said: String,
 ) -> Vec<app::Effect> {
     let begun = looper.begin_print_back(txn).and_then(|recs| {
@@ -895,13 +901,14 @@ fn print_back(
     let (slot, recs) = match begun {
         Ok(b) => b,
         Err(why) => {
-            let line = format!("The printed loop can't come back: {why}");
+            let line = format!("The loop can't come back: {why}");
             out.note(&format!("one undo: {line}"));
             return vec![app::Effect::Tell(line)];
         }
     };
     one.print_back = Some(PrintPending {
         txn,
+        redo,
         said,
         slot,
         recs,

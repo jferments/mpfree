@@ -144,6 +144,8 @@ impl LoopHost {
         self.print_off();
         self.prints.clear();
         self.print_back = None;
+        // An Overdub under way goes too (6.2): its loop with the rest.
+        self.overdub = None;
         self.tend_open();
         "looper: every loop fades out for the project".into()
     }

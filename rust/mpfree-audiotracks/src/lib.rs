@@ -5456,8 +5456,18 @@ impl AudioTracks {
     /// out over as the run did; a clip's ring for a clip). No
     /// copies: a region on Stretch reads its recording (the caller renders
     /// none at another tempo than its own), and a take not in memory is
-    /// silent (the caller refuses one). Does not allocate.
-    pub fn render_run(&mut self, regions: &[Region], map: &TempoMap, f: u64, dst: &mut [f32]) {
+    /// silent (the caller refuses one). With `seam` (a looping clip's
+    /// steady pass, Overdub, 6.2) the first region opens and the last
+    /// closes with it, as the player joins one pass to the next. Does not
+    /// allocate.
+    pub(crate) fn render_run(
+        &mut self,
+        regions: &[Region],
+        map: &TempoMap,
+        f: u64,
+        dst: &mut [f32],
+        seam: Option<Join>,
+    ) {
         let Some(first) = regions.first() else {
             return;
         };
@@ -5504,12 +5514,14 @@ impl AudioTracks {
                 if tail(r) < tick0 && i + 1 < regions.len() {
                     continue;
                 }
+                // A looping clip's steady pass (Overdub, 6.2): its first
+                // opens and its last closes with the clip's seam.
                 let before = match i.checked_sub(1) {
-                    None => Join::Straight,
+                    None => seam.unwrap_or(Join::Straight),
                     Some(h) => join(&regions[h], r, map, rate),
                 };
                 let after = match regions.get(i + 1) {
-                    None => Join::Tail,
+                    None => seam.unwrap_or(Join::Tail),
                     Some(nx) => join(r, nx, map, rate),
                 };
                 let (start, end) = (r.start as f64, r.end as f64);

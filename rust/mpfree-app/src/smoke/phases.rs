@@ -1855,6 +1855,289 @@ mod looper {
         });
     }
 
+    /// A session whose Audio 1 cell (track 8, the first row) holds
+    /// "Riff", a take clip `bars` long at `bpm` (the song's tempo too) on
+    /// a take of its own that rings on past the clip's end (a tone whose
+    /// level moves, so a frame out of place shows), at gain 0.7, launched
+    /// and playing, every period's output heard from then on. The
+    /// session's audio tracks hold `seconds` of takes.
+    fn a_take_clip(tag: &str, bars: i64, bpm: f64, seconds: u32) -> Session {
+        use crate::gui::FromUi;
+        use mpfree_audiotracks::RecordingId;
+        use mpfree_seq::{AudioClip, Clip, RecId};
+        use mpfree_time_ui::TimeAction;
+        let dir = scratch(&format!("overdub-{tag}"));
+        let mut s = Session::new();
+        s.tracks = crate::audiotracks::TrackHost::new(crate::RATE, seconds);
+        s.tracks.sync(s.time.project(), 0, true);
+        s.tracks.record_to(dir);
+        s.route(FromUi::Time(TimeAction::AddAudioTrack));
+        s.fx.extend(s.app.set_tempo_by_hand(bpm));
+        s.run_periods(2);
+        assert!(s.time.project().tracks[8].is_audio(), "Audio 1");
+        assert_eq!(s.time.info().bpm, bpm);
+        let ticks = bars * s.time.info().meter.bar_ticks();
+        let rate = f64::from(crate::RATE);
+        let frames = (ticks as f64 / f64::from(PPQ) * 60.0 / bpm * rate).round() as usize;
+        let total = frames + crate::RATE as usize / 2;
+        let engine = (0..mpfree_audiotracks::MAX_TRACKS)
+            .find(|&e| s.tracks.place(e) == Some(8))
+            .expect("an engine track for Audio 1");
+        let tau = std::f64::consts::TAU;
+        let audio = (0..total)
+            .map(|i| {
+                let t = i as f64 / rate;
+                ((0.4 + 0.3 * (t * 1.7 * tau).sin()) * (t * 220.0 * tau).sin()) as f32
+            })
+            .collect();
+        let take = mpfree_audiotracks::save::TakeFile {
+            prov: None,
+            id: 0,
+            rec: RecordingId(42),
+            track: engine,
+            group: 0,
+            pass: 0,
+            bpm,
+            anchor: 0.0,
+            frames: total,
+            channels: 1,
+            file: String::new(),
+            path: None,
+            audio,
+            varied: false,
+            stretched: None,
+        };
+        assert!(s.tracks.host.tracks.load_take(take).is_ok());
+        while s.tracks.host.tracks.loading() != 0 {
+            s.run_periods(1);
+        }
+        let mut a = AudioClip::of(RecId(42), 0, total as i64, ticks, bpm);
+        a.gain = 0.7;
+        let mut clip = Clip::new("Riff", ticks);
+        clip.audio = Some(a);
+        assert_eq!(s.time.put_audio_clip(8, clip), Ok(0));
+        s.button("PLAY");
+        s.route(FromUi::Time(TimeAction::Launch { track: 8, slot: 0 }));
+        // On the next bar line: at 40 BPM, 6 s away.
+        let end = s.t() + 4.0 * 60.0 / bpm + 1.0;
+        while s.time.state().launch(8).is_none() && s.t() < end {
+            s.run_periods(1);
+        }
+        assert!(s.time.state().launch(8).is_some(), "Riff plays");
+        s
+    }
+
+    /// The clip tools' Overdub on Audio 1's first cell.
+    fn overdub_riff(s: &mut Session) {
+        use crate::gui::FromUi;
+        use mpfree_time_ui::view::{AudioSet, AUDIO_TOOLS};
+        use mpfree_time_ui::TimeAction;
+        s.route(FromUi::Time(TimeAction::AudioClip {
+            track: 8,
+            slot: 0,
+            row: AUDIO_TOOLS as u8,
+            set: AudioSet::Overdub,
+        }));
+        s.settle();
+    }
+
+    /// A take clip's Overdub (audio tracks 6.2, board 7), through the
+    /// whole app: one pass of "Riff" (one bar at 120 BPM, gain 0.7, on a
+    /// take that rings on past its end) loads into Loop 1 while Riff plays
+    /// on, and at its next pass start the cell is a loop cell: the same
+    /// clip (its id, name and length), its loop at 0 dB of one layer, on
+    /// Stretch like the clip. The app plays what a twin that didn't
+    /// overdub plays, to under 1e-5, across the switch and for six passes
+    /// after. UNDO gives back the take clip, and the loop's slot is free
+    /// once its layer is on the stick; SHIFT + UNDO brings the loop back
+    /// from its file, playing as before.
+    #[test]
+    fn a_take_clip_overdubbed_is_a_loop_that_plays_the_same() {
+        use mpfree_seq::FollowTempo;
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            let mut s = a_take_clip("one", 1, 120.0, 12);
+            let mut twin = a_take_clip("twin", 1, 120.0, 12);
+            // Stretch, as a loop always is.
+            for x in [&mut s, &mut twin] {
+                x.time
+                    .act(TimeAction::AudioClip {
+                        track: 8,
+                        slot: 0,
+                        row: mpfree_time_ui::view::AUDIO_TEMPO as u8,
+                        set: mpfree_time_ui::view::AudioSet::Follow(FollowTempo::Stretch, false),
+                    })
+                    .unwrap();
+            }
+            run_both(&mut s, &mut twin, 0.3);
+            s.heard = Some(Vec::new());
+            twin.heard = Some(Vec::new());
+            let before = s.time.project().clip(8, 0).cloned().unwrap();
+            let tracks = s.time.project().tracks.len();
+            overdub_riff(&mut s);
+            assert_eq!(
+                s.hint(),
+                "Overdub: Riff plays on as it is, and is a loop from its next pass \u{b7} UNDO takes it back"
+            );
+            let looped = |s: &Session| {
+                s.time
+                    .project()
+                    .clip(8, 0)
+                    .is_some_and(|c| c.loop_id().is_some())
+            };
+            let said = s
+                .until_said_like(
+                    "overdub: Overdub: Riff plays on as it is, and is a loop from its next pass, ",
+                    10.0,
+                )
+                .expect("ready, and where");
+            assert!(!looped(&s), "it waits for the pass start: {said}");
+            let switch = until_switch(&mut s, looped);
+            assert!(
+                s.until_said("overdub: Riff is a loop now (Undo takes it back)", 2.0),
+                "{:?}",
+                &s.lines[s.lines.len().saturating_sub(12)..]
+            );
+            let after = s.time.project().clip(8, 0).cloned().unwrap();
+            assert_eq!(
+                (after.id, &after.name, after.length),
+                (before.id, &before.name, before.length)
+            );
+            assert!(after.audio.is_none());
+            let id = after.loop_id().expect("a loop cell").0;
+            let n = s.looper.slot_of(id).expect("in a slot");
+            assert_eq!(n, 0, "the first free loop");
+            let st = s.looper.looper.loop_status(n).unwrap();
+            assert_eq!((st.phase, st.layers, st.level), (Phase::Playing, 1, 1.0));
+            assert_eq!(st.tempo.follow, mpfree_looper::TempoFollow::Stretch);
+            assert_eq!(s.time.project().tracks.len(), tracks, "no track of its own");
+            assert_eq!(s.time.project().loop_track(mpfree_seq::LoopId(id)), Some(8));
+            // What the app plays: what the twin plays with the take clip,
+            // across the switch and on.
+            run_both(&mut s, &mut twin, 12.0);
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "{d} at sample {at}");
+            assert!(
+                loudest_near(&twin, switch) > 0.01,
+                "{}",
+                loudest_near(&twin, switch)
+            );
+
+            // UNDO: the take clip again; the loop's slot is freed once its
+            // layer is in its file.
+            s.button("UNDO");
+            let back = until_switch(&mut s, |s| {
+                s.time
+                    .project()
+                    .clip(8, 0)
+                    .is_some_and(|c| c.audio.is_some())
+            });
+            assert_eq!(s.time.project().clip(8, 0), Some(&before));
+            let wall = std::time::Instant::now();
+            while s.looper.slot_of(id).is_some()
+                || s.looper.looper.loop_status(n).map(|l| l.phase) != Some(Phase::Empty)
+            {
+                assert!(wall.elapsed().as_secs() < 20, "its slot is freed");
+                s.run_periods(4);
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            assert_eq!(
+                s.looper.looper.loop_status(n).map(|l| l.phase),
+                Some(Phase::Empty)
+            );
+            run_both(&mut s, &mut twin, 3.0);
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "after UNDO: {d} at sample {at}");
+            assert!(loudest_near(&twin, back) > 0.01);
+
+            // SHIFT + UNDO: the loop back from its file, then the cell is
+            // the loop again.
+            s.button_with("SHIFT", "UNDO");
+            assert_eq!(s.hint(), "Bringing back Loop 1: loading");
+            let again = until_switch(&mut s, looped);
+            assert_eq!(
+                s.time.project().clip(8, 0).and_then(|c| c.loop_id()),
+                Some(mpfree_seq::LoopId(id))
+            );
+            assert!(s.looper.slot_of(id).is_some(), "back in a slot");
+            run_both(&mut s, &mut twin, 3.0);
+            let (d, at) = most_apart(&s, &twin);
+            assert!(d < 1e-5, "after REDO: {d} at sample {at}");
+            assert!(loudest_near(&twin, again) > 0.01);
+            s.button("STOP");
+        });
+    }
+
+    /// Overdub's refusals and calling off (audio tracks 6.2, board 7):
+    /// a clip that plays once, and one longer than the free loop memory,
+    /// are refused with the reason and nothing changes; an edit to the
+    /// clip while it loads, or a tap on Overdub again, calls it off, the
+    /// clip as it was and no loop kept.
+    #[test]
+    fn an_overdub_is_refused_or_called_off_in_words() {
+        use crate::gui::FromUi;
+        use mpfree_time_ui::view::{AudioSet, AUDIO_GAIN};
+        use mpfree_time_ui::TimeAction;
+        on_big_stack(|| {
+            // Four bars at 40 BPM: 24 s, past the session's 22 s of loops.
+            let mut s = a_take_clip("long", 4, 40.0, 30);
+            overdub_riff(&mut s);
+            let hint = s.hint();
+            assert!(
+                hint.starts_with("Overdub: Riff needs 8.5 MB of loop memory and ")
+                    && hint.ends_with(" is free \u{b7} clear a loop to make room (Looper tab)"),
+                "{hint}"
+            );
+            s.run_for(0.2);
+            assert!(s.looper.overdub().is_none());
+            assert!(s.time.project().clip(8, 0).unwrap().audio.is_some());
+            s.button("STOP");
+
+            let mut s = a_take_clip("off", 1, 120.0, 12);
+            let before = s.time.project().clip(8, 0).cloned().unwrap();
+            // Tapped again: called off.
+            overdub_riff(&mut s);
+            assert!(s.looper.overdub().is_some());
+            overdub_riff(&mut s);
+            assert_eq!(s.hint(), "Overdub called off: Riff stays as it was");
+            s.run_for(0.5);
+            assert!(s.looper.overdub().is_none());
+            assert_eq!(s.time.project().clip(8, 0), Some(&before));
+            assert_eq!(s.looper.loop_ids(), [0; mpfree_looper::MAX_LOOPS]);
+            // An edit while it loads: called off, the edit kept.
+            overdub_riff(&mut s);
+            s.route(FromUi::Time(TimeAction::AudioClip {
+                track: 8,
+                slot: 0,
+                row: AUDIO_GAIN as u8,
+                set: AudioSet::Gain(0.5),
+            }));
+            assert!(s.until_said("overdub: Overdub called off: Riff changed", 2.0));
+            s.run_for(0.5);
+            let now = s.time.project().clip(8, 0).cloned().unwrap();
+            assert_eq!(now.audio.as_ref().map(|a| a.gain), Some(0.5));
+            assert_eq!(s.looper.loop_ids(), [0; mpfree_looper::MAX_LOOPS]);
+            // Mode Once: refused.
+            let mut once = now.settings();
+            once.once = true;
+            s.time
+                .act(TimeAction::ClipSettings {
+                    track: 8,
+                    slot: 0,
+                    row: 0,
+                    settings: once,
+                })
+                .unwrap();
+            overdub_riff(&mut s);
+            assert_eq!(
+                s.hint(),
+                "Overdub: Riff plays once: set its Mode to Restart first"
+            );
+            assert!(s.looper.overdub().is_none());
+            s.button("STOP");
+        });
+    }
+
     /// A finger on loop `n`'s ring for `seconds`, then lifted.
     fn hold_ring(s: &mut Session, n: usize, seconds: f64) {
         let ring = at(s, "ldeck", "ring", n).rect;

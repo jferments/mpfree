@@ -75,6 +75,9 @@ console arrange-clips-audio-cells 1 # new screen (audio tracks phase 2): the fai
 console arrange-clips-audio-copies 1 # new screen (audio tracks 5c.2): the faint labels arrange-clips-audio has
 console arrange-clips-audio-made-at 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
 console arrange-clips-audio-once 2 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has, and a once clip's faint Fit to tempo; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
+console arrange-clips-audio-overdub 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of Overdub's
+console arrange-clips-audio-overdub-short 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of the tools', its faint Overdub included
+console arrange-clips-audio-overdub-wait 1 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-card but its faint Until ready (Riff is on Stretch here), so the pager's faint ‹; none of the cell's "loop at 17.1" or the hint line's
 console arrange-clips-audio-slip 2 # new screen (audio tracks 6.1 screens): the same runs as arrange-clips-audio-card, the card scrolled to its Slip row (the pager's faint ‹ on its first page, Until ready's faint "—"), and in Spaceship its faint card text
 console arrange-clips-audio-stretch 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
 console arrange-clips-audio-tools 1 # new screen (audio tracks 6.1.3 screens, part 2): the pager's faint ‹ the clip card screens have; none of the tools'
@@ -250,6 +253,9 @@ default arrange-clips-audio-cells 1 # new screen (audio tracks phase 2): the fai
 default arrange-clips-audio-copies 1 # new screen (audio tracks 5c.2): the faint labels arrange-clips-audio has
 default arrange-clips-audio-made-at 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
 default arrange-clips-audio-once 2 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has, and a once clip's faint Fit to tempo; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
+default arrange-clips-audio-overdub 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of Overdub's
+default arrange-clips-audio-overdub-short 1 # new screen (audio tracks 6.2 screens): the same run as arrange-clips-audio-tools, the pager's faint ‹; none of the tools', its faint Overdub included
+default arrange-clips-audio-overdub-wait 1 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-card but its faint Until ready (Riff is on Stretch here), so the pager's faint ‹; none of the cell's "loop at 17.1" or the hint line's
 default arrange-clips-audio-slip 2 # new screen (audio tracks 6.1 screens): the same runs as arrange-clips-audio-card, the card scrolled to its Slip row (the pager's faint ‹ on its first page, Until ready's faint "—"), and in Spaceship its faint card text
 default arrange-clips-audio-stretch 1 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
 default arrange-clips-audio-tools 1 # new screen (audio tracks 6.1.3 screens, part 2): the pager's faint ‹ the clip card screens have; none of the tools'
@@ -536,6 +542,9 @@ spaceship arrange-clips-audio-cells 9 # new screen (audio tracks phase 2): the f
 spaceship arrange-clips-audio-copies 9 # new screen (audio tracks 5c.2): the faint labels arrange-clips-audio has
 spaceship arrange-clips-audio-made-at 10 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
 spaceship arrange-clips-audio-once 11 # new screen (audio tracks phase 2): the faint labels arrange-clips-audio has, and a once clip's faint Fit to tempo; 5c.1: the card's faint Until ready ("—" off Stretch), a row that does nothing there, as a once clip's faint Fit to tempo
+spaceship arrange-clips-audio-overdub 10 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-tools, the faint labels arrange-clips-audio has and the pager's faint ‹; none of Overdub's
+spaceship arrange-clips-audio-overdub-short 10 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-tools, the faint labels arrange-clips-audio has and the pager's faint ‹; none of the tools', its faint Overdub included
+spaceship arrange-clips-audio-overdub-wait 10 # new screen (audio tracks 6.2 screens): the same runs as arrange-clips-audio-card but its faint Until ready (Riff is on Stretch here); none of the cell's "loop at 17.1" or the hint line's
 spaceship arrange-clips-audio-slip 11 # new screen (audio tracks 6.1 screens): the same runs as arrange-clips-audio-card, the card scrolled to its Slip row (the pager's faint ‹ on its first page, Until ready's faint "—"), and in Spaceship its faint card text
 spaceship arrange-clips-audio-stretch 10 # new screen (audio tracks 5c.1): the faint labels arrange-clips-audio has, and in Spaceship its faint card text
 spaceship arrange-clips-audio-tools 10 # new screen (audio tracks 6.1.3 screens, part 2): the faint labels arrange-clips-audio has and the pager's faint ‹; none of the tools'

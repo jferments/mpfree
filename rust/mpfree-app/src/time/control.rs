@@ -2279,6 +2279,11 @@ impl TimeControl {
                     clip.name
                 ));
             }
+            // Its Tools' Overdub (phase 6.2): the looper's, from the app,
+            // which sends Overdubbed at the pass start.
+            AudioSet::Overdub => {
+                return Err(format!("clip: {}: Overdub needs the looper", clip.name));
+            }
             // Its Tools' Commit stretch (phase 6.1.4): as Consolidate.
             AudioSet::CommitStretch | AudioSet::Unstretch => {
                 return Err(format!(
@@ -2362,6 +2367,50 @@ impl TimeControl {
         }
         Ok(format!(
             "print: {name} is a take clip now (UNDO brings the loop back)"
+        ))
+    }
+
+    /// A take clip overdubbed (audio tracks phase 6.2): clip `slot` of
+    /// `track`, while its audio is still `was`, plays loop `loop_id` in
+    /// its place, the same clip with its name, length, settings and every
+    /// block naming it, as one step UNDO takes back (the take's
+    /// recordings stay in the project, held by the step). The line, or
+    /// why not.
+    fn overdubbed(
+        &mut self,
+        track: usize,
+        slot: usize,
+        loop_id: mpfree_seq::LoopId,
+        was: &mpfree_seq::AudioClip,
+    ) -> Result<String, String> {
+        let c = self
+            .project
+            .clip(track, slot)
+            .filter(|c| c.audio.as_ref() == Some(was))
+            .ok_or_else(|| {
+                format!(
+                    "overdub: cell {} of track {} changed meanwhile",
+                    slot + 1,
+                    track + 1
+                )
+            })?;
+        if !loop_id.is_given() || self.project.loop_track(loop_id).is_some() {
+            return Err("overdub: that loop is another cell's".to_string());
+        }
+        let mut clip = c.clone();
+        clip.audio = None;
+        clip.loop_clip = Some(mpfree_seq::audio::LoopClip { id: loop_id });
+        let name = clip.name.clone();
+        self.takes
+            .set_audio_clip(&mut self.project, track, slot, clip, None)
+            .map_err(|_| format!("overdub: {name}: that can't be set"))?;
+        if let Err(e) = self.compile() {
+            self.takes.undo(&mut self.project);
+            self.takes.forget_undone();
+            return Err(e);
+        }
+        Ok(format!(
+            "overdub: {name} is a loop now (UNDO brings the take clip back)"
         ))
     }
 
@@ -5131,6 +5180,12 @@ impl TimeControl {
                 loop_id,
                 now,
             } => self.printed(track, slot, loop_id, *now),
+            TimeAction::Overdubbed {
+                track,
+                slot,
+                loop_id,
+                was,
+            } => self.overdubbed(track, slot, loop_id, &was),
             TimeAction::MakeStyle { track, slot } => self.make_style(track, slot),
             TimeAction::Style(s) => self.style_action(s),
             TimeAction::Convert { track, slot } => self.convert(track, slot),

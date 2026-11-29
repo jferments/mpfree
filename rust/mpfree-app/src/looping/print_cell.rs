@@ -43,18 +43,24 @@ pub struct Printing {
     pub layers: usize,
 }
 
-/// A Print the one history can still take back or bring back: its step's
-/// transaction (the time engine's take), the loop's lasting id and the
-/// slot it was printed from, the loop as the looper held it (no audio),
-/// and each layer's recording and what it was made from, in play order.
+/// A step of the time engine's that turns a cell between a loop and a
+/// take clip, while the one history can still take it back or bring it
+/// back: a Print (phase 5e), whose loop is away from its slot while the
+/// step is in and comes back for its UNDO, or an Overdub (phase 6.2,
+/// `redo`), whose loop is away while the step is undone and comes back
+/// for its REDO. Its step's transaction (the time engine's take), the
+/// loop's lasting id and the slot it played from, the loop as the looper
+/// held it (no audio; an Overdub's once its slot is freed), and each
+/// layer's recording and what it was made from, in play order.
 #[derive(Clone, Debug)]
 pub struct PrintRecord {
     pub txn: TransactionId,
     pub id: u128,
-    n: usize,
-    cell: (usize, usize),
-    file: LoopFile,
-    recs: Vec<u128>,
+    pub(super) n: usize,
+    pub(super) cell: (usize, usize),
+    pub(super) file: Option<LoopFile>,
+    pub(super) recs: Vec<u128>,
+    pub(super) redo: bool,
 }
 
 /// A printed loop coming back for its step's UNDO: the step, the slot it
@@ -84,6 +90,9 @@ impl LoopHost {
         // One at a time, from its render until its pass is in its cell.
         if self.print.is_some() || self.print_bringing.is_some() || self.print_back.is_some() {
             return Err("Another Print is under way: a moment".into());
+        }
+        if self.overdub.is_some() {
+            return Err("A take clip is being overdubbed: one at a time".into());
         }
         let id = self
             .on_tracks
@@ -233,41 +242,52 @@ impl LoopHost {
         {
             return Err(format!("{name} changed while it printed"));
         }
-        let mut file = self
-            .looper
-            .loop_file_raw(p.n)
-            .ok_or_else(|| format!("{name} changed while it printed"))?;
-        file.id = p.id;
-        let mut recs = Vec::with_capacity(file.layers.len());
-        for (k, y) in file.layers.iter_mut().enumerate() {
-            let info = self
-                .looper
-                .loop_layer_info(p.n, k)
-                .ok_or_else(|| format!("{name} changed while it printed"))?;
-            let rec = self.layer_recs.of(p.n, &info);
-            if rec == 0
-                || self.layer_recs.file(p.n, &info) != crate::loops_on_tracks::FileState::Synced
-            {
-                return Err(format!("{name}'s layers aren't all on the stick"));
-            }
-            if let Some(r) = y.raw.as_mut() {
-                r.rec = rec;
-                r.from = self.layer_recs.sources_of(p.n, &info).to_vec();
-            }
-            y.file = format!("loop_{rec:032x}.wav");
-            recs.push(rec);
-        }
+        let (file, recs) = self.loop_kept(p.n, p.id)?;
         self.prints.retain(|r| r.txn != txn);
         self.prints.push(PrintRecord {
             txn,
             id: p.id,
             n: p.n,
             cell: p.cell,
-            file,
+            file: Some(file),
             recs,
+            redo: false,
         });
         self.prints_look = 0;
         Ok(())
+    }
+
+    /// Loop `n` (lasting id `id`) as the looper holds it, to bring back
+    /// from its layers' files: its shape (no audio), each layer named by
+    /// its recording, and those recordings in play order. Err says why
+    /// not: it changed, or a layer isn't on the stick yet.
+    pub(super) fn loop_kept(&self, n: usize, id: u128) -> Result<(LoopFile, Vec<u128>), String> {
+        let name = format!("Loop {}", n + 1);
+        let mut file = self
+            .looper
+            .loop_file_raw(n)
+            .ok_or_else(|| format!("{name} changed while it printed"))?;
+        file.id = id;
+        let mut recs = Vec::with_capacity(file.layers.len());
+        for (k, y) in file.layers.iter_mut().enumerate() {
+            let info = self
+                .looper
+                .loop_layer_info(n, k)
+                .ok_or_else(|| format!("{name} changed while it printed"))?;
+            let rec = self.layer_recs.of(n, &info);
+            if rec == 0
+                || self.layer_recs.file(n, &info) != crate::loops_on_tracks::FileState::Synced
+            {
+                return Err(format!("{name}'s layers aren't all on the stick"));
+            }
+            if let Some(r) = y.raw.as_mut() {
+                r.rec = rec;
+                r.from = self.layer_recs.sources_of(n, &info).to_vec();
+            }
+            y.file = format!("loop_{rec:032x}.wav");
+            recs.push(rec);
+        }
+        Ok((file, recs))
     }
 
     /// The Prints kept for the one history ([`LoopHost::printed`]).
@@ -275,20 +295,23 @@ impl LoopHost {
         &self.prints
     }
 
-    /// Whether `txn` is a Print's step whose loop no slot holds: its UNDO
-    /// brings the loop back first ([`LoopHost::begin_print_back`]).
-    pub fn print_needs_back(&self, txn: TransactionId) -> bool {
+    /// Whether `txn` is a Print's step whose loop no slot holds, for its
+    /// UNDO, or (`redo`) an Overdub's for its REDO: the loop comes back
+    /// first ([`LoopHost::begin_print_back`]).
+    pub fn print_needs_back(&self, txn: TransactionId, redo: bool) -> bool {
         self.prints
             .iter()
-            .any(|r| r.txn == txn && self.slot_of(r.id).is_none())
+            .any(|r| r.txn == txn && r.redo == redo && self.slot_of(r.id).is_none())
     }
 
     /// Every period, with the time engine's takes as the one history sees
     /// them (`done`, `redo`) and the project: a printed loop whose step is
-    /// in and that no cell or block names is forgotten from its slot (no
-    /// step of its own, and the slot is free); a record whose step the one
-    /// history can no longer reach goes. Looks every [`PRINTS_LOOK`]
-    /// periods; allocates nothing. The line for the log when a slot was
+    /// in, or an overdubbed take clip's loop whose step is undone, that no
+    /// cell or block names is forgotten from its slot (no step of its own,
+    /// and the slot is free; an Overdub's once its layers are on the stick,
+    /// kept for its REDO); a record whose step the one history can no
+    /// longer reach goes. Looks every [`PRINTS_LOOK`] periods; allocates
+    /// only an Overdub's record. The line for the log when a slot was
     /// freed.
     pub fn tend_prints(
         &mut self,
@@ -309,11 +332,16 @@ impl LoopHost {
             return None;
         }
         let mut freed = None;
-        for r in &self.prints {
+        for (k, r) in self.prints.iter().enumerate() {
             let Some(n) = self.on_tracks.slot_of(mpfree_seq::LoopId(r.id)) else {
                 continue;
             };
-            if !done.contains(&r.txn) || project.loop_track(mpfree_seq::LoopId(r.id)).is_some() {
+            let away = if r.redo {
+                redo.contains(&r.txn)
+            } else {
+                done.contains(&r.txn)
+            };
+            if !away || project.loop_track(mpfree_seq::LoopId(r.id)).is_some() {
                 continue;
             }
             // Its cell's switch to the take plays out first: a track that
@@ -326,17 +354,33 @@ impl LoopHost {
             if !idle || self.copy.is_some_and(|c| c.from == n || c.to == n) {
                 continue;
             }
-            freed = Some(n);
+            // An Overdub's loop is kept for its REDO from its layers'
+            // files: once they are written.
+            if r.redo && self.layer_recs.unsaved(&self.looper, n) > 0 {
+                continue;
+            }
+            freed = Some((k, n));
             break;
         }
-        let n = freed?;
+        let (k, n) = freed?;
+        if self.prints[k].redo {
+            let (file, recs) = self.loop_kept(n, self.prints[k].id).ok()?;
+            self.prints[k].file = Some(file);
+            self.prints[k].recs = recs;
+        }
+        let redo = self.prints[k].redo;
         self.looper.select_loop(n);
         self.looper.command(Command::Forget);
         self.looper.select_loop(self.picked);
         self.on_tracks.let_go(n);
         Some(format!(
-            "looper: Loop {} is a take clip now: its slot is free",
-            n + 1
+            "looper: Loop {} {}: its slot is free",
+            n + 1,
+            if redo {
+                "goes, its cell the take clip again"
+            } else {
+                "is a take clip now"
+            }
         ))
     }
 
@@ -346,7 +390,7 @@ impl LoopHost {
     pub fn print_files(&self) -> Vec<String> {
         let mut out = Vec::new();
         for r in self.prints.iter().filter(|r| self.slot_of(r.id).is_none()) {
-            for y in &r.file.layers {
+            for y in r.file.iter().flat_map(|f| &f.layers) {
                 if !out.contains(&y.file) {
                     out.push(y.file.clone());
                 }
@@ -363,7 +407,7 @@ impl LoopHost {
         let r = self
             .prints
             .iter()
-            .find(|r| r.txn == txn)
+            .find(|r| r.txn == txn && r.file.is_some())
             .ok_or("it isn't a Print")?;
         if self.print_back.is_some() || self.print.is_some() {
             return Err("another loop is coming back: a moment".into());
@@ -414,7 +458,13 @@ impl LoopHost {
             }
             return Err("its Print was let go".into());
         };
-        let mut f = r.file.clone();
+        let Some(mut f) = r.file.clone() else {
+            self.print_back = None;
+            for a in audio {
+                self.printer.send(ToPrinter::Drop(None, a));
+            }
+            return Err("its Print was let go".into());
+        };
         let (id, recs) = (r.id, r.recs.clone());
         let from: Vec<[u128; MAX_LAYERS]> = f
             .layers

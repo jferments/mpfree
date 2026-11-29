@@ -57,6 +57,7 @@ mod commands;
 mod controls;
 mod copy;
 mod line_in;
+mod overdub;
 mod period;
 mod point;
 mod print_cell;
@@ -77,6 +78,7 @@ mod workers;
 // (the parts holding only `LoopHost`'s methods have nothing to bring).
 pub use copy::*;
 pub use line_in::*;
+pub use overdub::*;
 pub use point::*;
 pub use print_cell::*;
 pub use save::*;
@@ -667,6 +669,9 @@ pub struct LoopHost {
     /// `loop_print::LoopPrints`): its loop's lasting id, so its card still
     /// says it prints.
     print_bringing: Option<u128>,
+    /// A take clip's Overdub under way (phase 6.2,
+    /// [`LoopHost::overdub_begin`]), until its commit.
+    overdub: Option<Overdubbing>,
 }
 
 impl LoopHost {
@@ -761,6 +766,7 @@ impl LoopHost {
             print: None,
             prints: Vec::new(),
             print_back: None,
+            overdub: None,
             prints_look: 0,
             print_bringing: None,
             heard_peaks: vec![

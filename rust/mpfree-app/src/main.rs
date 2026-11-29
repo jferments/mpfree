@@ -127,6 +127,7 @@ mod kernel_log;
 mod kit;
 mod locks;
 mod loop_group;
+mod loop_overdub;
 mod loop_print;
 mod loop_row;
 mod looper_deck;
@@ -10958,6 +10959,7 @@ fn player_session(
     let mut one_undo = one_undo::OneUndo::default();
     // A loop cell's Print to a take clip (phase 5e) as it goes.
     let mut loop_prints = loop_print::LoopPrints::default();
+    let mut loop_overdubs = loop_overdub::LoopOverdubs::default();
     // The Play page's Loop group over the loops on audio tracks (4e.1).
     let mut loop_group = loop_group::LoopGroup::new(RATE);
     // With takes streaming, a cue that launches audio waits until the
@@ -15846,6 +15848,12 @@ fn player_session(
         // its cell, held the same way; printed loops no cell names leave
         // their slots.
         if let Some(line) = loop_prints.tend(out, &mut time, &mut tracks, &mut looper, recording) {
+            out.show(gui::ToUi::Tell(line));
+        }
+        // A take clip's Overdub (phase 6.2): its pass into a loop, then the
+        // cell plays the loop from the clip's next pass start.
+        if let Some(line) = loop_overdubs.tend(out, &mut time, &mut tracks, &mut looper, recording)
+        {
             out.show(gui::ToUi::Tell(line));
         }
         // A region just moved is picked again where it went.

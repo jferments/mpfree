@@ -334,8 +334,11 @@ impl LoopHost {
             return None;
         }
         let back = self.print_back().map(|b| b.slot);
+        // An Overdub's loop (6.2) lands nowhere: its cell names it once it
+        // commits.
+        let overdub = self.overdub_slot_held();
         Some(std::array::from_fn(|n| match self.looper.loop_status(n) {
-            _ if back == Some(n) => LoopNow::default(),
+            _ if back == Some(n) || overdub == Some(n) => LoopNow::default(),
             // A loop still asking how to read its Length (Read as or
             // Discard) is no pass yet: it lands once answered.
             Some(s)
@@ -398,7 +401,8 @@ impl LoopHost {
     /// before the period: each one that is off, or waits on a cue, goes on
     /// at once. A loop on an audio track goes where its track says, and a
     /// free cell's loop where its cell does (`follow_free`). A printed
-    /// loop (audio tracks 5e) plays only where a cell names it, so one
+    /// loop (audio tracks 5e), or an overdubbed take clip's (6.2), plays
+    /// only where a cell names it, so one
     /// coming back for UNDO stays silent until its cell's track takes it,
     /// and one going for good fades out silent. An empty loop waits.
     /// Lines for the log; allocates only then. A full queue tries again
@@ -412,6 +416,7 @@ impl LoopHost {
             let there = s.cue.is_none() && s.on;
             let on_track = self.looper.on_track(n) || self.looper.free_tracked(n);
             let printed = self.on_tracks.going(n)
+                || self.overdub_slot_held() == Some(n)
                 || (self.on_tracks.id(n))
                     .is_some_and(|id| self.prints.iter().any(|r| r.id == id.0));
             if there || on_track || printed || s.phase == Phase::Empty || self.looper.room() == 0 {
