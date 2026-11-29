@@ -31,7 +31,7 @@
 //! the synth alone.
 
 use mpfree_analysis::note_name;
-use mpfree_sampler::autosample::{zones, Plan, VelocityCurve, MAX_ROUND_ROBINS};
+use mpfree_sampler::autosample::{zones, Normalize, Plan, VelocityCurve, MAX_ROUND_ROBINS};
 use mpfree_sampler::model::{LoopMode, MAX_LAYERS, PADS};
 use mpfree_ui::{EventKind, Paint, Ui, UiEvent};
 
@@ -97,7 +97,7 @@ pub struct AutoSettings {
     pub tail_ms: u32,
     pub loops: Option<LoopMode>,
     pub mono: bool,
-    pub normalize: bool,
+    pub normalize: Normalize,
     pub onto: Onto,
     /// External gear's MIDI channel (0 to 15) when the source is the gear;
     /// None: the Synth tab's patch.
@@ -287,12 +287,23 @@ pub fn value_text(s: &AutoSettings, row: Row, synth: Option<&str>) -> String {
         }
         .to_string(),
         Row::Channels => if s.mono { "Mono" } else { "Stereo" }.to_string(),
-        Row::Normalize => if s.normalize { "On" } else { "Off" }.to_string(),
+        Row::Normalize => s.normalize.name().to_string(),
         Row::Onto => match s.onto {
             Onto::EmptyPads => "Empty pads",
             Onto::WholeKit => "Whole kit (replacing)",
         }
         .to_string(),
+    }
+}
+
+/// What a Normalize value does, for the picked row's card.
+pub fn normalize_says(n: Normalize) -> &'static str {
+    match n {
+        Normalize::Off => "the takes as the instrument played them",
+        Normalize::Whole => "one gain for every note, so the loudest peaks at -12 dB",
+        Normalize::EachNote => {
+            "every note as loud as the others; a note's layers keep their difference"
+        }
     }
 }
 
@@ -341,7 +352,7 @@ pub fn stepped(s: &AutoSettings, row: Row, delta: i32) -> AutoSettings {
         Row::Tail => s.tail_ms = step_in(&TAILS_MS, s.tail_ms, delta),
         Row::Loop => s.loops = step_in(&LOOPS, s.loops, delta),
         Row::Channels => s.mono = delta > 0,
-        Row::Normalize => s.normalize = delta < 0,
+        Row::Normalize => s.normalize = step_in(&Normalize::ALL, s.normalize, delta),
         Row::Onto => {
             s.onto = if delta > 0 {
                 Onto::WholeKit
@@ -650,6 +661,11 @@ impl AutoTab {
                 value_text(&self.settings, row, self.synth.as_deref()),
                 self.gear.as_deref().unwrap_or_default()
             ),
+            Row::Normalize => format!(
+                "Normalize: {} · {}",
+                self.settings.normalize.name(),
+                normalize_says(self.settings.normalize)
+            ),
             _ => format!(
                 "{}: {}",
                 row.label(),
@@ -778,7 +794,19 @@ mod tests {
         assert_eq!(stepped(&s, Row::Hold, 1).hold_ms, 3000);
         assert_eq!(stepped(&s, Row::Loop, 1).loops, Some(LoopMode::Forward));
         assert!(stepped(&s, Row::Channels, 1).mono);
-        assert!(!stepped(&s, Row::Normalize, 1).normalize);
+        assert_eq!(
+            s.normalize,
+            Normalize::Whole,
+            "never anything else unless picked"
+        );
+        assert_eq!(stepped(&s, Row::Normalize, -1).normalize, Normalize::Off);
+        let even = stepped(&s, Row::Normalize, 1);
+        assert_eq!(even.normalize, Normalize::EachNote);
+        assert_eq!(value_text(&even, Row::Normalize, None), "Each note even");
+        assert_eq!(
+            stepped(&even, Row::Normalize, 1).normalize,
+            Normalize::EachNote
+        );
     }
 
     #[test]

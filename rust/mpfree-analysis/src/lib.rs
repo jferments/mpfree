@@ -7,6 +7,8 @@
 //! - [`estimate_tempo`] and [`loop_tempo`]: tempo for beat chop and warp.
 //! - [`sound_spans`]: silence split and trim.
 //! - [`root_pitch`]: the note a sample plays (YIN), for tuning and keygroups.
+//! - [`loudness::integrated`]: loudness in LUFS (ITU-R BS.1770), for
+//!   evening out an auto-sampled instrument's notes.
 //! - [`nearest_zero_crossing`]: snapping markers so slices don't click.
 //!
 //! Design: `docs/dev/design/sampler-architecture.md` (Analysis). Nothing here
@@ -14,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fft;
+pub mod loudness;
 pub mod onsets;
 pub mod peaks;
 pub mod pitch;

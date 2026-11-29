@@ -7561,6 +7561,14 @@ impl SamplePage {
             inst.gain_db,
             inst.bytes() as f64 / 1e6,
         );
+        // Each note even: how far the notes were moved, lowest to highest.
+        let evened = if inst.note_gains_db.iter().any(|g| *g != 0.0) {
+            let lo = inst.note_gains_db.iter().copied().fold(f32::MAX, f32::min);
+            let hi = inst.note_gains_db.iter().copied().fold(f32::MIN, f32::max);
+            format!(", notes evened {lo:+.1} to {hi:+.1} dB")
+        } else {
+            String::new()
+        };
         let cancelled = f.state == mpfree_sampler::autosample::State::Cancelled;
         let land = Change::AutoSampled {
             inst: Box::new(mpfree_sampler_ui::command::AutoSampled(inst)),
@@ -7578,7 +7586,7 @@ impl SamplePage {
                     )
                 };
                 self.auto_last = format!(
-                    "{name}: {n} notes, {takes} takes on pads {pads}{}{} · {mb:.1} MB",
+                    "{name}: {n} notes, {takes} takes on pads {pads}{}{evened}{} · {mb:.1} MB",
                     if looped > 0 {
                         format!(", {looped} looped")
                     } else {
@@ -7592,7 +7600,7 @@ impl SamplePage {
                 );
                 self.lines.push(format!(
                     "sample: auto-sampled {name} onto {} pads {pads}: {n} notes, {takes} takes, {looped} looped, \
-                     {gain:+.1} dB, {mb:.1} MB ({what}); the pads play notes",
+                     {gain:+.1} dB{evened}, {mb:.1} MB ({what}); the pads play notes",
                     self.kit_text_of(kit)
                 ));
                 if kit == self.kit {

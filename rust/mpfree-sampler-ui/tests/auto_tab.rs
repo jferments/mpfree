@@ -3,6 +3,7 @@
 //! ask the app for. The app's run of it (a copy of the Synth tab's patch on
 //! a worker thread) is tested in mpfree-app.
 
+use mpfree_sampler::autosample::Normalize;
 use mpfree_sampler::model::Keys;
 use mpfree_sampler_ui::auto_tab::{self, AutoAction, Onto, Row};
 use mpfree_sampler_ui::auto_widgets::{KeyMapView, LayerBand};
@@ -99,7 +100,7 @@ fn the_default_plan_fills_a_new_kit_and_start_asks_for_it() {
         ("Tail", "up to 4 s"),
         ("Loop", "Off"),
         ("Channels", "Stereo"),
-        ("Normalize", "On"),
+        ("Normalize", "Whole instrument"),
         ("Onto", "Empty pads"),
     ];
     assert_eq!(
@@ -209,7 +210,7 @@ fn the_wheel_and_the_rows_change_the_plan_and_the_picture_follows() {
     // Loops, mono, no normalize.
     step(&mut s, Row::Loop, 2);
     step(&mut s, Row::Channels, 1);
-    step(&mut s, Row::Normalize, 1);
+    step(&mut s, Row::Normalize, -1);
     assert_eq!(
         [Row::Loop, Row::Channels, Row::Normalize].map(|r| row(&s, r).1),
         ["Ping-pong", "Mono", "Off"]
@@ -219,7 +220,7 @@ fn the_wheel_and_the_rows_change_the_plan_and_the_picture_follows() {
     };
     assert_eq!(
         (plan.channels, plan.normalize, plan.round_robins),
-        (1, false, 2)
+        (1, Normalize::Off, 2)
     );
 }
 
