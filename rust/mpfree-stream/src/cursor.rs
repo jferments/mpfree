@@ -188,6 +188,12 @@ impl Cursor {
         self.pos
     }
 
+    /// Whether it plays next from a whole frame (no fraction): at speed 1
+    /// its reads are then the frames themselves.
+    pub fn on_frame(&self) -> bool {
+        self.frac == 0.0
+    }
+
     /// Where it plays next, with the fraction.
     pub fn position(&self) -> f64 {
         self.pos as f64 + self.frac
@@ -424,6 +430,15 @@ impl Cursor {
     /// 1 from a whole frame it is the source's frames, bit for bit; any
     /// other way, as [`Cursor::play`] reads them. Never allocates.
     pub fn read_ahead(&self, speed: f64, out: &mut [f32]) {
+        self.read_ahead_as(self.read, speed, out);
+    }
+
+    /// [`Cursor::read_ahead`] with another read than the cursor's own: for
+    /// a voice that changes read as its speed moves, and fades from one to
+    /// the other. `read` must reach no further either side than the read
+    /// the frames were gathered for ([`reach_of`]); one that does reads
+    /// silence past them. Never allocates.
+    pub fn read_ahead_as(&self, read: Read, speed: f64, out: &mut [f32]) {
         if out.len() % 2 == 1 {
             let n = out.len();
             out[n - 1] = 0.0;
@@ -437,8 +452,15 @@ impl Cursor {
         let speed = held(speed, s.top);
         let ok = within(self.frac, speed, s.span.saturating_sub(s.moved), n);
         let g = &self.gathered[..(s.lead + s.span + s.tail) * s.ch];
-        let (read, rest) = out.split_at_mut(2 * ok);
-        read_gathered(self.read, g, s.ch, s.lead + s.moved, self.frac, speed, read);
+        let (read_out, rest) = out.split_at_mut(2 * ok);
+        // The frames it looks at either side, against what was gathered
+        // either side for the cursor's own read at the top speed.
+        let (before, after) = reach_of(read, speed);
+        if before > s.lead || after > s.tail {
+            out.fill(0.0);
+            return;
+        }
+        read_gathered(read, g, s.ch, s.lead + s.moved, self.frac, speed, read_out);
         rest.fill(0.0);
     }
 
