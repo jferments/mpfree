@@ -1,0 +1,92 @@
+title Takes on the SD card: eight audio tracks record onto the SD card beside a demo song, the card is ejected while they record and they carry on on the stick, the card is used again and each take gets its first part back, then they play back from their files
+covers card-record, card-eject-recording, card-use-again, card-join, card-play
+needs demo-songs, stream-audio, sd-card
+# The SD card round (the S2b plan's B2 round, docs/dev/hardware/
+# sd-card-and-internal-drive.md): host_streamtest_mpc.py --sd-card plays it
+# with its data folder on the stick's partition 4. Its steps start once the
+# takes record on the card, in the card's MPFree/.work/audiotracks (the write
+# window checks the card before it opens it). The tracks record the line input,
+# as eight-tracks.mpw's do. The card is never pulled: Eject card closes it
+# while it stays in its slot, the same card-out path as a pull. Each mark's
+# status line counts the takes on their files, what went silent because a
+# drive was late, and each drive's read and sync times: devtest_report.py puts
+# them in its tables.
+wait 2
+mark open
+button BROWSE
+tap browser place Projects
+tap browser row Night Market
+tap browser row Night Market
+wait 1
+expect project: Night Market is in
+mark tracks
+tap header tab Arrange
+tap clips view Song
+tap song button Play song
+expect time: song on
+# Eight audio tracks, each armed as it is added.
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+tap song add-track + Track
+tap song add-kind Audio track
+wait 0.5
+expect time: Audio 8 added
+# Twenty seconds of all eight recording onto the card while the song plays.
+mark record-card
+button REC
+wait 0.5
+button PLAY
+wait 20
+# Eject card while they record: the takes carry on on the stick, and the card
+# is closed for taking out (it stays in).
+mark eject
+button BROWSE
+tap browser place SD card
+tap browser button Eject card
+wait 0.5
+tap eject-card button Move recording to the stick and eject
+wait 5
+expect sd card: ejecting; the takes recording on it carry on on the stick
+expect take carries on on the USB stick, as the SD card went
+expect sd card: ejected
+# Ten more seconds of the eight recording, on the stick now; then Stop.
+mark record-stick
+wait 10
+button STOP
+wait 2
+# Use the card again: it opens for saving, takes record on it again, and each
+# take that carried on on the stick gets its first part back from it, into its
+# file on the stick (nothing is written to the card for that).
+mark card-again
+tap browser button Use the card again
+wait 20
+expect audio tracks: each take is saved to a file as it records, on the SD card
+expect take came back from it, and the take is whole on the USB stick
+expect-not couldn't come back from the SD card
+# The eight takes play back from their files, with the song.
+mark play-back
+tap header tab Arrange
+button PLAY START
+wait 30
+button STOP
+wait 2
+mark end

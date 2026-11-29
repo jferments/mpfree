@@ -31,25 +31,39 @@ prepare (about 30 minutes). Your hands only at the start, for two answers:
 --from STEP starts at that step, after a stop that says so; the steps before it must have finished at this
 commit. Every prepare that writes the stick asks which disk again.
 
-run (about 1 h 15 of tests, or 30 minutes with --sd-only; your hands only to move the stick and switch the MPC
-on, at the start and whenever you're back after the tests):
+run (about 1 h 30 of tests, or 45 minutes with --sd-only; your hands at the start, and whenever you're back after
+the tests, for the card pull and two switch-ons; every wait for you has no time limit):
   1. Waits for MPFree on port 2222, as long as it takes (you: switch the MPC off, put the stick in, switch it
                on).
   2. sd-card   STATE-CHANGING, THE CARD'S MPFree FOLDER AND PARTITION 4: host_disktest_mpc.py --sd-card
-               --repair-card. If the card is marked "not safely removed" (Akai's system leaves that mark) or
-               doesn't check clean, the write window repairs it first, in the MPC (STATE-CHANGING, the card's
-               filesystem records only: fsck.exfat -y, then checked again; no undo, the records it mends were
-               wrong); a card it can't leave clean stays read-only and the write steps are skipped. The test's
-               files are deleted at the end and the write window checks the card again after closing.
-  3. Unless --sd-only, the stick tests sent on 23 Nov: stream-read (read-only), stream-recorder
+               --repair-card, 20 steps idle and with busy cores, the heavier mixes among them (8 takes on the
+               card with 8 and 16 streams playing, fallocate, dropped pages, directory changes). If the card is
+               marked "not safely removed" (Akai's system leaves that mark) or doesn't check clean, the write
+               window repairs it first, in the MPC (STATE-CHANGING, the card's filesystem records only:
+               fsck.exfat -y, then checked again; no undo, the records it mends were wrong); a card it can't
+               leave clean stays read-only and the write steps are skipped. The test's files are deleted at the
+               end and the write window checks the card again after closing.
+  3. card-takes STATE-CHANGING, THE CARD'S MPFree FOLDER AND PARTITION 4: host_streamtest_mpc.py --sd-card
+               plays the card-takes workflow: 8 audio tracks record on the card beside a demo song, Eject card
+               while they record (they carry on on the stick), Use the card again (each take gets its first part
+               back from it), and they play back. Its takes stay in the card's MPFree/Recordings (about 50 MB;
+               delete them in the Browser or on a computer). Its data folder on partition 4 is deleted.
+  4. Unless --sd-only, the stick tests sent on 23 Nov: stream-read (read-only), stream-recorder
                (partition 4's own folder and one kernel setting, put back), stream-app (partition 4's own
                folder), heat (the processor busy, no file written).
-  4. power-off THE MPC, RAM ONLY: asks the stick's system for a clean shut down (the pad player's power
+  5. card-pull READ-ONLY FOR THE CARD: host_disktest_mpc.py --sd-card-pull. YOUR TURN, whenever you're back:
+               when it says PULL-NOW, pull the SD card out of its slot; when it says PULL-BACK, put it back. The
+               card is open read-only, so nothing is written to it; the write window is never asked for.
+  6. power-off THE MPC, RAM ONLY: asks the stick's system for a clean shut down (the pad player's power
                request: one word in /run/mpfree-app/power-request) and waits for it to go off.
-  5. Waits for Akai's system on port 22, as long as it takes (you, whenever you're back: take the stick out,
+  7. card-after READ-ONLY: waits for MPFree again, as long as it takes (you: switch the MPC on, the stick still
+               in), then reads the SD card write window's answer at this start (the pad player asks for it):
+               open means the card's in-use mark was clear and fsck.exfat -n found it clean after the shut down.
+               Then power-off again, as in 6.
+  8. Waits for Akai's system on port 22, as long as it takes (you, whenever you're back: take the stick out,
                the card stays in, switch the MPC on), then boot-map again, READ-ONLY, and compares every
                boot-critical hash with prepare's. Ctrl-C while it waits packs the zip without that boot map.
-  6. Packs everything into one zip: upload it.
+  9. Packs everything into one zip: upload it.
 A step that fails is said and the rest still run, except that run stops before the SD card test if MPFree
 doesn't answer, and the boot map is always taken.
 
@@ -132,6 +146,26 @@ d="$R/run/mpfree-app"
 printf 'poweroff\n' > "$d/power-request.round" && sync && mv "$d/power-request.round" "$d/power-request" &&
   echo "asked the stick's system for a clean power-off"
 """
+
+
+# The stick's system, port 2222, read-only: the SD card write window's answer at this start (the pad player asks
+# for it once it starts): up to @@WAIT@@ s for it, then its state and words. The status's serial= line (the card's
+# volume serial) is never printed.
+CARD_AFTER = r"""R=''
+s="$R/run/mpfree-setup/sd-card-write-status"
+n=0
+while :; do
+  st=$(sed -n 's/^state=//p' "$s" 2>/dev/null)
+  case "$st" in open|refused|failed|none|closed) break ;; esac
+  [ "$n" -ge @@WAIT@@ ] && break
+  sleep 2
+  n=$((n + 2))
+done
+echo "the SD card write window at this start, after $n s: ${st:-no answer}"
+grep -E '^(state|message|fs|fsck)=' "$s" 2>/dev/null
+exit 0
+"""
+CARD_AFTER_WAIT = 300
 
 
 def current_dir():
@@ -543,14 +577,33 @@ def prepare(args, log):
     return 0
 
 
-def power_off_now(args):
-    """Internal (run's power-off step): the clean power-off request, over the stick's own SSH."""
+def on_the_stick(script):
+    """Internal (run's power-off and card-after steps): one script over the stick's own SSH."""
     folder = kexec.newest_build(WORK)
     mpc = kexec.Mpc(argparse.Namespace(ip=IP, port=TEST_PORT, user="root", key=KEY),
                     os.path.join(folder, "known_hosts"))
-    rc, text = mpc.run(POWER_OFF, test=True)
+    rc, text = mpc.run(script, test=True)
     print(text.strip())
     return rc
+
+
+def power_off(log, name):
+    """The clean power-off request, and the wait for the MPC to go off."""
+    rc, _ = step(log, name, [sys.executable, os.path.abspath(__file__), "power-off"])
+    if rc == 0 and wait_for(log, TEST_PORT, "the MPC to switch off", up=False, limit=OFF_WAIT):
+        log.say("  the MPC is off")
+        return True
+    log.say("  it didn't switch off by itself: hold its power button until it goes off")
+    return False
+
+
+def card_after(text):
+    """What card-after's answer says: (clean, words)."""
+    state = next((ln[6:] for ln in text.splitlines() if ln.startswith("state=")), "")
+    message = next((ln[8:] for ln in text.splitlines() if ln.startswith("message=")), "")
+    if state == "open":
+        return True, "checks clean (the in-use mark clear, fsck.exfat -n clean) after the shut down"
+    return False, f"NOT CLEAN or not checked: {state or 'no answer'}" + (f" ({message})" if message else "")
 
 
 def run(args, log):
@@ -577,11 +630,16 @@ def run(args, log):
         rc, _ = step(log, "sd-card", ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card", "--repair-card"],
                      {"MPFREE_ACCEPT_DISKTEST": "YES", "MPFREE_ROUND": "1"})
         outcome["sd-card"] = "ran" if rc == 0 else f"exit code {rc}"
+        if rc != 0:
+            log.say(f"  letting the SD card's windows close by themselves first ({WINDOW_QUIET:.0f} s)")
+            time.sleep(WINDOW_QUIET)
+        log.say("\n== 3. card-takes (8 tracks recorded on the card, Eject card while they record, Use the card "
+                "again; the takes stay in the card's MPFree/Recordings) ==")
+        rc, _ = step(log, "card-takes", ["python3", "tools/mpc-one/host_streamtest_mpc.py", "--sd-card"],
+                     {"MPFREE_ACCEPT_STREAMTEST": "YES", "MPFREE_ROUND": "1"})
+        outcome["card-takes"] = "ran" if rc == 0 else f"exit code {rc}"
         if not args.sd_only:
-            if rc != 0:
-                log.say(f"  letting the SD card's windows close by themselves first ({WINDOW_QUIET:.0f} s)")
-                time.sleep(WINDOW_QUIET)
-            log.say("\n== 3. the stick tests (partition 4's own folders; the processor busy) ==")
+            log.say("\n== 4. the stick tests (partition 4's own folders; the processor busy) ==")
             for name, cmd, env in (
                     ("stream-read", ["--read-only"], {"MPFREE_ACCEPT_DISKTEST": "READ-ONLY"}),
                     ("stream-recorder", ["--recorder"], {"MPFREE_ACCEPT_DISKTEST": "YES"}),
@@ -591,14 +649,28 @@ def run(args, log):
                     ["python3", "tools/mpc-one/host_disktest_mpc.py", *cmd]
                 rc, _ = step(log, name, tool, dict(env, MPFREE_ROUND="1"))
                 outcome[name] = "ran" if rc == 0 else f"exit code {rc}"
-        log.say("\n== 4. power-off (a clean shut down of the stick's system) ==")
-        rc, _ = step(log, "power-off", [sys.executable, os.path.abspath(__file__), "power-off"])
-        if rc == 0 and wait_for(log, TEST_PORT, "the MPC to switch off", up=False, limit=OFF_WAIT):
-            log.say("  the MPC is off")
+        log.say("\n== 5. card-pull (the SD card pulled while it is read-only; nothing is written to it) ==")
+        log.say("  YOUR TURN, whenever you're back (no hurry: it waits as long as it takes): when it says PULL-NOW, "
+                "pull the SD card out of the MPC's slot; when it says PULL-BACK, put it back in.")
+        rc, _ = step(log, "card-pull", ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card-pull"],
+                     {"MPFREE_ACCEPT_DISKTEST": "READ-ONLY", "MPFREE_ROUND": "1"})
+        outcome["card pull"] = "ran" if rc == 0 else f"exit code {rc}"
+        log.say("\n== 6. power-off (a clean shut down of the stick's system) ==")
+        power_off(log, "power-off")
+        log.say("\n== 7. card-after (read-only: does the card check clean after the shut down?) ==")
+        log.say("  YOUR TURN: switch the MPC on again, the stick still in (the SD card stays in). It waits as long "
+                "as it takes.")
+        if wait_for(log, TEST_PORT, "MPFree's system on the stick again"):
+            time.sleep(SETTLE)
+            rc, text = step(log, "card-after", [sys.executable, os.path.abspath(__file__), "card-after"])
+            clean, said = card_after(text) if rc == 0 else (False, f"not checked: exit code {rc}")
+            outcome["card after shut down"] = said
+            log.say(f"  the card {said}" if clean else f"  {said}")
+            power_off(log, "power-off-again")
         else:
-            log.say("  it didn't switch off by itself: hold its power button until it goes off")
+            outcome["card after shut down"] = "not checked: MPFree didn't answer"
 
-    log.say("\n== 5. boot-map (read-only, Akai's system) ==")
+    log.say("\n== 8. boot-map (read-only, Akai's system) ==")
     log.say("  YOUR TURN, whenever you're back (no hurry: it waits as long as it takes): take the stick out of the "
             "MPC (the SD card stays in), wait 10 s, and press the power button to start Akai's system (developer "
             "mode stays on). Then the boot map is taken and the zip packed by themselves.")
@@ -618,7 +690,9 @@ def run(args, log):
     log.say("\nRESULT:")
     for k, v in outcome.items():
         log.say(f"  {k}: {v}")
-    passed = outcome.get("sd-card") == "ran" and outcome.get("boot map") == "every boot-critical hash as before"
+    passed = all(outcome.get(k) == "ran" for k in ("sd-card", "card-takes", "card pull")) \
+        and outcome.get("card after shut down", "").startswith("checks clean") \
+        and outcome.get("boot map") == "every boot-critical hash as before"
     log.say("ROUND-OK" if passed else "ROUND-NOT-OK: see the steps above")
     log.say("Packing the zip:")
     results.pack()
@@ -627,7 +701,9 @@ def run(args, log):
 
 def main(argv):
     if argv == ["power-off"]:
-        return power_off_now(None)
+        return on_the_stick(POWER_OFF)
+    if argv == ["card-after"]:
+        return on_the_stick(kexec.fill(CARD_AFTER, WAIT=str(CARD_AFTER_WAIT)))
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     prep = sub.add_parser("prepare")

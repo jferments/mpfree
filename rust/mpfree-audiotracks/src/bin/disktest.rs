@@ -75,9 +75,13 @@
 //! published by a rename or hidden until synced, and the second half
 //! checks them without writing anything.
 //!
+//! `--sd-card-pull` is the SD card round's one real pull, while the card is
+//! open read-only: it reads the card's own files until the owner pulls it,
+//! says how its going showed, and waits for it back ([`sdcard::pull`]).
+//!
 //! `--sd-card` reads and writes the SD card in the MPC's slot beside the
 //! stick ([`sdcard`]): the card's own files through the read-only window
-//! (S1), then 14 steps through the write window (S2a), which writes only
+//! (S1), then 20 steps through the write window (S2a), which writes only
 //! in the card's `MPFree/` folder; the run writes only in its own folder
 //! there and on partition 4, deleting both at the end.
 
@@ -181,6 +185,8 @@ struct Opts {
     recorder: bool,
     heat: bool,
     sd_card: bool,
+    /// `--sd-card-pull`: the SD card round's one real pull, read-only.
+    sd_card_pull: bool,
     /// `--card-wait SECS`: how long `--sd-card` waits for a card in the slot.
     card_wait: u64,
     /// `--repair-card`: `--sd-card` asks the write window to repair a marked
@@ -203,6 +209,7 @@ fn parse() -> Result<Opts, String> {
         recorder: false,
         heat: false,
         sd_card: false,
+        sd_card_pull: false,
         card_wait: 0,
         repair_card: false,
         cut_test: false,
@@ -222,6 +229,7 @@ fn parse() -> Result<Opts, String> {
             "--recorder" => o.recorder = true,
             "--heat" => o.heat = true,
             "--sd-card" => o.sd_card = true,
+            "--sd-card-pull" => o.sd_card_pull = true,
             "--card-wait" => {
                 o.card_wait = args
                     .next()
@@ -269,6 +277,9 @@ fn parse() -> Result<Opts, String> {
                 say!("card in the slot, ask again every 10 s for that long. --repair-card: the write window");
                 say!("repairs a card marked \"not safely removed\" or not checking clean first, in the MPC");
                 say!("(fsck.exfat -y on the card, then checked again; refused if that doesn't leave it clean).");
+                say!("--sd-card-pull opens the card read-only, reads its own files and waits, with no time");
+                say!("limit, for the card to be pulled and put back (the SD card round's one real pull); it");
+                say!("never asks for the write window. --card-wait goes with it too.");
                 say!("--cut-test records 4 takes and writes imports beside them in its own folder until");
                 say!("the stick is pulled; --after-cut FILE recovers them and checks every promise in");
                 say!("FILE (the cut run's saved text), then deletes the folder. Only with --desktop-test.");
@@ -289,6 +300,7 @@ fn parse() -> Result<Opts, String> {
         o.recorder,
         o.heat,
         o.sd_card,
+        o.sd_card_pull,
         o.cut_test,
         o.after_cut.is_some(),
     ]
@@ -297,10 +309,10 @@ fn parse() -> Result<Opts, String> {
     .count()
         > 1
     {
-        return Err("--read-only, --under-load, --recorder, --heat, --sd-card, --cut-test and --after-cut are different runs".into());
+        return Err("--read-only, --under-load, --recorder, --heat, --sd-card, --sd-card-pull, --cut-test and --after-cut are different runs".into());
     }
-    if o.card_wait > 0 && !o.sd_card {
-        return Err("--card-wait goes with --sd-card".into());
+    if o.card_wait > 0 && !o.sd_card && !o.sd_card_pull {
+        return Err("--card-wait goes with --sd-card or --sd-card-pull".into());
     }
     if o.repair_card && !o.sd_card {
         return Err("--repair-card goes with --sd-card".into());
@@ -899,7 +911,12 @@ fn sd_card_main(base: &Path, o: &Opts) -> ExitCode {
     }
     .card_wait(Duration::from_secs(o.card_wait))
     .repair(o.repair_card);
-    match sdcard::run(&places) {
+    let r = if o.sd_card_pull {
+        sdcard::pull(&places)
+    } else {
+        sdcard::run(&places)
+    };
+    match r {
         Ok(()) => {
             say!("done");
             ExitCode::SUCCESS
@@ -979,7 +996,7 @@ fn main() -> ExitCode {
     if o.cut_test || o.after_cut.is_some() {
         return cut_main(&base, &o);
     }
-    if o.sd_card {
+    if o.sd_card || o.sd_card_pull {
         return sd_card_main(&base, &o);
     }
     if o.heat {

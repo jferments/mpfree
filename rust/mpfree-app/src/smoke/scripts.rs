@@ -8,7 +8,7 @@
 //! MPC's own cores (`mpfree play --script`) to see what it costs there.
 
 use super::Session;
-use crate::script::{Script, Step, DEMO_SONGS, STREAM_AUDIO};
+use crate::script::{Script, Step, DEMO_SONGS, SD_CARD, STREAM_AUDIO};
 
 /// One period, in seconds (the session's clock).
 const PERIOD_S: f64 = crate::PERIOD as f64 / crate::RATE as f64;
@@ -29,12 +29,21 @@ fn periods(s: &Session) -> u64 {
 /// write hundreds of MB. (What streaming did is read from the status
 /// lines the MPC's run writes at each mark, not checked here: this
 /// session runs faster than the drive could keep up.)
+///
+/// A workflow that needs sd-card plays in real time (no faster than the
+/// wall clock): the card's window, its Eject and the takes' joins answer
+/// on threads of their own, in their own time, as on the MPC.
 pub fn play(s: &mut Session, w: &Script, long_s: Option<f64>) -> Vec<String> {
     let mut wrong = Vec::new();
     if w.needs.iter().any(|n| n == STREAM_AUDIO) && !s.tracks.streams() {
         wrong
             .push("needs stream-audio, and the session's takes don't play from their files".into());
     }
+    if w.needs.iter().any(|n| n == SD_CARD) && !s.tracks.records_on_card() {
+        wrong.push("needs sd-card, and the session's takes don't record on an SD card".into());
+    }
+    let paced = w.needs.iter().any(|n| n == SD_CARD);
+    let wall = std::time::Instant::now();
     if w.needs.iter().any(|n| n == DEMO_SONGS) {
         match s.library.clone() {
             Some(lib) => {
@@ -164,6 +173,18 @@ pub fn play(s: &mut Session, w: &Script, long_s: Option<f64>) -> Vec<String> {
                 now - l.at,
                 l.len
             ));
+        } else if paced {
+            // A few periods at a time, then the wall clock caught up.
+            let mut left = end - now;
+            while left > 0 {
+                let n = left.min(8);
+                s.run_periods(n);
+                left -= n;
+                let due = std::time::Duration::from_secs_f64((periods(s) - base) as f64 * PERIOD_S);
+                if let Some(ahead) = due.checked_sub(wall.elapsed()) {
+                    std::thread::sleep(ahead);
+                }
+            }
         } else {
             s.run_periods(end - now);
         }
@@ -223,6 +244,23 @@ mod tests {
         }
     }
 
+    /// The session's takes on an SD card, as `needs sd-card` has the
+    /// MPC's: the card's windows stood in for (sd_card.rs), the card asked
+    /// for once the stick's work folder is looked at, as at every start,
+    /// and the takes recording on it before the first step.
+    fn on_the_card(s: &mut Session) {
+        let wall = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !s.tracks.records_on_card() {
+            assert!(
+                std::time::Instant::now() < wall,
+                "timed out: the takes on the card: {:?}",
+                s.screen.said_all
+            );
+            s.run_periods(4);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     fn check_file(path: PathBuf) {
         on_big_stack(move || {
             let name = path
@@ -236,11 +274,21 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("a scratch folder");
             let mut s = Session::with_library(&dir);
+            // Its card's windows, beside the library (gone when it ends).
+            let card = w.uses_card().then(|| {
+                let c = crate::sd_card::tests::stand_in::StandIn::start(&dir.join("sd"));
+                s.screen.sd_card = c.slot();
+                c
+            });
             let streams = w.needs.iter().any(|n| n == STREAM_AUDIO);
             if streams {
                 streaming(&mut s);
             }
+            if card.is_some() {
+                on_the_card(&mut s);
+            }
             let wrong = play(&mut s, &w, streams.then_some(LONG_WAIT_S));
+            drop(card);
             let _ = std::fs::remove_dir_all(&dir);
             // MPFREE_SCRIPT_LINES=1: every line the session wrote, to write
             // a script's expects from.
@@ -352,6 +400,7 @@ mod tests {
 
     stream_workflows! {
         stream_eight_tracks => "eight-tracks",
+        stream_card_takes => "card-takes",
     }
 
     /// The workflows' names in `dir`, sorted.

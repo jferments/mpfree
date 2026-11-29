@@ -95,7 +95,9 @@ if report is None and name.startswith("boot-map"):
 if report is not None:
     with open(os.path.join(os.environ["MPC_REPORT_DIR"], f"mpc-one-boot-map-{name}.txt"), "w") as fh:
         fh.write(report)
-if name == "power-off":
+if name.startswith("power-off"):
+    with open(os.path.join(d, "power-offs"), "a") as fh:
+        fh.write(name + "\n")
     open(os.path.join(d, "power-off.done"), "w").close()
 sys.exit(int(given("rc") or 0))
 '''
@@ -120,13 +122,16 @@ def free_port():
 
 class Mpc:
     """The MPC's two SSH ports on this computer. Before the stand-in power-off step: Akai's system answers in
-    prepare, the stick's system in run. After it, Akai's system again (switched on without the stick)."""
+    prepare, the stick's system in run. After the first, the stick's system again (switched on with the stick in,
+    for the card's check after the shut down); after the second, Akai's system (switched on without the stick).
+    With `one_boot` (no card check after), Akai's system after the first."""
 
     def __init__(self, fake_dir):
         self.fake_dir = fake_dir
         self.akai, self.stick = free_port(), free_port()
         self.mode = "prepare"
         self.mpfree_boots = True
+        self.one_boot = False
         # Seconds after the power-off before the owner switches it on into Akai's system (nothing answers).
         self.back_after = 0
         self.sockets = {}
@@ -139,7 +144,11 @@ class Mpc:
         off = os.path.exists(done)
         if off and time.time() - os.path.getmtime(done) < self.back_after:
             return set()
-        if self.mode == "prepare" or off:
+        offs = 0
+        if off:
+            with open(os.path.join(self.fake_dir, "power-offs")) as fh:
+                offs = len(fh.read().splitlines())
+        if self.mode == "prepare" or offs >= (1 if self.one_boot else 2):
             return {self.akai}
         # A stick that doesn't start leaves Akai's system to come up instead.
         return {self.stick} if self.mpfree_boots else {self.akai}
@@ -191,7 +200,9 @@ class RoundTests(unittest.TestCase):
         self.fake = os.path.join(t, "fake-step")
         defaults = {"local-checks": "LOCAL-CHECKS-OK\n", "stick-before": INSPECT, "stick-after": INSPECT,
                     "disk-look": LSBLK, "disk-again": LSBLK,
-                    "write-stick": "done the stick is ready: put it in the MPC\n", "boot-map": boot_map()}
+                    "write-stick": "done the stick is ready: put it in the MPC\n", "boot-map": boot_map(),
+                    "card-after": "the SD card write window at this start, after 6 s: open\nstate=open\n"
+                                  "message=The SD card is open for saving.\nfs=exfat\n"}
         self.write(self.fake, FAKE % {"defaults": repr(defaults)}, 0o755)
         self.write(os.path.join(self.fakebin, "sudo"), FAKE_SUDO, 0o755)
         self.write(os.path.join(self.fakebin, "ssh"), FAKE_SSH, 0o755)
@@ -501,10 +512,13 @@ class RoundTests(unittest.TestCase):
 
     def test_run_does_every_test_hands_off_and_zips_it_all(self):
         self.prepared()
+        # Each shut down takes a moment before the owner switches it on again.
+        self.mpc.back_after = 0.5
         res = self.tool("run")
         self.assertEqual(res.returncode, 0, res.stdout)
-        self.assertEqual(self.names(), ["sd-card", "stream-read", "stream-recorder", "stream-app", "heat",
-                                        "power-off", "boot-map-after"])
+        self.assertEqual(self.names(), ["sd-card", "card-takes", "stream-read", "stream-recorder", "stream-app",
+                                        "heat", "card-pull", "power-off", "card-after", "power-off-again",
+                                        "boot-map-after"])
         sd = self.step("sd-card")
         self.assertEqual(sd["cmd"], ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card", "--repair-card"])
         self.assertEqual(sd["env"], {"MPFREE_ACCEPT_DISKTEST": "YES", "MPFREE_ROUND": "1",
@@ -512,17 +526,33 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(self.step("stream-read")["env"]["MPFREE_ACCEPT_DISKTEST"], "READ-ONLY")
         self.assertEqual(self.step("stream-app")["cmd"], ["python3", "tools/mpc-one/host_streamtest_mpc.py"])
         self.assertEqual(self.step("stream-app")["env"]["MPFREE_ACCEPT_STREAMTEST"], "YES")
-        self.assertTrue(all(s["env"].get("MPFREE_ROUND") == "1" for s in self.steps()[:5]))
+        self.assertEqual(self.step("card-takes")["cmd"],
+                         ["python3", "tools/mpc-one/host_streamtest_mpc.py", "--sd-card"])
+        self.assertEqual(self.step("card-takes")["env"]["MPFREE_ACCEPT_STREAMTEST"], "YES")
+        self.assertEqual(self.step("card-pull")["cmd"],
+                         ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card-pull"])
+        self.assertEqual(self.step("card-pull")["env"]["MPFREE_ACCEPT_DISKTEST"], "READ-ONLY")
+        self.assertTrue(all(s["env"].get("MPFREE_ROUND") == "1" for s in self.steps()[:7]))
         self.assertEqual(self.step("power-off")["cmd"][1:], [TOOL, "power-off"])
+        self.assertEqual(self.step("power-off-again")["cmd"][1:], [TOOL, "power-off"])
+        self.assertEqual(self.step("card-after")["cmd"][1:], [TOOL, "card-after"])
         for text in ("YOUR TURN: switch the MPC off. Put the MPFree stick in its USB port (the SD card stays in its "
                      "slot)", "the MPC is off",
                      "YOUR TURN, whenever you're back (no hurry: it waits as long as it takes): take the stick out "
                      "of the MPC (the SD card stays in)", "mmcblk0p1     same",
                      "boot map: every boot-critical hash as before", "sd-card: ran", "heat: ran", "ROUND-OK",
-                     "UPLOAD THIS ONE FILE"):
+                     "card-takes: ran", "card pull: ran",
+                     "when it says PULL-NOW, pull the SD card out of the MPC's slot; when it says PULL-BACK, put it "
+                     "back in.", "YOUR TURN: switch the MPC on again, the stick still in",
+                     "card after shut down: checks clean (the in-use mark clear, fsck.exfat -n clean) after the "
+                     "shut down", "UPLOAD THIS ONE FILE"):
             self.assertIn(text, res.stdout)
-        for text in ("PUT THE SD CARD IN", "SD card out", "card out of"):
-            self.assertNotIn(text, res.stdout)
+        self.assertEqual(res.stdout.count("the MPC is off"), 2, res.stdout)
+        # The card stays in, except for the one pull while it is read-only.
+        self.assertNotIn("PUT THE SD CARD IN", res.stdout)
+        self.assertEqual(res.stdout.count("pull the SD card out"), 1, res.stdout)
+        self.assertLess(res.stdout.index("== 5. card-pull"), res.stdout.index("pull the SD card out"))
+        self.assertLess(res.stdout.index("pull the SD card out"), res.stdout.index("---- card-pull:"))
         # No password in command 2.
         self.assertEqual(self.sudo_calls(), [])
         zips = [n for n in os.listdir(self.results) if n.endswith(".zip")]
@@ -542,7 +572,8 @@ class RoundTests(unittest.TestCase):
         self.given("sd-card", rc=1)
         res = self.tool("run", "--sd-only")
         self.assertEqual(res.returncode, 1, res.stdout)
-        self.assertEqual(self.names(), ["sd-card", "power-off", "boot-map-after"])
+        self.assertEqual(self.names(), ["sd-card", "card-takes", "card-pull", "power-off", "card-after",
+                                        "power-off-again", "boot-map-after"])
         for text in ("mmcblk0p2     DIFFERENT", "boot map: CHANGED: mmcblk0p2", "sd-card: exit code 1",
                      "ROUND-NOT-OK", "UPLOAD THIS ONE FILE"):
             self.assertIn(text, res.stdout)
@@ -553,7 +584,29 @@ class RoundTests(unittest.TestCase):
         res = self.tool("run")
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("letting the SD card's windows close by themselves first", res.stdout)
-        self.assertEqual(self.names()[:2], ["sd-card", "stream-read"])
+        self.assertEqual(self.names()[:3], ["sd-card", "card-takes", "stream-read"])
+
+    def test_a_card_not_clean_after_the_shut_down_or_a_failed_card_step_fails_the_round(self):
+        for given, said in ((("card-after", "out", "the SD card write window at this start, after 8 s: refused\n"
+                                                   "state=refused\nmessage=the card wasn't safely removed last time\n"),
+                             "card after shut down: NOT CLEAN or not checked: refused (the card wasn't safely "
+                             "removed last time)"),
+                            (("card-after", "rc", 1), "card after shut down: not checked: exit code 1"),
+                            (("card-takes", "rc", 1), "card-takes: exit code 1"),
+                            (("card-pull", "rc", 1), "card pull: exit code 1")):
+            for f in os.listdir(self.fake_dir):
+                if f.startswith(("power-off", "card-")):
+                    os.remove(os.path.join(self.fake_dir, f))
+            self.mpc.mode = "prepare"
+            self.prepared()
+            name, ext, value = given
+            self.given(name, **{ext: value})
+            res = self.tool("run", "--sd-only")
+            self.assertEqual(res.returncode, 1, res.stdout)
+            self.assertIn(said, res.stdout)
+            self.assertIn("ROUND-NOT-OK", res.stdout)
+            # The second boot is always shut down cleanly, and the boot map still taken.
+            self.assertEqual(self.names()[-2:], ["power-off-again", "boot-map-after"])
 
     def test_mpfree_not_answering_runs_nothing_on_it_but_takes_the_boot_map(self):
         self.prepared()
@@ -590,7 +643,6 @@ class RoundTests(unittest.TestCase):
 
     def test_ctrl_c_while_waiting_for_akais_system_still_packs_the_zip(self):
         self.prepared()
-        self.mpc.back_after = 1000
         env = dict(self.env)
         del env["MPFREE_ROUND_BOOT_WAIT"]
         proc = subprocess.Popen([sys.executable, "-I", TOOL, "run", "--sd-only"], env=env, text=True,
@@ -598,6 +650,9 @@ class RoundTests(unittest.TestCase):
         out = []
         for line in proc.stdout:
             out.append(line)
+            # The owner doesn't switch it on into Akai's system after the second shut down.
+            if line.startswith("---- power-off-again:"):
+                self.mpc.back_after = 1000
             if "waiting for Akai's system" in line:
                 break
         time.sleep(0.3)
@@ -665,6 +720,38 @@ class RoundTests(unittest.TestCase):
                              capture_output=True)
         self.assertEqual(res.returncode, 1)
         self.assertFalse(os.path.exists(os.path.join(root, "run")))
+
+    def test_card_after_reads_the_write_windows_answer_and_never_the_serial(self):
+        folder = os.path.join(self.work, "creator-stick-20261124T050000Z")
+        os.makedirs(folder)
+        self.write(os.path.join(folder, "report.txt"), "report\n")
+        self.write(os.path.join(folder, "known_hosts"), "mpfree-kexec-test ssh-ed25519 AAAA\n")
+        res = self.tool("card-after")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        with open(self.env["FAKE_SSH_LOG"]) as fh:
+            ssh = json.load(fh)
+        self.assertIn(f"UserKnownHostsFile={folder}/known_hosts", ssh["args"])
+        busybox = shutil.which("busybox")
+        if not busybox:
+            self.skipTest("BusyBox not installed")
+        root = os.path.join(self.tmp, "root")
+        os.makedirs(os.path.join(root, "run/mpfree-setup"))
+        status = os.path.join(root, "run/mpfree-setup/sd-card-write-status")
+        self.write(status, "state=open\nmessage=The SD card is open for saving.\nask=0123\nserial=5EC01A2B\n"
+                           "fs=exfat\nfsck=exfatprogs 1.2.2\n")
+        script = ssh["stdin"].replace("R=''", f"R='{root}'", 1)
+        self.assertIn("-ge 300 ]", script)
+        res = subprocess.run([busybox, "sh"], input=script, text=True, capture_output=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), [
+            "the SD card write window at this start, after 0 s: open", "state=open",
+            "message=The SD card is open for saving.", "fs=exfat", "fsck=exfatprogs 1.2.2"])
+        # Still checking when asked: it waits (here cut to 0 s) and says so; nothing is written anywhere.
+        self.write(status, "state=checking-card\n")
+        res = subprocess.run([busybox, "sh"], input=script.replace("-ge 300 ]", "-ge 0 ]"), text=True,
+                             capture_output=True, timeout=30)
+        self.assertIn("after 0 s: checking-card", res.stdout)
+        self.assertEqual(os.listdir(os.path.join(root, "run")), ["mpfree-setup"])
 
 
 if __name__ == "__main__":

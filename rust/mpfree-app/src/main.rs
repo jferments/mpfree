@@ -4190,6 +4190,12 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
     // A scripted run is the app as a musician has it (STOP stops, it
     // doesn't end the run); only its length is the script's.
     let mut player = gui::Player::new(fonts, size, timed && o.workflow.is_none(), backdrop);
+    // A scripted run asks for the SD card's write window only if its
+    // script needs sd-card: otherwise its takes stay in its data folder and
+    // the card opens read-only (script.rs, SD_CARD).
+    if !script::uses_card(o.workflow.as_ref()) {
+        player.sd_card.read_only();
+    }
     if let crash::LastRun::Crashed(why) = &last_run {
         player.safe_start();
         player.set_crash_why(why.clone());
@@ -10967,11 +10973,14 @@ fn player_session(
     let (mut pads_l, mut pads_r) = ([0f32; PERIOD], [0f32; PERIOD]);
     let mut frames = [0i32; PERIOD * 2];
     let mut buf = [0u8; 256];
-    let total_periods = if timed {
+    let run_periods = if timed {
         o.seconds * RATE as u64 / PERIOD as u64
     } else {
         u64::MAX
     };
+    // A script that needs sd-card runs its length from when it starts.
+    let card_first = o.workflow.as_ref().is_some_and(script::Script::uses_card);
+    let mut total_periods = if card_first { u64::MAX } else { run_periods };
     let (mut hits, mut screen_hits, mut silent_hits, mut clipped, mut repeats) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut peak, mut window_peak, mut voices) = (0f32, 0f32, 0usize);
@@ -10998,10 +11007,16 @@ fn player_session(
     // asks for the 30 s status lines at once, so the tools can read each
     // stretch's totals.
     let mut script_run = o.workflow.as_ref().map(script::Runner::new);
-    let script_end = o
+    let script_len = o
         .workflow
         .as_ref()
         .map_or(u64::MAX, |w| w.periods + script::periods_in(1.0));
+    // The period its steps start on: at once, or for a script that needs
+    // sd-card once its takes record on the card (the write window checks
+    // the card first), the run ending if they don't within CARD_WAIT_S.
+    let mut script_from: Option<u64> = (!card_first).then_some(0);
+    let mut script_end = script_len;
+    let mut card_failed: Option<String> = None;
     let mut status_now = false;
     let mut songs_put = false;
     // Pads held (on the controller or the screen), pressed but not yet sounded
@@ -12342,10 +12357,30 @@ fn player_session(
         }
         ports.tap_on = app.settings.debug_mode;
         let mut got = ports.poll(out, &mut buf)?;
+        // A script that needs sd-card: its steps start once its takes
+        // record on the card.
+        if script_from.is_none() && script_run.is_some() {
+            if tracks.records_on_card() {
+                script_from = Some(i);
+                script_end = i.saturating_add(script_len);
+                total_periods = i.saturating_add(run_periods);
+                out.say(&format!(
+                    "script: the takes record on the SD card ({:.1} s after the start): the steps start",
+                    started.elapsed().as_secs_f64()
+                ));
+            } else if i >= script::periods_in(script::CARD_WAIT_S as f64) {
+                card_failed = Some(format!(
+                    "the script needs sd-card, but its takes didn't record on the SD card within {} s (the sd card: and audio tracks: lines say why)",
+                    script::CARD_WAIT_S
+                ));
+                stopped_by = "the SD card";
+                break;
+            }
+        }
         // A scripted run's steps go in beside what the controller and MIDI
         // In sent (script.rs): from here on, the app's own code.
-        if let Some(run) = script_run.as_mut() {
-            for step in run.due(i) {
+        if let (Some(run), Some(from)) = (script_run.as_mut(), script_from) {
+            for step in run.due(i - from) {
                 out.note(&script::said(step));
                 let event = match &step.act {
                     script::Act::Button { name, down } => match script::button_note(&app, name) {
@@ -17014,7 +17049,7 @@ fn player_session(
     }
     // The report is written here again once the loop is over.
     out.unqueue_report();
-    Ok(())
+    card_failed.map_or(Ok(()), Err)
 }
 
 fn pads(o: &Options) -> Result<(), String> {

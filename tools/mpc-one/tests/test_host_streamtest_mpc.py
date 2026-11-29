@@ -259,6 +259,50 @@ class StreamtestTests(unittest.TestCase):
         self.assertEqual([c for c in self.lines("systemctl: ") if not c.startswith("is-active ")], [])
         self.assertEqual(self.lines("mpfree: "), [])
 
+    def test_the_sd_card_workflows_play_only_with_sd_card_after_the_card_is_let_go_of(self):
+        th.write(os.path.join(self.flows, "card-takes.mpw"),
+                 "title Card takes\nneeds demo-songs, stream-audio, sd-card  # takes on the card\nwait 60\n")
+        # Without --sd-card: the card's workflow is left out, and naming it is refused before anything runs.
+        res = self.run_helper()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(self.lines("mpfree: "), [self.run_line("eight-tracks"), self.run_line("seek")])
+        self.assertNotIn("card-takes", res.stdout)
+        th.write(self.log, "")
+        res = self.run_helper(MPFREE_STREAMTEST_ONLY="card-takes")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("without --sd-card, these need the SD card: card-takes", res.stdout)
+        res = self.run_helper(MPFREE_STREAMTEST_ONLY="nothing-called-this")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("MPFREE_STREAMTEST_ONLY names no workflow called nothing-called-this", res.stdout)
+        self.assertEqual(self.lines("mpfree: "), [])
+        self.assertEqual(self.lines("systemctl: stop"), [])
+        # With --sd-card: only the card's workflow, once the pad player's write window has closed.
+        os.makedirs(f"{self.root}/run/mpfree-app", exist_ok=True)
+        res = self.run_helper(extra=["--sd-card"], FAKE_WINDOW="1")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        for text in ("MPFree stream test on the SD card", "card-takes: about 60 s",
+                     "SD card windows: none open (waited 2 s)",
+                     "----- end of workflow card-takes (sound cores: default): exit code 0 -----",
+                     "When the card went (Eject card", "pad player: active (started again)",
+                     "RESULT: 1 workflow played."):
+            self.assertIn(text, res.stdout)
+        self.assertEqual(self.lines("mpfree: "), [self.run_line("card-takes")])
+        self.assertTrue(os.path.exists(f"{self.root}/run/mpfree-app/sd-card-write.close"))
+        with open(self.log) as fh:
+            log = fh.read()
+        self.assertLess(log.index("systemctl: stop mpfree-test-app.service"), log.index("mpfree: "))
+        self.mine_as_they_were()
+        # A window that never closes stops the run before any workflow plays (the wait is cut to 0 s here).
+        os.remove(f"{self.root}/run/mpfree-app/sd-card-write.close")
+        os.rmdir(f"{self.root}/run/mpfree-app")
+        th.write(self.log, "")
+        res = self.run_helper(extra=["--sd-card"], FAKE_WINDOW="1", MPFREE_CARD_LET_GO_S="0")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("SD card windows: still open after 0 s: sd-card-write", res.stdout)
+        self.assertIn("the SD card's windows didn't close", res.stdout)
+        self.assertEqual(self.lines("mpfree: "), [])
+        self.assertIn("pad player: active (started again)", res.stdout)
+
     def test_needs_the_opt_in_and_the_test_build(self):
         res = self.run_helper(MPFREE_ACCEPT_STREAMTEST="")
         self.assertEqual(res.returncode, 1)

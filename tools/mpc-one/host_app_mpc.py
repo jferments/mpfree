@@ -292,6 +292,34 @@ APP_START = r"""R=''
 systemctl start mpfree-test-app.service
 echo "pad player: $(systemctl is-active mpfree-test-app.service)"
 """
+# The SD card let go of before a tool uses it (the SD card round's tests): our own pad player stopped (RAM state
+# only; since the SD card plan's B2c it holds the card open for its takes), each SD card window it held asked to
+# close as the pad player itself asks (an empty sd-card*.close in /run/mpfree-app; each window removes it), and
+# then up to @@WAIT@@ s for both windows' services to be done (a closing window syncs, unmounts the card and checks
+# it again). Akai's units are not touched. Says whether the pad player was active, so the tool can start it again.
+CARD_LET_GO = r"""R=''
+a=$(systemctl is-active mpfree-test-app.service 2>/dev/null)
+[ "$a" = active ] && systemctl stop mpfree-test-app.service
+echo "pad player: was ${a:-unknown}, now $(systemctl is-active mpfree-test-app.service 2>/dev/null)"
+n=0
+while :; do
+  busy=''
+  for w in sd-card sd-card-write; do
+    case "$(systemctl is-active "mpfree-setup-$w.service" 2>/dev/null)" in
+      active|activating|deactivating)
+        busy="$busy $w"
+        [ -d "$R/run/mpfree-app" ] && [ ! -e "$R/run/mpfree-app/$w.close" ] && : > "$R/run/mpfree-app/$w.close" ;;
+    esac
+  done
+  if [ -z "$busy" ]; then echo "SD card windows: none open (waited $n s)"; break; fi
+  if [ "$n" -ge @@WAIT@@ ]; then echo "SD card windows: still open after $n s:$busy"; exit 1; fi
+  sleep 2; n=$((n + 2))
+done
+"""
+# How long CARD_LET_GO waits: a window asked to close lets the card's files go (10 s), unmounts it and runs
+# fsck.exfat -n over it again; one whose close was missed closes 30 s after the pad player's counter stopped. The
+# tests (MPFREE_APP_TEST=1 only) may cut it with MPFREE_CARD_LET_GO_S.
+CARD_LET_GO_S = int(os.environ.get("MPFREE_CARD_LET_GO_S", "180")) if TESTING else 180
 # Read-only: the pad player's state, the test build's clock since boot, and the pad player's log.
 APP_STATE = r"""R=''
 echo "pad player (mpfree-test-app.service): $(systemctl is-active mpfree-test-app.service 2>/dev/null)"

@@ -992,6 +992,12 @@ impl AudioHost {
         Ok(())
     }
 
+    /// Takes record into a folder on a card opening that still holds (the
+    /// SD card, since the SD card plan's B2c). Does not allocate.
+    pub fn records_on_card(&self) -> bool {
+        self.tracks.records_to_files() && self.work_card.as_ref().is_some_and(|c| c.valid())
+    }
+
     /// The card opening that holds `dir`, if one does and still holds.
     /// Does not allocate.
     fn card_for(&self, dir: &Path) -> Option<Arc<dyn CardHandle>> {

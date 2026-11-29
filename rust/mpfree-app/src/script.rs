@@ -22,6 +22,8 @@
 //! covers rec-arm, step-pads           the device checks it stands in for
 //! needs demo-songs                    the three demo songs in the library first
 //! needs stream-audio                  takes play from their files for this run
+//! needs sd-card                       takes record on the SD card (the steps
+//!                                     start once they do)
 //! wait 1.5                            seconds
 //! tap header tab Sequencer            widget, id, then the label (may be empty)
 //! button PLAY                         a hardware button by the mapper's name
@@ -52,13 +54,34 @@
 use std::fmt;
 
 /// What a script can ask to be set up before its steps.
-pub const NEEDS: [&str; 2] = [DEMO_SONGS, STREAM_AUDIO];
+pub const NEEDS: [&str; 3] = [DEMO_SONGS, STREAM_AUDIO, SD_CARD];
 /// The three demo songs in the library (demo_songs.rs).
 pub const DEMO_SONGS: &str = "demo-songs";
 /// Takes play from their files for this run, as Dev's "Audio tracks from
 /// their files" has them, without changing the saved setting (the stream
 /// test's workflows, D3 in docs/dev/design/disk-streaming.md).
 pub const STREAM_AUDIO: &str = "stream-audio";
+/// The run's takes record on the SD card, as the pad player's do since the
+/// SD card plan's B2c: the card is asked for through its write window at
+/// start, and the steps start once the takes record there (the window
+/// checks the card first), or the run ends saying why. A script without
+/// it never asks for the write window: its takes stay in its data folder,
+/// and the card opens only read-only, so the device round's tools that say
+/// nothing writes the SD card stay true (`host_devtest_mpc.py`,
+/// `host_streamtest_mpc.py`). `host_streamtest_mpc.py --sd-card` plays the
+/// workflows that need it, the SD card round's (S2b's B2 round).
+pub const SD_CARD: &str = "sd-card";
+/// How long a run that needs sd-card waits for its takes to record on the
+/// card before it ends: the write window runs fsck.exfat -n over the whole
+/// card before it opens it.
+pub const CARD_WAIT_S: u64 = 300;
+
+/// Whether a run asks for the SD card's write window, so its takes can
+/// record there: the pad player's (no script) does; a script's only if it
+/// needs sd-card.
+pub fn uses_card(workflow: Option<&Script>) -> bool {
+    workflow.is_none_or(Script::uses_card)
+}
 
 /// The longest script the app plays (and its `--seconds` for the run).
 pub const MAX_SECONDS: f64 = 1800.0;
@@ -619,6 +642,11 @@ impl Script {
         Ok(s)
     }
 
+    /// Whether its takes record on the SD card ([`SD_CARD`]).
+    pub fn uses_card(&self) -> bool {
+        self.needs.iter().any(|n| n == SD_CARD)
+    }
+
     /// Its length in seconds.
     pub fn seconds(&self) -> f64 {
         self.periods as f64 / PERIODS_A_SECOND
@@ -827,6 +855,22 @@ expect-not refused
     fn a_script_can_need_its_takes_played_from_their_files() {
         let s = Script::parse("title t\nneeds demo-songs, stream-audio\nwait 1\n").expect("reads");
         assert_eq!(s.needs, [DEMO_SONGS, STREAM_AUDIO]);
+        assert!(!s.uses_card(), "the card is left alone");
+    }
+
+    /// Only a script that says `needs sd-card` records on the SD card; the
+    /// pad player (no script) does as it always does.
+    #[test]
+    fn only_a_script_that_needs_the_sd_card_writes_it() {
+        let s = Script::parse("title t\nneeds stream-audio, sd-card\nwait 1\n").expect("reads");
+        assert_eq!(s.needs, [STREAM_AUDIO, SD_CARD]);
+        assert!(s.uses_card());
+        assert!(uses_card(Some(&s)));
+        assert!(uses_card(None), "the pad player records on the card");
+        let plain = Script::parse("title t\nwait 1\n").expect("reads");
+        assert!(!uses_card(Some(&plain)));
+        let e = Script::parse("title t\nneeds sd\n").expect_err("refused");
+        assert!(e.message.contains("sd-card"), "{}", e.message);
     }
 
     #[test]
