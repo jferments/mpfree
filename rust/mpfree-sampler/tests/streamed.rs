@@ -1,0 +1,450 @@
+//! Voices that play from the stick (sampler plan step 22b): a layer set to
+//! stream ([`EngineView::set_stream`]) reads its sound through the stream
+//! layer's player, gathered by the sound thread each part of the block and
+//! read wherever the voice renders. It plays what the same sound in memory
+//! plays; the stick late is silence, counted, never wrong sound; voices on
+//! the lane read what the sound thread gathered; the streamed voice limit
+//! takes the oldest; a voice keeps to its top speed.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use mpfree_lanes::Config as LaneConfig;
+use mpfree_sampler::dsp::{Ahdsr, Filter, FilterKind};
+use mpfree_sampler::engine::{Engine, EngineView, Event, PadOut, StreamLayer};
+use mpfree_sampler::model::*;
+use mpfree_stream::coord::Plan;
+use mpfree_stream::msg::SAMPLER_SOURCES;
+use mpfree_stream::player::Config;
+use mpfree_stream::testkit::{float_wav, folder, Rig};
+
+const RATE: u32 = 44_100;
+const BLOCK: usize = 128;
+const PAIRS: usize = 8;
+
+/// The first of the sampler's source ids.
+fn source(n: usize) -> u16 {
+    (SAMPLER_SOURCES.start + n) as u16
+}
+
+/// Eight pad channels, as the mixer's.
+struct Channels {
+    left: Vec<Vec<f32>>,
+    right: Vec<Vec<f32>>,
+}
+
+impl Channels {
+    fn new() -> Channels {
+        Channels {
+            left: vec![vec![0.0; BLOCK]; PAIRS],
+            right: vec![vec![0.0; BLOCK]; PAIRS],
+        }
+    }
+
+    fn clear(&mut self) {
+        for c in self.left.iter_mut().chain(self.right.iter_mut()) {
+            c.fill(0.0);
+        }
+    }
+
+    /// Pad `pad`'s pair this block, interleaved.
+    fn pad(&self, pad: usize) -> Vec<f32> {
+        self.left[pad]
+            .iter()
+            .zip(&self.right[pad])
+            .flat_map(|(l, r)| [*l, *r])
+            .collect()
+    }
+}
+
+impl PadOut for Channels {
+    fn pad(&mut self, _kit: usize, pad: usize) -> Option<(&mut [f32], &mut [f32])> {
+        (pad < PAIRS).then(|| (&mut self.left[pad][..], &mut self.right[pad][..]))
+    }
+}
+
+/// A smooth stereo sound (two slow sines with a little noise, so every
+/// frame differs) of `frames` frames.
+fn sound(frames: usize, seed: u32) -> Vec<f32> {
+    let mut x = seed;
+    (0..frames)
+        .flat_map(|i| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let n = ((x >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.01;
+            let t = i as f32 / RATE as f32;
+            [
+                0.5 * (t * 220.0 * std::f32::consts::TAU).sin() + n,
+                0.4 * (t * 331.0 * std::f32::consts::TAU).sin() - n,
+            ]
+        })
+        .collect()
+}
+
+/// Pads 0 to 4, all on one sound: a one-shot at its own pitch, one tuned
+/// down a fourth (the pads' 8-point read), a forward loop held, a gate pad
+/// with an envelope and a filter, and one tuned up an octave (the
+/// band-limited read).
+fn kit(data: &[f32]) -> Project {
+    let s = Source::new("long", RATE, 2, data.to_vec()).unwrap();
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    let one = Region::whole(&s);
+    let mut down = Region::whole(&s);
+    down.tune_cents = -500;
+    let mut lp = Region::whole(&s);
+    lp.mode = PlayMode::Loop;
+    lp.sustain_loop = Some(Loop {
+        start: 3_000,
+        end: 7_000,
+        crossfade: 0,
+        mode: LoopMode::Forward,
+    });
+    let mut gate = Region::whole(&s);
+    gate.mode = PlayMode::Gate;
+    let mut up = Region::whole(&s);
+    up.tune_cents = 1_200;
+    p.set_pad(0, Some(Pad::new("one", Layer::new(one))), None)
+        .unwrap();
+    p.set_pad(1, Some(Pad::new("down", Layer::new(down))), None)
+        .unwrap();
+    p.set_pad(2, Some(Pad::new("loop", Layer::new(lp))), None)
+        .unwrap();
+    let mut pad = Pad::new("gate", Layer::new(gate));
+    pad.amp = Ahdsr {
+        attack_ms: 3.0,
+        hold_ms: 0.0,
+        decay_ms: 40.0,
+        sustain: 0.5,
+        release_ms: 20.0,
+    };
+    pad.filter = Filter {
+        kind: FilterKind::LowPass,
+        poles: 2,
+        cutoff_hz: 2_000.0,
+        resonance: 0.3,
+        env_octaves: 1.0,
+        drive_db: 0.0,
+    };
+    p.set_pad(3, Some(pad), None).unwrap();
+    p.set_pad(4, Some(Pad::new("up", Layer::new(up))), None)
+        .unwrap();
+    p
+}
+
+/// Each pad's top speed: its own pitch (the file at the engine's rate).
+const TOPS: [f64; 5] = [1.0, 1.0, 1.0, 1.0, 2.0];
+
+/// An engine playing `p` from memory, or with every pad's layer from the
+/// stick (source `source(0)`).
+fn engine(p: &Project, streamed: bool) -> Engine {
+    let mut view = EngineView::build(p, RATE);
+    if streamed {
+        for (pad, top) in TOPS.iter().enumerate() {
+            let s = StreamLayer {
+                source: source(0),
+                top: *top,
+            };
+            assert!(view.set_stream(pad, 0, Some(s)), "pad {pad} streams");
+        }
+    }
+    let mut e = Engine::new(RATE, 8);
+    e.set_view(view);
+    if streamed {
+        e.enable_streams();
+    }
+    e
+}
+
+/// A rig with the sound held in memory on the player (no stick to wait
+/// for), as source `source(0)`.
+fn memory_rig(data: &[f32]) -> Rig {
+    let mut rig = Rig::new(Config::default(), Plan::default());
+    rig.c.new_project();
+    let d: Arc<[f32]> = data.into();
+    rig.c.open_memory(source(0), 2, d).expect("opens");
+    // The player hears of it.
+    for _ in 0..4 {
+        rig.p.begin();
+        rig.p.end(BLOCK as u32);
+        rig.c.step();
+    }
+    rig
+}
+
+/// The performance: each pad hit in turn, the gate and loop let go later.
+fn events(block: usize) -> Vec<(u32, Event)> {
+    let on = |pad| Event::NoteOn { pad, velocity: 110 };
+    match block {
+        0 => vec![(0, on(0))],
+        4 => vec![(17, on(1))],
+        9 => vec![(64, on(2))],
+        14 => vec![(5, on(3))],
+        20 => vec![(99, on(4))],
+        60 => vec![(30, Event::NoteOff { pad: 3 })],
+        90 => vec![(1, Event::NoteOff { pad: 2 })],
+        _ => Vec::new(),
+    }
+}
+
+/// Every pad's pair of every block, played from memory or, with a rig,
+/// from the stick (the player's period round each block).
+fn perform(e: &mut Engine, mut rig: Option<&mut Rig>, blocks: usize) -> Vec<Vec<f32>> {
+    let mut pads = vec![Vec::new(); PAIRS];
+    let mut ch = Channels::new();
+    let far = || Instant::now() + Duration::from_secs(5);
+    for b in 0..blocks {
+        for (o, ev) in events(b) {
+            assert!(e.schedule(o, ev));
+        }
+        ch.clear();
+        match rig.as_deref_mut() {
+            Some(r) => {
+                r.p.begin();
+                e.render_routed_with(BLOCK, &mut ch, far(), &mut r.p);
+                r.p.end(BLOCK as u32);
+                r.c.step();
+            }
+            None => e.render_routed_until(BLOCK, &mut ch, far()),
+        }
+        for (p, out) in pads.iter_mut().enumerate() {
+            out.extend(ch.pad(p));
+        }
+    }
+    pads
+}
+
+fn worst(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_pad_from_the_stick_plays_what_it_plays_from_memory() {
+    let data = sound(40_000, 3);
+    let p = kit(&data);
+    let mut rig = memory_rig(&data);
+    let mem = perform(&mut engine(&p, false), None, 200);
+    let mut e = engine(&p, true);
+    let stick = perform(&mut e, Some(&mut rig), 200);
+    for pad in 0..5 {
+        assert!(
+            mem[pad].iter().any(|x| x.abs() > 0.05),
+            "pad {pad} plays from memory"
+        );
+    }
+    // At its own pitch the frames themselves, through the same gains,
+    // envelope and loop: bit for bit.
+    assert!(
+        mem[0] == stick[0],
+        "one-shot: {}",
+        worst(&mem[0], &stick[0])
+    );
+    assert!(mem[2] == stick[2], "loop: {}", worst(&mem[2], &stick[2]));
+    assert!(mem[3] == stick[3], "gate: {}", worst(&mem[3], &stick[3]));
+    // Tuned down, the pads' own 8-point read, the same weights: the same
+    // but within its first few frames, where memory holds the region's
+    // first frame and the stick's read finds silence before the file.
+    let skip = 9 * BLOCK * 2;
+    assert!(
+        worst(&mem[1][skip..], &stick[1][skip..]) == 0.0,
+        "tuned down: {}",
+        worst(&mem[1][skip..], &stick[1][skip..])
+    );
+    // An octave up, both band-limited, by tables made apart: the same
+    // within rounding, but within the read's reach of the sound's ends
+    // (memory holds its edge frames there, the stick's read finds
+    // silence). The voice starts at frame 20 * 128 + 99 and passes the
+    // sound's 40,000 frames twice as fast.
+    let start = 20 * BLOCK + 99;
+    let (a, b) = ((start + 32) * 2, (start + 20_000 - 32) * 2);
+    assert!(
+        worst(&mem[4][a..b], &stick[4][a..b]) < 1e-6,
+        "an octave up: {}",
+        worst(&mem[4][a..b], &stick[4][a..b])
+    );
+    let st = e.stats();
+    assert_eq!(st.stream_missed, 0, "held in memory, never late");
+    assert_eq!(rig.p.stats().missed, 0);
+}
+
+#[test]
+fn the_stick_late_plays_silence_counted_never_wrong_sound() {
+    let data = sound(120_000, 5);
+    let path = folder("sampler-streamed").join("late.wav");
+    float_wav(&path, RATE, 2, &data);
+    let p = kit(&data);
+    // A cold stick: nothing of the sound is in the cache when the pad is
+    // hit (no start held, as 22c will hold), so its start is late.
+    let mut rig = Rig::new(Config::default(), Plan::default());
+    rig.c.new_project();
+    rig.c.open(source(0), &path).expect("opens");
+    let mem = perform(&mut engine(&p, false), None, 300);
+    let mut e = engine(&p, true);
+    let stick = perform(&mut e, Some(&mut rig), 300);
+    // The one-shot at its own pitch: each frame what memory plays, or
+    // silent, or faded towards a gap (both sides by the same gain).
+    let (mut silent, mut faded) = (0, 0);
+    for (j, (m, s)) in mem[0]
+        .chunks_exact(2)
+        .zip(stick[0].chunks_exact(2))
+        .enumerate()
+    {
+        if m == s {
+            continue;
+        }
+        if s == [0.0, 0.0] {
+            silent += 1;
+            continue;
+        }
+        let g = s[0] / m[0];
+        assert!(
+            g > 0.0 && g < 1.0 && (s[1] - m[1] * g).abs() < 1e-5,
+            "frame {j}: {s:?}, memory {m:?}"
+        );
+        faded += 1;
+    }
+    let st = e.stats();
+    assert!(silent > 0 && faded > 0, "{silent} silent, {faded} faded");
+    assert!(st.stream_missed > 0, "{st:?}");
+    // The engine's count goes to the player's, which every engine shares.
+    assert_eq!(rig.p.stats().missed, st.stream_missed);
+    // The stick catches up: the pad plays its sound once it's there.
+    let tail = &stick[0][200 * BLOCK * 2..];
+    assert!(
+        tail == &mem[0][200 * BLOCK * 2..],
+        "plays on once it caught up"
+    );
+}
+
+#[test]
+fn voices_on_the_lane_read_what_the_sound_thread_gathered() {
+    let data = sound(40_000, 7);
+    let p = kit(&data);
+    let mut one_rig = memory_rig(&data);
+    let one = perform(&mut engine(&p, true), Some(&mut one_rig), 200);
+    for threaded in [false, true] {
+        let mut rig = memory_rig(&data);
+        let mut e = engine(&p, true);
+        e.split(LaneConfig {
+            name: "streamed-lane".into(),
+            threaded,
+            ..LaneConfig::default()
+        })
+        .unwrap();
+        let split = perform(&mut e, Some(&mut rig), 200);
+        for pad in 0..5 {
+            assert!(
+                worst(&one[pad], &split[pad]) < 1e-5,
+                "pad {pad}, threaded {threaded}: {}",
+                worst(&one[pad], &split[pad])
+            );
+        }
+        let st = e.stats();
+        assert!(st.lane_parts > 0, "the lane played its share: {st:?}");
+        assert_eq!(st.stream_missed, 0);
+    }
+}
+
+#[test]
+fn the_streamed_voice_limit_takes_the_oldest_streamed_voice() {
+    let data = sound(200_000, 9);
+    let p = kit(&data);
+    let mut rig = memory_rig(&data);
+    let mut e = engine(&p, true);
+    e.set_stream_limit(2);
+    let mut ch = Channels::new();
+    let far = Instant::now() + Duration::from_secs(5);
+    let mut block = |e: &mut Engine, rig: &mut Rig| {
+        ch.clear();
+        rig.p.begin();
+        e.render_routed_with(BLOCK, &mut ch, far, &mut rig.p);
+        rig.p.end(BLOCK as u32);
+        rig.c.step();
+    };
+    for pad in [0u8, 1, 4] {
+        e.schedule(0, Event::NoteOn { pad, velocity: 100 });
+        block(&mut e, &mut rig);
+    }
+    assert_eq!(e.streamed_voices(), 2);
+    let st = e.stats();
+    assert_eq!(st.stream_steals, 1, "{st:?}");
+    // The first hit's voice went (pad 0), the later two play.
+    let mut playing: Vec<u8> = e.playheads().map(|(pad, _, _)| pad).collect();
+    playing.sort_unstable();
+    assert_eq!(playing, vec![1, 4]);
+}
+
+#[test]
+fn a_streamed_voice_keeps_to_its_top_speed() {
+    let data = sound(200_000, 11);
+    let p = kit(&data);
+    let mut rig = memory_rig(&data);
+    // Pad 4 is an octave up (twice as fast); promised at most 1.5.
+    let mut view = EngineView::build(&p, RATE);
+    let s = StreamLayer {
+        source: source(0),
+        top: 1.5,
+    };
+    assert!(view.set_stream(4, 0, Some(s)));
+    let mut e = Engine::new(RATE, 8);
+    e.set_view(view);
+    e.enable_streams();
+    e.schedule(
+        0,
+        Event::NoteOn {
+            pad: 4,
+            velocity: 100,
+        },
+    );
+    let mut ch = Channels::new();
+    let far = Instant::now() + Duration::from_secs(5);
+    for _ in 0..10 {
+        ch.clear();
+        rig.p.begin();
+        e.render_routed_with(BLOCK, &mut ch, far, &mut rig.p);
+        rig.p.end(BLOCK as u32);
+        rig.c.step();
+    }
+    let (_, _, at) = e.playheads().next().expect("it plays");
+    assert_eq!(at, (10.0 * BLOCK as f64 * 1.5) as u64);
+}
+
+#[test]
+fn a_layer_read_any_other_way_stays_in_memory() {
+    let data = sound(20_000, 13);
+    let s = Source::new("long", RATE, 2, data).unwrap();
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    let mut rev = Region::whole(&s);
+    rev.reverse = true;
+    let mut pong = Region::whole(&s);
+    pong.mode = PlayMode::Loop;
+    pong.sustain_loop = Some(Loop {
+        start: 100,
+        end: 900,
+        crossfade: 0,
+        mode: LoopMode::PingPong,
+    });
+    let mut faded = pong.clone();
+    if let Some(lp) = faded.sustain_loop.as_mut() {
+        lp.mode = LoopMode::Forward;
+        lp.crossfade = 50;
+    }
+    let mut grains = Region::whole(&s);
+    grains.mode = PlayMode::Granular;
+    for (pad, r) in [rev, pong, faded, grains].into_iter().enumerate() {
+        p.set_pad(pad, Some(Pad::new("x", Layer::new(r))), None)
+            .unwrap();
+    }
+    let mut view = EngineView::build(&p, RATE);
+    let st = StreamLayer {
+        source: source(0),
+        top: 1.0,
+    };
+    for pad in 0..4 {
+        assert!(!view.set_stream(pad, 0, Some(st)), "pad {pad} stays");
+        assert_eq!(view.layer(pad, 0).and_then(|l| l.stream()), None);
+    }
+}
