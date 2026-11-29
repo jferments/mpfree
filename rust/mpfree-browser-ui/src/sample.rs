@@ -78,6 +78,33 @@ pub fn fill_card(lib: &Library, at: &Path) -> Result<std::path::PathBuf, String>
     Ok(card.root().join(Place::Samples.folder()))
 }
 
+/// The card's own `MPFree` folder on a stand-in card [`fill_card`] made at
+/// `at` (as the write window leaves it, with a few sounds saved there):
+/// `MPFree / Samples` holding Field recordings, Bass stab, Kick 03, Snare
+/// room and Vox chop 2.
+pub fn fill_card_folder(lib: &Library, at: &Path) -> Result<(), String> {
+    let card = Library::at(at).map_err(|e| e.to_string())?;
+    let e = |e: std::io::Error| e.to_string();
+    let top = Loc::top(Place::Samples);
+    let own = card
+        .new_folder_unsynced(&top, mpfree_library::CARD_FOLDER)
+        .map_err(e)?;
+    let samples = card.new_folder_unsynced(&own, "Samples").map_err(e)?;
+    card.new_folder_unsynced(&samples, "Field recordings")
+        .map_err(e)?;
+    for (from, name) in [
+        ("Loops/Bass loop A.wav", "Bass stab.wav"),
+        ("Drums/Kick 02.wav", "Kick 03.wav"),
+        ("Drums/Snare tight.wav", "Snare room.wav"),
+        ("Drums/Rim.wav", "Vox chop 2.wav"),
+    ] {
+        let bytes = std::fs::read(lib.root().join("Samples").join(from))
+            .map_err(|err| format!("{from}: {err}"))?;
+        card.write_new_unsynced(&samples, name, &bytes).map_err(e)?;
+    }
+    Ok(())
+}
+
 pub fn fill(data: &Path) -> Result<Library, String> {
     let lib = Library::at(data).map_err(|e| e.to_string())?;
     let e = |e: std::io::Error| e.to_string();
@@ -202,6 +229,14 @@ pub fn select(b: &mut Browser, name: &str) {
     }
 }
 
+/// Opens the folder called `name` with a tap on its row (one tap opens a
+/// folder, picked or not).
+pub fn into(b: &mut Browser, name: &str) {
+    if let Some(i) = b.screen().rows.iter().position(|r| r.name == name) {
+        b.input(Input::Row(i));
+    }
+}
+
 /// Selects the row called `name` and opens it.
 pub fn open(b: &mut Browser, name: &str) {
     select(b, name);
@@ -241,6 +276,10 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             crate::SET_EDIT_HINT
         } else if name.contains("sets") {
             crate::SETS_HINT
+        } else if name.contains("save-to") {
+            crate::SAVE_TO_HINT
+        } else if name.contains("card-out") {
+            crate::CARD_OUT_HINT
         } else {
             BROWSER_HINT
         };
@@ -249,7 +288,14 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         let (list, songs) = BrowserView::set_rows_in(u.rect_of(BROWSER).unwrap_or_default());
         b.set_set_rows(list, songs);
         setup(&mut b);
+        b.set_visible(BrowserView::rows_in_noted(
+            u.rect_of(BROWSER).unwrap_or_default(),
+            b.has_list_note(),
+        ));
         let _ = b.take_actions();
+        if let (Some(h), Some(l)) = (b.card_hint(), u.get_mut::<Label>("hint")) {
+            l.text = h.to_string();
+        }
         crate::show(&mut u, &b);
         out.push(Sample { name, about, ui: u });
         Ok(())
@@ -526,6 +572,7 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         b.set_card(CardState::Open {
             about: "exFAT, 63.9 GB".into(),
             dirty,
+            unclean: None,
         });
     };
     shot(
@@ -577,8 +624,240 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             ));
         },
     )?;
+    // Open for saving (the SD card plan's B3, screens 3a to 3c): the card's
+    // MPFree folder changes, nothing else on it does.
+    fill_card_folder(&lib, &data.join("sd-card-stand-in"))?;
+    let saving = |b: &mut Browser| {
+        b.set_pad_target(Some("A5".into()));
+        b.go_source(source("SD card"));
+        b.library().set_card(Some(card.clone()));
+        b.library().set_card_saves(true);
+        b.set_card(CardState::Open {
+            about: "exFAT, 63.9 GB".into(),
+            dirty: false,
+            unclean: None,
+        });
+    };
+    shot(
+        "29-sd-card-saving",
+        "Inside the card's MPFree folder, the card open for saving: Paste and New folder at the top, Rename, Copy, Cut and Delete for the sound; a sound copied from the card's Breaks pasted there, said in the card's words",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            into(b, "Breaks");
+            select(b, "Kick 01.wav");
+            b.input(Input::Button(Button::Copy));
+            b.back();
+            into(b, mpfree_library::CARD_FOLDER);
+            into(b, "Samples");
+            b.input(Input::Button(Button::Paste));
+        },
+    )?;
+    shot(
+        "30-sd-card-elsewhere",
+        "Elsewhere on a card open for saving: look, load, copy at the top; Rename, Cut and Delete faint, and a tap on one says only the card's MPFree folder changes",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            into(b, "Breaks");
+            select(b, "Break 92 bpm.wav");
+            b.input(Input::Button(Button::Rename));
+        },
+    )?;
+    shot(
+        "31-sd-card-delete-for-good",
+        "Delete in the card's MPFree folder asks first: the card has no Trash, so it goes for good",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            into(b, mpfree_library::CARD_FOLDER);
+            into(b, "Samples");
+            select(b, "Kick 03.wav");
+            b.erase();
+        },
+    )?;
+    // Projects with the card's beside the stick's (screen 5a): Tape loops
+    // saved on the card.
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    save_card_project(&lib)?;
+    shot(
+        "32-projects-card",
+        "Projects while the SD card is open: the card's projects beside the stick's, each saying which drive it is on; Tape loops, on the card, has Earlier saves, Rename, Copy to the stick and Delete",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+        },
+    )?;
+    // Save as with Save to (screen 4a): the card first, each drive's room.
+    lib.set_room_probe(sample_room);
+    shot(
+        "33-save-as-save-to",
+        "Save as while the SD card is open for saving: Save to, the SD card picked (its MPFree / Projects) or the USB stick, each with its room, and the button saying where it saves",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            b.save_as(1_794_431_040);
+            type_over(b, "Night drive 2");
+        },
+    )?;
+    // Saving Tape loops with the card out (screen 4b): two takes on it.
+    shot(
+        "34-save-card-out",
+        "Saving a project that is on the SD card while the card is out: put it back to save there, or save it on the USB stick, the card's copy as it was; two takes on the card wait for it",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+            b.push();
+            b.library().set_card(None);
+            b.library().set_card_saves(false);
+            b.set_card(CardState::Closed);
+            let card = Path::new("/run/sd-card-out/MPFree/.work/audiotracks");
+            let snap = Snapshot {
+                meta: Meta {
+                    name: "Tape loops".into(),
+                    tempo: 84.0,
+                    ..Meta::default()
+                },
+                parts: vec![("transport".into(), "bpm = 84\n".into())],
+            };
+            b.save_with(
+                snap,
+                vec![
+                    mpfree_library::NewSample::file("take_3.wav", card.join("take_3.wav")),
+                    mpfree_library::NewSample::file("take_4.wav", card.join("take_4.wav")),
+                ],
+                1_794_431_100,
+            );
+        },
+    )?;
+    // A last save that doesn't check (screen 5b): Tape loops opened, and
+    // the sheet as an open that fell back to the save before shows it
+    // (the library's side has its own tests; nothing on the card is
+    // changed for a sample).
+    shot(
+        "35-opened-earlier",
+        "A project whose last save doesn't check (cut off when the card came out or the power went) opens from the save before: the sheet says when each was made, that nothing was deleted, and offers Earlier saves",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+            b.push();
+            let tape = Library::card_projects().join("Tape loops").unwrap();
+            b.opened_earlier(
+                tape,
+                mpfree_library::FellBack {
+                    last: Some(1_794_431_160),
+                    version: "1794429660-1".into(),
+                    saved: 1_794_429_660,
+                    from_stick: false,
+                },
+            );
+        },
+    )?;
+    lib.set_card_saves(false);
+    // Check card and Repair the card (the SD card plan's B4a, screens 8a
+    // to 8c): a card Akai's system had, so marked in use, open read only
+    // on a stick that saves to cards.
+    let marked = |b: &mut Browser| {
+        b.set_pad_target(Some("A5".into()));
+        b.go_source(source("SD card"));
+        b.library().set_card(Some(card.clone()));
+        b.library().set_card_saves(false);
+        b.set_card(CardState::Open {
+            about: "exFAT, 63.9 GB".into(),
+            dirty: true,
+            unclean: Some(crate::state::Unclean::Marked),
+        });
+    };
+    shot(
+        "36-sd-card-check",
+        "A card that wasn't put away cleanly, on a stick that saves to cards: read only, the note says why, and Check card reads the whole card without changing anything",
+        Theme::dark(),
+        &|b| marked(b),
+    )?;
+    let checked = crate::state::CardCheck {
+        files: Some(4490),
+        marked: true,
+        ..Default::default()
+    };
+    shot(
+        "37-sd-card-checked",
+        "What Check card found: the card's files check clean, its mark is still set (as Akai's system leaves it); Repair… or Not now",
+        Theme::dark(),
+        &|b| {
+            marked(b);
+            b.card_checked(Ok(checked.clone()), 1_794_440_000);
+        },
+    )?;
+    shot(
+        "38-sd-card-repair",
+        "Repair asks first: what the MPC's repair can do to files anywhere on the card, and how long it takes; Cancel is picked",
+        Theme::dark(),
+        &|b| {
+            marked(b);
+            b.card_checked(Ok(checked.clone()), 1_794_440_000);
+            b.push();
+        },
+    )?;
     lib.set_card(None);
     Ok(out)
+}
+
+/// The samples' drives' room ([`Library::set_room_probe`]): 41.2 GB free
+/// on the stand-in SD card (a folder `sd-card-stand-in`, or the manual
+/// shots' `card`), 12.4 GB on the stick, as screen 4a has them.
+pub fn sample_room(p: &Path) -> Option<u64> {
+    let card = p
+        .components()
+        .any(|c| c.as_os_str() == "sd-card-stand-in" || c.as_os_str() == "card");
+    Some(if card { 41_200_000_000 } else { 12_400_000_000 })
+}
+
+/// Clears the keyboard's text and types `text` (Shift for a capital).
+pub fn type_over(b: &mut Browser, text: &str) {
+    for _ in 0..80 {
+        b.input(Input::Key(Key::Backspace));
+    }
+    for c in text.chars() {
+        if c == ' ' {
+            b.input(Input::Key(Key::Space));
+            continue;
+        }
+        if c.is_ascii_uppercase() {
+            b.input(Input::Key(Key::Shift));
+        }
+        b.input(Input::Key(Key::Char(c.to_ascii_lowercase())));
+    }
+}
+
+/// Saves Tape loops, the samples' project on the SD card (the SD card
+/// plan's screen 5a), in the card's MPFree / Projects. The card must be
+/// set on `lib` and open for saving.
+pub fn save_card_project(lib: &Library) -> Result<Loc, String> {
+    let tape = Library::card_projects()
+        .join("Tape loops")
+        .map_err(|e| e.to_string())?;
+    let snap = Snapshot {
+        meta: Meta {
+            name: "Tape loops".into(),
+            tempo: 84.0,
+            created: 1_794_400_000,
+            saved: 1_794_431_040,
+            app: "preview".into(),
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), "bpm = 84\n".into())],
+    };
+    lib.save_project(&tape, &snap, 10)
+        .map_err(|e| e.to_string())?;
+    Ok(tape)
 }
 
 /// The rig the set samples know: two keyboards and a footswitch, the Nord
