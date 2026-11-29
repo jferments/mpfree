@@ -160,7 +160,10 @@ pub struct Item {
     /// always has it; a switch has it beside it).
     pub label: bool,
     /// A knob's name on two lines where one is too narrow for it ("Size /
-    /// spray"), so every name reads whole; the knob sits a line lower.
+    /// spray"), so every name reads whole; the knob sits a line lower. A
+    /// button with it stands among such knobs (Grains' Spray shape): as
+    /// high as they are, its name on two lines where theirs are and the
+    /// button where their dials are.
     pub tall: bool,
     /// Under the item before it in the line, in the same slot: a column of
     /// controls side by side with the line's others (the Slice section's
@@ -193,7 +196,8 @@ impl Item {
         self
     }
 
-    /// A knob with room for its name on two lines ([`Item::tall`]).
+    /// A knob, or a button among such knobs, with room for its name on
+    /// two lines ([`Item::tall`]).
     pub fn two_lines(mut self) -> Item {
         self.tall = true;
         self
@@ -331,7 +335,7 @@ pub struct Placed {
     pub row: usize,
     /// The whole item, with its name.
     pub rect: Rect,
-    /// A knob's name has two lines ([`Item::tall`]).
+    /// A knob's or a button's name has two lines ([`Item::tall`]).
     pub tall: bool,
     /// The control itself (under the name).
     pub control: Rect,
@@ -387,6 +391,7 @@ fn item_h(look: &Look, it: &Item) -> i32 {
     let name = if it.label { LABEL_H + LABEL_GAP } else { 0 };
     match look {
         Look::Knob { .. } => KNOB_H + if it.tall { LABEL_H } else { 0 },
+        Look::Button(_) if it.tall => KNOB_H + LABEL_H,
         Look::Toggle(_) => SWITCH_H,
         _ if it.height > 0 => it.height + name,
         Look::Primary(_) => PRIMARY_H + name,
@@ -592,6 +597,13 @@ impl Panel {
                         iy += ih + STACK_GAP;
                         let control = match l {
                             Look::Knob { .. } | Look::Toggle(_) => rect,
+                            // Level with a tall knob's dial beside it.
+                            Look::Button(_) if it.tall => Rect::new(
+                                rect.x,
+                                rect.y + 2 * LABEL_H + 5 + (KNOB_D - CTRL_H) / 2,
+                                rect.w,
+                                CTRL_H,
+                            ),
                             _ if it.label => rect.take_top(LABEL_H + LABEL_GAP).1,
                             _ => rect,
                         };
@@ -606,7 +618,7 @@ impl Panel {
                         out.push(Placed {
                             row: it.row,
                             rect,
-                            tall: it.tall && matches!(l, Look::Knob { .. }),
+                            tall: it.tall && matches!(l, Look::Knob { .. } | Look::Button(_)),
                             control,
                             options,
                         });
@@ -1116,7 +1128,20 @@ pub fn paint(
                 );
             }
             Look::Button(text) | Look::Primary(text) => {
-                if p.control != p.rect {
+                if p.tall {
+                    // Its name centred on two lines, as the knobs' beside it.
+                    let lines = knob_name_lines(cx.fonts, name, p.rect.w, true);
+                    let first = 2 - lines.len() as i32;
+                    for (i, line) in lines.iter().enumerate() {
+                        let at = Rect::new(
+                            label.x,
+                            label.y + (first + i as i32) * LABEL_H,
+                            label.w,
+                            LABEL_H,
+                        );
+                        cx.text(FontId::Sans, 13.0, at, Align::Center, dim, line);
+                    }
+                } else if p.control != p.rect {
                     cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
                 }
                 let primary = matches!(c.look, Look::Primary(_));
@@ -1126,11 +1151,13 @@ pub fn paint(
                     _ => (ctrl, ink, 14.0),
                 };
                 cx.canvas.fill_round_rect(p.control, t.round(10), fill);
-                let px = fit(cx, FontId::Bold, px, 11.0, text, p.control.w - 16);
+                // A button among knobs is narrow: its word closer to the edge.
+                let inset = if p.tall { 3 } else { 8 };
+                let px = fit(cx, FontId::Bold, px, 11.0, text, p.control.w - 2 * inset);
                 cx.text(
                     FontId::Bold,
                     px,
-                    p.control.inset_xy(8, 0),
+                    p.control.inset_xy(inset, 0),
                     Align::Center,
                     fg,
                     text,

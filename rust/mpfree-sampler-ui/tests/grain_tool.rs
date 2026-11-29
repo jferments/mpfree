@@ -9,7 +9,7 @@ use mpfree_sampler::model::{
     LfoShape, MotionTarget, PlayMode, Project, RouteFrom,
 };
 use mpfree_sampler_ui::grain_tab::{self, describe, size_ms_at, CloudNow, Row, View};
-use mpfree_sampler_ui::grain_tool::{GrainPart, PARTS_ROW};
+use mpfree_sampler_ui::grain_tool::{self, GrainPart, PARTS_ROW};
 use mpfree_sampler_ui::panel::{self, Look};
 use mpfree_sampler_ui::play_tab::PlayAction;
 use mpfree_sampler_ui::sample::{
@@ -282,7 +282,10 @@ fn names_whole(s: &Sample, what: &str) {
     for p in l.panel.as_ref().unwrap().place(r, &l.controls) {
         let name = &l.rows[p.row].name;
         match l.controls[p.row].look {
-            Look::Knob { .. } => {
+            // A button among the knobs (Spray shape) has its name as they do.
+            Look::Knob { .. } | Look::Button(_)
+                if matches!(l.controls[p.row].look, Look::Knob { .. }) || p.tall =>
+            {
                 let lines = panel::knob_name_lines(&mut fonts, name, p.rect.w, p.tall);
                 assert!(
                     lines.iter().all(|x| !x.ends_with('…')),
@@ -389,6 +392,7 @@ fn the_grain_tool_shows_the_layers_grain_settings_and_its_window_on_the_wave() {
             Row::Timing,
             Row::Reverse,
             Row::Spread,
+            Row::Width,
             Row::Level,
             Row::SprayShape
         ]
@@ -747,7 +751,7 @@ fn a_grain_mode_starts_from_its_own_settings_and_shows_its_rows() {
     assert_eq!(row_value(&mut s, Row::GrainMode), "Stretch");
     // Each part holds only the mode's rows.
     open(&mut s, GrainPart::Grains);
-    assert_eq!(placed(&s), [Row::Scan, Row::Spread, Row::Level]);
+    assert_eq!(placed(&s), [Row::Scan, Row::Spread, Row::Width, Row::Level]);
     open(&mut s, GrainPart::Shape);
     assert_eq!(placed(&s), [Row::GrainMode, Row::Quality, Row::Shape]);
     for (row, value) in [
@@ -792,7 +796,7 @@ fn a_grain_mode_starts_from_its_own_settings_and_shows_its_rows() {
     step_apply(&mut s, Row::GrainMode, -2);
     assert_eq!(row_value(&mut s, Row::GrainMode), "Cloud");
     open(&mut s, GrainPart::Grains);
-    assert_eq!(placed(&s).len(), 10);
+    assert_eq!(placed(&s).len(), 11);
     let g = s.state.region.grain;
     assert!(g.sync.is_none() && g.spray > 0.0 && g.spread > 0.0 && g.timing > 0.0);
     // Each run of taps on a row is one undo step (opening another part
@@ -1044,7 +1048,7 @@ fn the_presets_part_puts_a_starting_point_on_the_pad() {
     );
     assert_eq!(
         note(&s),
-        "a starting point: the sound, position, level and quality stay"
+        "a starting point: the sound, position, level, quality and width stay"
     );
     assert_eq!(row_value(&mut s, Row::Preset), "—");
     let a = tap_preset(&mut s, 0).unwrap();
@@ -1661,4 +1665,87 @@ fn a_routes_change_is_said_in_the_log() {
     };
     assert_eq!(describe(&a, &b), "route 2 off -> pressure spray +25 %");
     open(&mut s, GrainPart::Mod);
+}
+
+/// Width (step 21) after Pan spray on Grains: 100 % as recorded, 10 % a
+/// step from mono to 200 %, kept through a grain mode and a preset; faint
+/// on a mono sound, where a turn says why and changes nothing.
+#[test]
+fn width_sets_a_stereo_sounds_grains_and_is_faint_on_a_mono_one() {
+    let mut s = grain(true);
+    open(&mut s, GrainPart::Grains);
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    let k = index(&s, Row::Width);
+    assert_eq!(list.rows[k - 1].name, "Pan spray", "Stereo is renamed");
+    assert_eq!(list.rows[k].name, "Width");
+    assert!(matches!(list.controls[k].look, Look::Knob { .. }));
+    assert!(!list.controls[k].faint);
+    assert_eq!(row_value(&mut s, Row::Width), "100 %");
+    let steps = undo_steps(&s.project);
+    for (delta, value) in [(1, "110 %"), (-6, "50 %"), (-9, "0 %"), (25, "200 %")] {
+        step_apply(&mut s, Row::Width, delta);
+        assert_eq!(row_value(&mut s, Row::Width), value, "{delta:+}");
+    }
+    assert!(step(&mut s, Row::Width, 1).is_none(), "200 % is the most");
+    // A run of turns on one row is one undo step.
+    assert_eq!(undo_steps(&s.project), steps + 1);
+    step_apply(&mut s, Row::Width, -5);
+    assert_eq!(s.state.region.grain.width, 1.5);
+    // The sound's, as its level is: a grain mode and a preset keep it.
+    step_apply(&mut s, Row::GrainMode, 1);
+    assert_eq!(row_value(&mut s, Row::GrainMode), "Stretch");
+    assert_eq!(row_value(&mut s, Row::Width), "150 %");
+    let r = mpfree_sampler::grain_presets::apply(&s.state.region, 0);
+    assert_eq!(r.grain.width, 1.5);
+
+    // A mono sound has no width.
+    let mut s = grain(true);
+    s.state.channels = 1;
+    let st = s.state.clone();
+    s.tab.update(&mut s.ui, &st);
+    open(&mut s, GrainPart::Grains);
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    let k = index(&s, Row::Width);
+    assert_eq!(list.rows[k].value, "–");
+    assert_eq!(list.why_faint(k), Some(grain_tool::MONO_WIDTH));
+    // Pan spray still spreads its grains.
+    assert!(!list.controls[k - 1].faint);
+    assert_eq!(
+        step(&mut s, Row::Width, 1),
+        Some(WaveAction::Say(grain_tool::MONO_WIDTH.into()))
+    );
+    assert_eq!(s.state.region.grain.width, 1.0);
+}
+
+/// Spray shape is a button among Grains' knobs, as wide as they are, its
+/// name on two lines as theirs: it says the shape, and a tap flips it.
+#[test]
+fn spray_shape_is_a_button_a_tap_flips() {
+    let mut s = grain(true);
+    open(&mut s, GrainPart::Grains);
+    let k = index(&s, Row::SprayShape);
+    let r = s.ui.rect_of(wave_tab::REGION).unwrap();
+    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+    assert_eq!(list.controls[k].look, Look::Button("Even".into()));
+    let places = list.panel.as_ref().unwrap().place(r, &list.controls);
+    let spray = places.iter().find(|p| p.row == k).unwrap();
+    let knob = places.iter().find(|p| p.row == k - 1).unwrap();
+    assert!(spray.tall, "its name on two lines");
+    assert_eq!(spray.rect.w, knob.rect.w, "as wide as a knob");
+    assert_eq!(spray.rect.y, knob.rect.y, "its name level with the knobs'");
+    // Both words at the buttons' 14 px, 3 px from its edges.
+    let mut fonts = Fonts::embedded();
+    for word in ["Even", "Peaked"] {
+        let w = fonts.measure(FontId::Bold, 14.0, word);
+        assert!(w <= spray.control.w - 6, "{word}: {w} px in {spray:?}");
+    }
+    for value in ["Peaked", "Even"] {
+        let ev = region_ev(EventKind::Tab(k));
+        let st = s.state.clone();
+        let a = s.tab.action(&mut s.ui, &ev, &st).expect("a tap flips it");
+        apply(&mut s, &a);
+        let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+        assert_eq!(list.controls[k].look, Look::Button(value.into()));
+        assert_eq!(row_value(&mut s, Row::SprayShape), value);
+    }
 }

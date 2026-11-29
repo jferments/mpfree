@@ -897,6 +897,7 @@ fn visit_grain<F: Fields>(f: &mut F, g: &mut GrainParams) {
         window,
         reverse,
         spread,
+        width,
         gain,
         // A Stretch region's comes from its warp tempo as it plays.
         scan_tempo: _,
@@ -937,6 +938,8 @@ fn visit_grain<F: Fields>(f: &mut F, g: &mut GrainParams) {
     };
     f.num("reverse", reverse);
     f.num("spread", spread);
+    // Saves before Width (step 21) open with it at 1, as recorded.
+    f.num("width", width);
     f.num("gain", gain);
     // Saves before random timing open at the default (a little random).
     f.num("timing", timing);

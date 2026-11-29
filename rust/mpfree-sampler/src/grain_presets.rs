@@ -251,10 +251,12 @@ pub fn apply(r: &Region, i: usize) -> Region {
     let mut out = r.clone();
     out.mode = PlayMode::Granular;
     out.grain_mode = p.mode;
+    // Width is the sound's, as its level and quality are (step 21).
     out.grain = GrainParams {
         position: r.grain.position,
         gain: r.grain.gain,
         quality: r.grain.quality,
+        width: r.grain.width,
         ..p.grain
     };
     out.grain_keys = p.keys;
@@ -281,6 +283,7 @@ mod tests {
         let mut r = Region::whole(&source());
         r.grain.position = 0.3;
         r.grain.gain = 0.5;
+        r.grain.width = 1.5;
         r
     }
 
@@ -291,7 +294,10 @@ mod tests {
             let p = apply(&r, i);
             assert_eq!(p.mode, PlayMode::Granular);
             assert_eq!(p.grain_mode, presets()[i].mode);
-            assert_eq!((p.grain.position, p.grain.gain), (0.3, 0.5));
+            assert_eq!(
+                (p.grain.position, p.grain.gain, p.grain.width),
+                (0.3, 0.5, 1.5)
+            );
             assert_eq!((p.source, p.start, p.end), (r.source, r.start, r.end));
             assert_eq!(matching(&p), Some(i), "{}", presets()[i].name);
             assert!(p.check(&source()).is_ok(), "{}", presets()[i].name);

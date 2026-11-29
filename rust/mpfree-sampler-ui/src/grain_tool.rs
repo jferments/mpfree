@@ -109,6 +109,7 @@ impl GrainPart {
                 (Row::Timing, false),
                 (Row::Reverse, false),
                 (Row::Spread, false),
+                (Row::Width, false),
                 (Row::Level, false),
                 (Row::SprayShape, true),
             ]],
@@ -214,7 +215,7 @@ pub fn part_note(r: &Region, part: GrainPart) -> Option<&'static str> {
             "set as each grain starts"
         }),
         GrainPart::Presets => Some(grain_presets::matching(r).map_or(
-            "a starting point: the sound, position, level and quality stay",
+            "a starting point: the sound, position, level, quality and width stay",
             |i| grain_presets::presets()[i].about,
         )),
         _ => None,
@@ -246,23 +247,25 @@ pub fn route_note(r: &Region, route: usize) -> String {
 
 /// The list's row of the parts' switch; the part's rows follow it.
 pub const PARTS_ROW: usize = 0;
-/// Spray shape's width at the end of Grains' line of knobs.
-const SPRAY_SHAPE_W: i32 = 124;
+/// What a tap on Width says on a mono sound, where it is faint.
+pub const MONO_WIDTH: &str = "A mono sound has no width: Pan spray spreads its grains";
 /// The Mod part's From and To pickers.
 const ROUTE_PICK_W: i32 = 150;
 /// The grain filter's passes (Off, Low pass, Band pass, High pass).
 const PASSES_W: i32 = 330;
 
 /// The Grain section as the panel's rows, controls and layout, for part
-/// `part` of `r`. `note` is the section's note (what the cloud is doing);
-/// `route` the Mod part's route outlined (from 0), the one its pickers
-/// edit.
+/// `part` of `r`, a sound of `channels`. `note` is the section's note
+/// (what the cloud is doing); `route` the Mod part's route outlined (from
+/// 0), the one its pickers edit.
 pub fn section(
     r: &Region,
+    channels: u8,
     part: GrainPart,
     note: &str,
     route: usize,
 ) -> (Vec<Setting>, Vec<Control>, Panel) {
+    let mono = channels < 2;
     let mut rows = vec![Setting {
         name: "Grain".into(),
         value: part.label().into(),
@@ -278,10 +281,11 @@ pub fn section(
         for (row, labelled) in line {
             let item = Item::new(rows.len());
             items.push(match (labelled, row) {
-                // A selector among Grains' knobs, and the passes' four
-                // buttons beside the filter's knobs: wide enough for their
-                // words.
-                (true, Row::SprayShape) => item.labelled().wide(SPRAY_SHAPE_W),
+                // A button among Grains' knobs, as wide as they are, its
+                // name on two lines as theirs (step 21: Even or Peaked).
+                (true, Row::SprayShape) => item.labelled().two_lines(),
+                // The passes' four buttons beside the filter's knobs: wide
+                // enough for their words.
                 (true, Row::Filter) => item.labelled().wide(PASSES_W),
                 // The Mod part's pickers: wide enough for "Velocity".
                 (true, Row::RouteFrom | Row::RouteTo) => item.labelled().wide(ROUTE_PICK_W),
@@ -307,13 +311,23 @@ pub fn section(
                         name: grain_tab::route_name(r, k),
                         value: grain_tab::route_text(r, row, route),
                     },
+                    // A mono sound has no width to set.
+                    None if row == Row::Width && mono => Setting {
+                        name: row.short().into(),
+                        value: "–".into(),
+                    },
                     None => Setting {
                         name: row.short().into(),
                         value: grain_tab::panel_text(r, row),
                     },
                 },
             });
-            controls.push(control(r, row).outlined(row.route() == Some(route)));
+            let c = control(r, row).outlined(row.route() == Some(route));
+            controls.push(if row == Row::Width {
+                c.faint_because(mono, MONO_WIDTH)
+            } else {
+                c
+            });
         }
         lines.push(items);
     }
@@ -324,11 +338,15 @@ pub fn section(
 }
 
 /// Row `row`'s control in the Grain section: the Grain page's, with
-/// Quality's three as buttons (Clean, Tape, Lo-fi), and the grains' Shape
-/// as ‹ value ›, so it fits on Shape's second line under the selectors.
+/// Quality's three as buttons (Clean, Tape, Lo-fi), the grains' Shape as
+/// ‹ value ›, so it fits on Shape's second line under the selectors, and
+/// Spray shape a button that says its shape (a tap flips it).
 fn control(r: &Region, row: Row) -> Control {
     if row == Row::Shape {
         return Control::new(Look::Chip);
+    }
+    if row == Row::SprayShape {
+        return Control::new(Look::Button(grain_tab::panel_text(r, row)));
     }
     if row == Row::Quality {
         return Control::new(Look::Choice {

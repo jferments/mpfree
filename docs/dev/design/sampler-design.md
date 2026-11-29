@@ -208,7 +208,8 @@ Each granular voice spawns grains from its region (or from a live circular buffe
 | Scan speed | -2 to +2 (1 = original speed, 0 = frozen) | Wheel |
 | Window | Hann, Tukey, trapezoid, exponential | List |
 | Reverse chance | 0-100 % | Fader |
-| Stereo spread | 0-100 % | Fader |
+| Pan spray (was Stereo spread) | 0-100 % | Fader |
+| Width (step 21, stereo sounds) | 0-200 % | Knob |
 | Freeze (live mode) | On or off | A button, or hold a pad |
 
 **Pad pressure** (the pads send polyphonic aftertouch) can drive density, size or position per pad, so pressing harder thickens the cloud.

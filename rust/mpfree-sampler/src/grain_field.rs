@@ -138,7 +138,7 @@ impl GrainField {
             ),
             GrainField::Scan => info("Scan", -2.0, 2.0, 0.0, Unit::None, Curve::Linear),
             GrainField::Reverse => pct("Reverse", 0.0),
-            GrainField::Spread => pct("Spread", 0.0),
+            GrainField::Spread => pct("Pan spray", 0.0),
             GrainField::Level => info("Grain level", -24.0, 12.0, 0.0, Unit::Db, Curve::Linear),
             GrainField::Timing => pct("Timing", 30.0),
             GrainField::SizeSpray => pct("Size spray", 0.0),

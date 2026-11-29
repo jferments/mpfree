@@ -81,6 +81,19 @@ const MIN_CUT: f64 = 0.25;
 /// How fast the grains playing fade as a hit starts.
 const HIT_FADE_SECS: f64 = 0.003;
 
+/// The widest [`Params::width`]: a stereo grain's sides twice as loud
+/// against its middle.
+pub const MAX_WIDTH: f32 = 2.0;
+
+/// A grain's [`Grain::cross`] for a source `src` and the settings `p`.
+fn cross<S: GrainSource>(src: &S, p: &Params) -> f32 {
+    if src.channels() > 1 {
+        (1.0 - p.width.clamp(0.0, MAX_WIDTH)) * 0.5
+    } else {
+        0.0
+    }
+}
+
 /// How [`Params::spray`] spreads grains around the position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SprayShape {
@@ -132,8 +145,13 @@ pub struct Params {
     pub window: Window,
     /// Chance that a grain plays backwards, 0 to 1.
     pub reverse: f32,
-    /// Random pan per grain, 0 (centre) to 1 (anywhere).
+    /// Random pan per grain, 0 (centre) to 1 (anywhere): Pan spray on the
+    /// screen.
     pub spread: f32,
+    /// How wide each grain of a stereo source is: 0 mono, 1 as recorded,
+    /// up to 2 (its sides twice as loud against its middle). A mono source
+    /// has no width; it is left as it is (sampler step 21).
+    pub width: f32,
     /// Linear output gain.
     pub gain: f32,
     /// The tempo (BPM) the source was played at, for a stretch that keeps
@@ -196,6 +214,7 @@ impl Default for Params {
             window: Window::Hann,
             reverse: 0.0,
             spread: 0.0,
+            width: 1.0,
             gain: 1.0,
             scan_tempo: None,
             sync: None,
@@ -288,6 +307,10 @@ struct Grain {
     /// Left and right pan gains.
     pl: f32,
     pr: f32,
+    /// How much of each side of a stereo read goes to the other, from
+    /// [`Params::width`]: (1 - width) / 2, so 0 as recorded, 0.5 mono and
+    /// -0.5 twice as wide. Always 0 for a mono source.
+    cross: f32,
     /// How the source reads it ([`GrainSource::aim`]).
     aim: Aim,
     /// Its own filter, when the voice's is on as it is born.
@@ -1430,6 +1453,7 @@ impl GrainVoice {
             lvl: 1.0,
             pl: 1.0,
             pr: 1.0,
+            cross: cross(src, &p),
             aim: src.aim(speed),
             filtered: svf.is_some(),
             svf: svf.unwrap_or_default(),
@@ -1745,6 +1769,7 @@ impl GrainVoice {
             lvl,
             pl: angle.cos() * std::f32::consts::SQRT_2,
             pr: angle.sin() * std::f32::consts::SQRT_2,
+            cross: cross(src, &p),
             aim: src.aim(speed),
             filtered: svf.is_some(),
             svf: svf.unwrap_or_default(),
@@ -1792,7 +1817,7 @@ fn mix<S: GrainSource, const LEVEL: bool>(
         let window = &windows[usize::from(g.win)];
         let m = ((g.len - g.age) as usize).min(n);
         let (mut pos, mut age) = (g.pos, g.age);
-        let (lvl, pl, pr, ph0) = (g.lvl, g.pl, g.pr, g.phase0);
+        let (lvl, pl, pr, ph0, cross) = (g.lvl, g.pl, g.pr, g.phase0, g.cross);
         // The source reads the part's frames (`GrainSource::read_run`):
         // grains are kept inside the span, which never starts below frame
         // 0, so a frame is its position truncated (no libm call), through
@@ -1841,6 +1866,14 @@ fn mix<S: GrainSource, const LEVEL: bool>(
                     src.read_aimed_run(pos, g.inc, aim, run);
                 } else {
                     src.read_run(pos, g.inc, run);
+                }
+                // Width (step 21): each side gives `cross` of the
+                // difference to the other, only for a grain not as recorded.
+                if cross != 0.0 {
+                    for x in run.iter_mut() {
+                        let d = cross * (x[1] - x[0]);
+                        *x = [x[0] + d, x[1] - d];
+                    }
                 }
                 if measure {
                     for (k, x) in run.iter().enumerate() {

@@ -42,8 +42,8 @@ use std::sync::Arc;
 
 use mpfree_analysis::{nearest_zero_crossing, next_zero_crossing, previous_zero_crossing, Samples};
 use mpfree_sampler::model::{
-    ChannelPick, ChopMode, Fade, Loop, LoopMode, ModelError, PlayMode, Project, Region, SourceId,
-    WARP_BPM,
+    ChannelPick, ChopMode, Fade, GrainSprayShape, Loop, LoopMode, ModelError, PlayMode, Project,
+    Region, SourceId, WARP_BPM,
 };
 use mpfree_ui::layout;
 use mpfree_ui::numpad::NumberAsk;
@@ -1652,6 +1652,7 @@ impl WaveTab {
         if self.tool == Tool::Grain {
             let (rows, controls, panel) = grain_tool::section(
                 &st.region,
+                st.channels,
                 self.grain_part,
                 &self.grain_note(st),
                 self.grain_route,
@@ -1945,6 +1946,18 @@ impl WaveTab {
             }
             (REGION, EventKind::Step { index, delta }) if self.tool == Tool::Grain => {
                 self.grain_step(ui, st, *index, *delta)
+            }
+            // Spray shape's button: a tap flips it, Even or Peaked.
+            (REGION, EventKind::Tab(index)) if self.tool == Tool::Grain => {
+                let row = *self
+                    .grain_part
+                    .rows(&st.region)
+                    .get(index.checked_sub(1)?)?;
+                if row != grain_tab::Row::SprayShape {
+                    return None;
+                }
+                let even = st.region.grain.spray_shape == GrainSprayShape::Even;
+                self.grain_step(ui, st, *index, if even { 1 } else { -1 })
             }
             (REGION, EventKind::Select(index)) if self.tool == Tool::Grain => {
                 // A touch on a route's knob outlines it (step 17c).
@@ -2344,6 +2357,9 @@ impl WaveTab {
         }
         let row = *self.grain_part.rows(&st.region).get(index - 1)?;
         let r = &st.region;
+        if row == G::Width && st.channels < 2 {
+            return Some(WaveAction::Say(grain_tool::MONO_WIDTH.to_string()));
+        }
         if let Some(k) = row.route() {
             self.grain_route = k;
         }

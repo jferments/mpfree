@@ -1709,8 +1709,9 @@ pub fn all(rate: u32) -> Vec<Case> {
             SamplerPads::Grains,
         )
     }));
-    v.push(measured(|| stretch_pads(rate, false)));
-    v.push(measured(|| stretch_pads(rate, true)));
+    v.push(measured(|| stretch_pads(rate, false, 1.0)));
+    v.push(measured(|| stretch_pads(rate, true, 1.0)));
+    v.push(measured(|| stretch_pads(rate, false, 1.5)));
     v.extend(grain_worst_cases(rate));
     v.push(measured(|| {
         effect(
@@ -2710,13 +2711,17 @@ fn held_grains(rate: u32, grains: usize) -> Case {
 /// Four Stretch pads held at half speed on a pitched stereo sound, as the
 /// Grain tool starts Stretch (90 ms grains, 45 a second, regular), with
 /// steady stretch (sampler plan step 19, [`GrainParams::align`]) off or
-/// on: what its search costs.
-fn stretch_pads(rate: u32, align: bool) -> Case {
-    let name = if align {
-        "Sampler, 4 Stretch pads at half speed, steady".to_string()
-    } else {
-        "Sampler, 4 Stretch pads at half speed".to_string()
-    };
+/// on: what its search costs; and at `width` (step 21,
+/// [`GrainParams::width`]; 1 as recorded): what narrowing or widening every
+/// grain of a stereo sound costs.
+fn stretch_pads(rate: u32, align: bool, width: f32) -> Case {
+    let mut name = "Sampler, 4 Stretch pads at half speed".to_string();
+    if align {
+        name.push_str(", steady");
+    }
+    if width != 1.0 {
+        name.push_str(&format!(", width {} %", (width * 100.0).round()));
+    }
     // A saw-like chord, different on each side, 2 s.
     let n = rate as usize * 2;
     let saw = |hz: f64, i: usize| {
@@ -2746,6 +2751,7 @@ fn stretch_pads(rate: u32, align: bool) -> Case {
             density: 45.0,
             timing: 0.0,
             align,
+            width,
             ..GrainParams::default()
         };
         let mut pad = Pad::new("s", Layer::new(r));
