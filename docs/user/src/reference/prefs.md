@@ -142,8 +142,13 @@ How the MPC is doing, the first start's backup and kits, checks for the buttons 
 | **Find the buttons again** | **Start** runs the button guide, which asks you to press MENU, NOTE REPEAT, TAP TEMPO, – and +, REC, OVERDUB, UNDO and PLAY START one at a time, so MPFree learns them. |
 | **Calibrate touch** | **Start**: tap a target in each corner to check touches land where you touch. This version only reports the result. |
 | **Touch lab** | **Open**: a test page for touches, with timed steps for taps, drags and swipes. |
+| **Tap test** | **Open**: about 10 minutes of taps at your own pace, with nothing timed: where your taps land at nine places on the screen, how often targets of each size are hit, how often the button beside one is pressed instead (MUTE beside SOLO among them), reading a status shown for half a second, and, if you like, the sizes again while your other hand turns a Q-Link. Each part has its own **Start** and ends with what it found in plain words; MENU stops a part, and parts done stay listed until MPFree restarts. Every tap goes to the system log, where the device round's tool collects it, and nothing is written to the MPC. |
 | **Map controls** | For developers: lists every button with the number MPFree knows for it (all of them are built in), and can learn a button again if one ever sends another number: tap **Open**, pick a control, press **+** and press the button (**–** skips it). It also turns on the developer tools. |
 | **Show developer tools** | Adds the Dev tab, for people building MPFree, with pages showing what MPFree is doing inside, such as every MIDI message in and out, the processor's load and the Console. |
+
+{{shot: taptest | The Tap test: Where taps land stopped part-way, Sizes done.}}
+
+{{shot: taptest-result | A part's result in plain words: here Sizes, hit 68 of 72.}}
 
 ### Backup and Akai kits
 

@@ -1028,6 +1028,8 @@ pub enum Item {
     Appearance,
     CalibrateTouch,
     TouchLab,
+    /// The untimed tap test (the touch plan's A5).
+    TapTest,
     /// Play's MENU (live shows C1): the patch list, where a song with no
     /// patches gets its first.
     Patches,
@@ -1135,6 +1137,7 @@ fn opens_something(item: Item) -> bool {
             | Item::SetupAkaiKits
             | Item::CalibrateTouch
             | Item::TouchLab
+            | Item::TapTest
             | Item::Patches
             | Item::SetEditor
             | Item::CheckSet
@@ -1649,6 +1652,8 @@ pub enum Effect {
     Quit,
     /// Open the Touch lab page (it starts at its first step).
     TouchLab,
+    /// Open the Tap test page (its list of parts).
+    TapTest,
     /// Open Play's patch list (Play's MENU, live shows C1).
     PatchList,
     /// One of the Show view's MENU rows (live shows B1), for the screen's
@@ -5376,7 +5381,7 @@ impl App {
                 &[Item::ShowPressure, Item::ClearLogs, Item::StreamAudio]
             }
             // The full-screen touch checks, also in Prefs > Touch screen.
-            (_, View::Touch) => &[Item::CalibrateTouch, Item::TouchLab],
+            (_, View::Touch) => &[Item::CalibrateTouch, Item::TouchLab, Item::TapTest],
             (_, View::Console) => &[Item::ConsoleFollow, Item::ClearConsole],
             (_, View::Arp) if self.mod_section => &arp::MOD_ROWS,
             (_, View::Arp) => &arp::ARP_OPTIONS,
@@ -5455,6 +5460,7 @@ impl App {
             ),
             Item::CalibrateTouch => ("Calibrate touch", "Start".to_string()),
             Item::TouchLab => ("Touch lab", "Open".to_string()),
+            Item::TapTest => ("Tap test", "Open".to_string()),
             Item::Patches => ("Patches", "Open".to_string()),
             Item::SetEditor => ("Open the Set editor", "Open".to_string()),
             Item::CheckSet => ("Check the set", "Check".to_string()),
@@ -5745,6 +5751,13 @@ impl App {
                 "drags, swipes, flings and held fingers. Each",
                 "step's result goes to the system log. Exit,",
                 "MENU or a page button leaves it.",
+            ],
+            Item::TapTest => vec![
+                "Untimed: where your taps land, how often each",
+                "size is hit, how often the button beside one",
+                "is, and reading a status at a glance. About",
+                "10 minutes; every tap goes to the system log.",
+                "MENU stops a part; parts done are kept.",
             ],
             Item::DebugMode => vec![
                 "Adds the Dev tab: the MIDI log, the",
@@ -6350,6 +6363,7 @@ impl App {
             }
             Item::CalibrateTouch => return vec![Effect::CalibrateTouch],
             Item::TouchLab => return vec![Effect::TouchLab],
+            Item::TapTest => return vec![Effect::TapTest],
             Item::Patches => {
                 let mut fx = self.show(self.back);
                 fx.push(Effect::PatchList);
@@ -8511,7 +8525,8 @@ mod tests {
             Some(vec![
                 "Find the buttons again".to_string(),
                 "Calibrate touch".to_string(),
-                "Touch lab".to_string()
+                "Touch lab".to_string(),
+                "Tap test".to_string()
             ])
         );
         assert_eq!(

@@ -396,12 +396,21 @@ pub fn reader_line(
 }
 
 /// Split a journal message (`touch-…: k=v k=v`) into its tag and pairs.
-/// Leading text before the tag (a timestamp, unit name) is skipped.
+/// Leading text before the tag (a timestamp, unit name) is skipped. The tap
+/// test's lines ([`crate::taptest`]) read the same way.
 pub fn parse_line(line: &str) -> Option<(&str, Vec<(&str, &str)>)> {
-    let start = ["touch-lab:", "touch-gesture:", "touch-reader:"]
-        .iter()
-        .filter_map(|tag| line.find(tag).map(|at| (at, *tag)))
-        .min_by_key(|(at, _)| *at)?;
+    let start = [
+        "touch-lab:",
+        "touch-gesture:",
+        "touch-reader:",
+        "touch-tap:",
+        "touch-tap-part:",
+        "touch-tap-start:",
+        "touch-tap-open:",
+    ]
+    .iter()
+    .filter_map(|tag| line.find(tag).map(|at| (at, *tag)))
+    .min_by_key(|(at, _)| *at)?;
     let rest = &line[start.0 + start.1.len()..];
     let pairs = rest
         .split_whitespace()

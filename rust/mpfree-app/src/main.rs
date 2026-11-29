@@ -204,6 +204,7 @@ mod synth;
 mod sys;
 mod sysinfo;
 mod takes;
+mod taptest_page;
 mod theme_edit;
 mod time;
 mod touch_bell;

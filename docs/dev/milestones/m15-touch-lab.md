@@ -2,6 +2,8 @@
 
 **Status:** the steps, the judging and the journal lines are built and tested on the workstation (`rust/mpfree-touch/src/touchlab.rs`), and so is the on-screen page in the pad player (`rust/mpfree-app/src/touchlab_page.rs`, PR #53). The lab rides in the round after round 5 as one more phase of the app check; the Hello MPC runbook will carry the commands. Nothing here touches the device by itself: the page only reads the touchscreen the pad player already has open (no grab) and prints lines.
 
+The untimed **tap test** (the touch plan's A5), which measures where taps land on targets of each size, is its own page beside the lab: [tap-test.md](../design/tap-test.md).
+
 ## What the lab is for
 
 - **First real-device check of the M13 reader:** whether it was seeded at open, the slot and fingers at open, and any resyncs or fallbacks.
