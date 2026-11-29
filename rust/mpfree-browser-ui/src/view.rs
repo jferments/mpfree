@@ -528,6 +528,26 @@ fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
                 true,
             ),
         ],
+        // Screen 5b: why, and that nothing went.
+        crate::state::Confirm::OpenedEarlier(a) => vec![
+            (
+                match &a.last {
+                    Some(t) => format!(
+                        "Its last save, {t}, doesn't check: it may have been cut off when the card came out or the power went. So its save from {} opened instead.",
+                        a.saved
+                    ),
+                    None => format!(
+                        "Its last save doesn't check: it may have been cut off when the card came out or the power went. So its save from {} opened instead.",
+                        a.saved
+                    ),
+                },
+                false,
+            ),
+            (
+                "Nothing was deleted: Earlier saves has both. Your next save carries on from this one.".into(),
+                true,
+            ),
+        ],
         crate::state::Confirm::SaveCardOut(a) => vec![(
             if a.read_only {
                 "MPFree can save there again once the card is checked. Or save it whole on the USB stick: the card's copy stays as it was."
@@ -549,6 +569,8 @@ fn confirm_geo(r: Rect, what: &crate::state::Confirm) -> Ask {
     let (w, h) = match what {
         // Screen 4b: wider, and taller with the takes' box.
         crate::state::Confirm::SaveCardOut(_) => (820, if note { 372 } else { 268 }),
+        // Screen 5b: its two paragraphs.
+        crate::state::Confirm::OpenedEarlier(_) => (760, 320),
         _ if tall => (760, 300),
         _ => (620, 230),
     };
@@ -1129,8 +1151,16 @@ impl BrowserView {
                 if a.yes.contains(x, y) {
                     return Some(Input::ConfirmYes);
                 }
-                if a.no.contains(x, y) || !a.card.contains(x, y) {
+                if a.no.contains(x, y) {
                     return Some(Input::ConfirmNo);
+                }
+                // Screen 5b's sheet only tells: a tap beside it closes it,
+                // as OK does (its left-hand button opens Earlier saves).
+                if !a.card.contains(x, y) {
+                    return Some(match what {
+                        crate::state::Confirm::OpenedEarlier(_) => Input::ConfirmYes,
+                        _ => Input::ConfirmNo,
+                    });
                 }
                 return None;
             }
@@ -2267,12 +2297,16 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                     y += 22;
                 }
             }
-            if let crate::state::Confirm::SaveCardOut(ask) = what {
-                // Screen 4b: Save on the USB stick lit, and the wheel's
-                // pick outlined.
-                button(cx, a.no, "Cancel", false, false);
-                button(cx, a.yes, "Save on the USB stick", true, false);
-                let on = if ask.on_save { a.yes } else { a.no };
+            if let Some(right) = what.pick() {
+                // Screens 4b and 5b: the right-hand button lit, and the
+                // wheel's pick outlined.
+                let (no, yes) = match what {
+                    crate::state::Confirm::OpenedEarlier(_) => ("Earlier saves", "OK"),
+                    _ => ("Cancel", "Save on the USB stick"),
+                };
+                button(cx, a.no, no, false, false);
+                button(cx, a.yes, yes, true, false);
+                let on = if right { a.yes } else { a.no };
                 cx.canvas.stroke_round_rect(on, t.round(10), 2, t.text);
                 return paint_export_over(cx, r, s);
             }
@@ -2287,6 +2321,7 @@ fn paint_over(cx: &mut PaintCx, r: Rect, s: &Screen) {
                 crate::state::Confirm::ReplacePreset { .. } => "Replace",
                 crate::state::Confirm::OpenWhatReads(_) => "Open what reads",
                 crate::state::Confirm::SaveCardOut(_) => "Save on the USB stick",
+                crate::state::Confirm::OpenedEarlier(_) => "OK",
             };
             button(cx, a.yes, yes, false, true);
         }

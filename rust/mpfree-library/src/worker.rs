@@ -188,8 +188,10 @@ pub enum Outcome {
     /// A project's manifest brought up to date.
     Manifest(Loc, crate::ManifestDone),
     /// A project read, and its files checked against its manifest
-    /// ([`Library::check_project`], quick).
-    Project(Loc, Snapshot, crate::Check),
+    /// ([`Library::check_project`], quick); and, when its last save
+    /// didn't check, the earlier save that opened instead
+    /// ([`Library::open_project_checked`]).
+    Project(Loc, Snapshot, crate::Check, Option<crate::FellBack>),
     Versions(Loc, Vec<Version>),
     /// An earlier save, read: the project, the version's id, its parts.
     Version(Loc, String, Snapshot),
@@ -364,7 +366,7 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
             Outcome::Autosaved(loc)
         }
         Job::OpenProject(l) => {
-            let snap = lib.open_project(&l)?;
+            let crate::Opened { snap, fell_back } = lib.open_project_checked(&l)?;
             // Its files checked against its manifest before anything
             // changes (live shows A1): quick, only files whose time
             // changed are read. Autosave's project has none.
@@ -373,7 +375,7 @@ pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
             } else {
                 lib.check_project(&l, false)?
             };
-            Outcome::Project(l, snap, check)
+            Outcome::Project(l, snap, check, fell_back)
         }
         Job::OpenSetSong(song) => {
             let name = song.name.clone();

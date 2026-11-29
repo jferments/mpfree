@@ -734,6 +734,30 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             );
         },
     )?;
+    // A last save that doesn't check (screen 5b): Tape loops opened, and
+    // the sheet as an open that fell back to the save before shows it
+    // (the library's side has its own tests; nothing on the card is
+    // changed for a sample).
+    shot(
+        "35-opened-earlier",
+        "A project whose last save doesn't check (cut off when the card came out or the power went) opens from the save before: the sheet says when each was made, that nothing was deleted, and offers Earlier saves",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+            b.push();
+            let tape = Library::card_projects().join("Tape loops").unwrap();
+            b.opened_earlier(
+                tape,
+                mpfree_library::FellBack {
+                    last: Some(1_794_431_160),
+                    version: "1794429660-1".into(),
+                    saved: 1_794_429_660,
+                },
+            );
+        },
+    )?;
     lib.set_card_saves(false);
     lib.set_card(None);
     Ok(out)

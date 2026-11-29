@@ -2865,3 +2865,138 @@ fn a_card_project_saves_on_the_stick_while_the_card_is_out() {
     assert_eq!(b.screen().modal, Modal::None);
     assert_eq!(tree(&card_dir), card_before);
 }
+
+/// The SD card plan's screen 5b: a project whose last save doesn't check
+/// (a card pulled, or the power cut, while it was written) opens from the
+/// save before, and the sheet says so. OK closes it; Earlier saves lists
+/// the project's saves. Nothing was deleted: the next save keeps the one
+/// that didn't check as an earlier save.
+#[test]
+fn a_last_save_that_doesnt_check_opens_the_save_before() {
+    use mpfree_browser_ui::state::{Confirm, EarlierOpened};
+    let (mut b, lib) = browser();
+    let night = Loc::new(Place::Projects, &["Night drive"]).unwrap();
+    let snap = |bpm: u32| Snapshot {
+        meta: Meta::default(),
+        parts: vec![("transport".into(), format!("bpm = {bpm}\n"))],
+    };
+    let t = 1_794_440_000;
+    b.go_source(src("Projects"));
+    select(&mut b, "Night drive");
+    b.push();
+    b.take_actions();
+    b.open_landed();
+    b.save(snap(90), t);
+    b.save(snap(91), t + 1500);
+    let dir = lib.root().join("Projects/Night drive");
+    // The last save's part, cut short.
+    std::fs::write(dir.join("parts/transport.txt"), "bpm").unwrap();
+    b.input(Input::Button(Button::NewProject));
+    b.take_actions();
+    select(&mut b, "Night drive");
+    b.push();
+    let opened: Vec<Snapshot> = b
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            BrowseAction::ProjectOpened { snap, .. } => Some(snap),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].part("transport"), Some("bpm = 90\n"));
+    assert_eq!(b.project(), Some(&night));
+    let s = b.screen();
+    match &s.modal {
+        Modal::Confirm { text, what } => {
+            assert_eq!(
+                text,
+                "\u{201c}Night drive\u{201d} opened from the save before"
+            );
+            assert_eq!(
+                *what,
+                Confirm::OpenedEarlier(EarlierOpened {
+                    loc: night.clone(),
+                    last: Some("2026-11-11 23:58 UTC".into()),
+                    saved: "2026-11-11 23:33 UTC".into(),
+                    on_ok: true,
+                })
+            );
+        }
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(
+        b.card_hint(),
+        Some("Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose")
+    );
+    assert!(s.status.unwrap().1, "said as a warning");
+    // The wheel picks Earlier saves; the push opens them.
+    b.dial(-1);
+    b.push();
+    assert_eq!(b.screen().modal, Modal::None);
+    // The last save first, which didn't check, then the earlier ones.
+    let rows = names(&b);
+    assert_eq!(
+        rows.len(),
+        1 + lib.versions(&night).unwrap().len(),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows[0],
+        "Saved 2026-11-11 23:58 UTC \u{b7} doesn\u{2019}t check"
+    );
+    assert_eq!(rows[1], "Saved 2026-11-11 23:33 UTC");
+    // It opens as it is, said.
+    select(&mut b, &rows[0]);
+    b.input(Input::Button(Button::Open));
+    if matches!(b.screen().modal, Modal::Confirm { .. }) {
+        b.input(Input::ConfirmYes);
+    }
+    let opened: Vec<Snapshot> = b
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            BrowseAction::ProjectOpened { snap, .. } => Some(snap),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].part("transport"), Some("bpm"));
+    let (line, warn) = b.screen().status.unwrap();
+    assert!(
+        line.starts_with("Opened the last save of Night drive as it is"),
+        "{line}"
+    );
+    assert!(warn);
+    // Back, and the sheet again: OK closes it, and nothing else changes.
+    b.back();
+    b.input(Input::Button(Button::NewProject));
+    b.take_actions();
+    select(&mut b, "Night drive");
+    b.push();
+    b.take_actions();
+    b.input(Input::ConfirmYes);
+    assert_eq!(b.screen().modal, Modal::None);
+    assert!(b.take_actions().is_empty());
+    // A tap beside the sheet, or BROWSE, closes it as OK does.
+    b.input(Input::Button(Button::NewProject));
+    b.take_actions();
+    select(&mut b, "Night drive");
+    b.push();
+    b.take_actions();
+    b.closed();
+    assert_eq!(b.screen().modal, Modal::None);
+    // Saved: the next save carries on from it, and keeps the one that
+    // didn't check as an earlier save.
+    b.open_landed();
+    let before = lib.versions(&night).unwrap().len();
+    b.save(snap(92), t + 3000);
+    assert_eq!(lib.open_project_checked(&night).unwrap().fell_back, None);
+    let v = lib.versions(&night).unwrap();
+    assert_eq!(v.len(), before + 1);
+    assert_eq!(v[0].saved, t + 1500, "the one that didn't check, kept");
+    // Earlier saves lists it as any other now.
+    b.input(Input::Button(Button::Versions));
+    let rows = names(&b);
+    assert_eq!(rows.len(), v.len(), "{rows:?}");
+}

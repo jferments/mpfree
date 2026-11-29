@@ -74,6 +74,8 @@ Each project also carries a hidden id that stays with it when you rename it, so 
 
 A save is all or nothing. The project's new files are written to the side first and only then swapped in, so if the power goes off during a save, the project opens as it was at the save before. A save that can't finish (a full stick, say) says so and leaves the last save as it was.
 
+Each save also carries a check of its own files. If a project's last save doesn't check when you open it (an SD card pulled, or the power cut, while it was being written), MPFree doesn't open it: the save before opens instead, and a sheet says so, with when each was made. **OK** closes the sheet; **Earlier saves** lists the project's saves, the one that didn't check first. Nothing is deleted, and your next save carries on from the save that opened, keeping the one that didn't check as an earlier save. To open the last save as it is anyway, pick it in Earlier saves: the status line says some of it may be missing or wrong.
+
 The last ten saves of each project are kept. Pick a project and press **Earlier saves** to see them by when they were saved, and open one to go back. Saving it then makes it the newest, and nothing is lost.
 
 Audio track takes you no longer use, in the song or in any of those ten earlier saves, go to the **Trash** when you save, so they stop taking room in the project, and the status line says how many (*Saved Night drive, and moved 2 takes it no longer uses to the Trash*). A take you erased stays as long as Undo or an earlier save can bring it back. Put one back from the Trash if you want it; emptying the Trash frees the space.

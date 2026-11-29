@@ -108,6 +108,12 @@ pub const SAVE_TO_HINT: &str = "Type the name  ·  Save to: tap a drive  ·  BRO
 pub const CARD_OUT_HINT: &str =
     "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose  ·  BROWSE: Cancel";
 
+/// The hint line while screen 5b's sheet shows (a project's last save
+/// didn't check, so the save before opened): it only tells, so BROWSE
+/// closes it as OK does.
+pub const OPENED_EARLIER_HINT: &str =
+    "Tap a button  ·  wheel or - / +: pick  ·  push the wheel: choose";
+
 /// The hint line while the Export panel shows.
 pub const EXPORT_HINT: &str = "Dial: bars  ·  push: Start (when done, Close)  ·  -: close  ·  BROWSE hides it (an export keeps running)";
 

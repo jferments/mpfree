@@ -742,6 +742,43 @@ pub enum Confirm {
     /// the card's copy as it was. The save waits in
     /// [`Browser::card_out_save`].
     SaveCardOut(CardOutAsk),
+    /// A project's last save didn't check, so the save before it opened
+    /// (the SD card plan's screen 5b, [`mpfree_library::FellBack`]):
+    /// Earlier saves lists them all, OK closes the sheet.
+    OpenedEarlier(EarlierOpened),
+}
+
+impl Confirm {
+    /// A sheet whose two buttons the wheel picks between (screens 4b and
+    /// 5b): whether the right-hand one is picked. None for the rest.
+    pub fn pick(&self) -> Option<bool> {
+        match self {
+            Confirm::SaveCardOut(a) => Some(a.on_save),
+            Confirm::OpenedEarlier(a) => Some(a.on_ok),
+            _ => None,
+        }
+    }
+
+    fn pick_mut(&mut self) -> Option<&mut bool> {
+        match self {
+            Confirm::SaveCardOut(a) => Some(&mut a.on_save),
+            Confirm::OpenedEarlier(a) => Some(&mut a.on_ok),
+            _ => None,
+        }
+    }
+}
+
+/// Screen 5b's sheet ([`Confirm::OpenedEarlier`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EarlierOpened {
+    pub loc: Loc,
+    /// When the last save, the one that didn't check, was made, as the
+    /// sheet says it (None when its project.txt doesn't say).
+    pub last: Option<String>,
+    /// When the save that opened was made, as the sheet says it.
+    pub saved: String,
+    /// The wheel's pick: OK (else Earlier saves).
+    pub on_ok: bool,
 }
 
 /// Screen 4b's question ([`Confirm::SaveCardOut`]).
@@ -771,6 +808,9 @@ pub struct OpenAsk {
     pub snap: Snapshot,
     /// What it would leave out, a few words each.
     pub left_out: Vec<String>,
+    /// Its last save didn't check, so this is the save before it (screen
+    /// 5b follows the open).
+    pub fell_back: Option<mpfree_library::FellBack>,
 }
 
 /// Save as's Save to (the SD card plan's screen 4a): which drive the
@@ -1119,6 +1159,11 @@ pub struct Browser {
     last: Option<Loc>,
     /// [`Browser::open_last`] is waiting for the library.
     opening_last: bool,
+    /// A project whose last save didn't check, so the save before opened
+    /// (screen 5b), with when that last save was made (0: unknown). Its
+    /// Earlier saves lists that last save too, to open as it is, until a
+    /// save keeps it as an earlier save.
+    unchecked_last: Option<(Loc, u64)>,
     /// When it was first saved.
     created: u64,
     actions: Vec<BrowseAction>,
@@ -1230,6 +1275,7 @@ impl Browser {
             project: None,
             last: None,
             opening_last: false,
+            unchecked_last: None,
             created: 0,
             actions: Vec::new(),
             pick: None,
@@ -1698,6 +1744,11 @@ impl Browser {
                 }
             }
             Ok(Outcome::Saved(loc, saved)) => {
+                // A last save that didn't check (screen 5b) is an earlier
+                // save now, listed as any other.
+                if self.unchecked_last.as_ref().is_some_and(|(l, _)| *l == loc) {
+                    self.unchecked_last = None;
+                }
                 // A folder copied outside mpfree carried its original's
                 // id; it has its own now, so a set list tells them apart.
                 // Which drive, when it is the SD card (screen 4a).
@@ -1741,7 +1792,7 @@ impl Browser {
                 // The list of its files a set list checks, off the save.
                 self.send_quiet(Job::UpdateManifest(loc));
             }
-            Ok(Outcome::Project(loc, snap, _)) if snap.meta.is_autosave() => {
+            Ok(Outcome::Project(loc, snap, ..)) if snap.meta.is_autosave() => {
                 // Autosave's project opens as a new, unsaved one: SHIFT +
                 // BROWSE keeps it as a project of the musician's (named for
                 // the time), never as autosave's again.
@@ -1767,7 +1818,7 @@ impl Browser {
                     self.close_pick(true);
                 }
             }
-            Ok(Outcome::Project(loc, snap, check)) => {
+            Ok(Outcome::Project(loc, snap, check, fell_back)) => {
                 // Checked first (live shows A1): a file it names is gone or
                 // damaged, so it can't open whole. Nothing changes until
                 // the musician picks Open what reads.
@@ -1779,9 +1830,12 @@ impl Browser {
                         .map(|p| format!("the file {p} (missing)"))
                         .chain(damaged.iter().map(|p| format!("the file {p} (damaged)")))
                         .collect();
-                    return self.ask_what_reads(loc, snap, why, left_out);
+                    return self.ask_what_reads(loc, snap, why, left_out, fell_back);
                 }
-                self.accept_open(loc, snap, false, Vec::new(), check.no_manifest);
+                self.accept_open(loc.clone(), snap, false, Vec::new(), check.no_manifest);
+                if let Some(f) = fell_back {
+                    self.opened_earlier(loc, f);
+                }
             }
             Ok(Outcome::Versions(loc, list)) => {
                 if matches!(&self.mode, Mode::Versions(l, _) if *l == loc) {
@@ -1789,16 +1843,27 @@ impl Browser {
                     self.rebuild();
                 }
             }
-            Ok(Outcome::Version(loc, _id, snap)) => {
+            Ok(Outcome::Version(loc, id, snap)) => {
                 self.before_open = Some(self.as_before_open());
-                self.status = Some((
-                    format!(
-                        "Opened {} as saved {}. SHIFT + BROWSE saves it as the newest",
-                        loc.name(),
-                        when(snap.meta.saved)
-                    ),
-                    false,
-                ));
+                self.status = Some(if id == mpfree_library::project::LAST_SAVE {
+                    // Screen 5b's last save, which didn't check.
+                    (
+                        format!(
+                            "Opened the last save of {} as it is: it doesn\u{2019}t check, so some of it may be missing or wrong. SHIFT + BROWSE saves it as the newest",
+                            loc.name()
+                        ),
+                        true,
+                    )
+                } else {
+                    (
+                        format!(
+                            "Opened {} as saved {}. SHIFT + BROWSE saves it as the newest",
+                            loc.name(),
+                            when(snap.meta.saved)
+                        ),
+                        false,
+                    )
+                });
                 self.project = Some(loc.clone());
                 self.last = Some(loc.clone());
                 self.created = snap.meta.created;
@@ -1957,9 +2022,27 @@ impl Browser {
         });
         let fav = |l: &Loc| self.favourites.contains(l);
         let mut rows: Vec<Row> = match (&self.mode, self.current()) {
-            (Mode::Versions(project, list), _) => list
+            (Mode::Versions(project, list), _) => self
+                .unchecked_last
                 .iter()
-                .map(|v| Row {
+                .filter(|(l, _)| l == project)
+                .map(|&(_, last)| Row {
+                    // Screen 5b: the last save, which didn't check, first.
+                    name: if last > 0 {
+                        format!("Saved {} \u{b7} doesn\u{2019}t check", when(last))
+                    } else {
+                        "The last save \u{b7} doesn\u{2019}t check".to_string()
+                    },
+                    kind: Kind::Project,
+                    detail: String::new(),
+                    favourite: false,
+                    loc: Some(project.clone()),
+                    trash_id: None,
+                    factory: None,
+                    version: Some(mpfree_library::project::LAST_SAVE.to_string()),
+                    modified: last,
+                })
+                .chain(list.iter().map(|v| Row {
                     name: if v.saved > 0 {
                         format!("Saved {}", when(v.saved))
                     } else {
@@ -1973,7 +2056,7 @@ impl Browser {
                     factory: None,
                     version: Some(v.id.clone()),
                     modified: v.saved,
-                })
+                }))
                 .collect(),
             (Mode::Found(_, hits), _) => hits
                 .iter()
@@ -2385,6 +2468,16 @@ impl Browser {
         }
         if matches!(
             self.modal,
+            Modal::Confirm {
+                what: Confirm::OpenedEarlier(_),
+                ..
+            }
+        ) {
+            // Screen 5b's sheet.
+            return Some(crate::OPENED_EARLIER_HINT);
+        }
+        if matches!(
+            self.modal,
             Modal::Keyboard {
                 purpose: Purpose::SaveAs(Some(_)),
                 ..
@@ -2744,6 +2837,7 @@ impl Browser {
         let mut before = self.as_before_open();
         let at_start = std::mem::take(&mut self.opening_last);
         before.at_start = at_start;
+        self.unchecked_last = None;
         self.before_open = Some(before);
         let name = loc.name();
         self.status = Some((
@@ -2780,7 +2874,14 @@ impl Browser {
     /// whether to open what reads, with nothing changed meanwhile. At
     /// start no one is there to ask, so it isn't opened and the app hears
     /// why ([`BrowseAction::LastNotOpened`]).
-    fn ask_what_reads(&mut self, loc: Loc, snap: Snapshot, why: String, left_out: Vec<String>) {
+    fn ask_what_reads(
+        &mut self,
+        loc: Loc,
+        snap: Snapshot,
+        why: String,
+        left_out: Vec<String>,
+        fell_back: Option<mpfree_library::FellBack>,
+    ) {
         let name = loc.name().to_string();
         if std::mem::take(&mut self.opening_last) {
             let line = format!(
@@ -2799,6 +2900,7 @@ impl Browser {
                 loc,
                 snap,
                 left_out,
+                fell_back,
             })),
         };
     }
@@ -2819,7 +2921,7 @@ impl Browser {
         };
         // Opened with what reads, the app finds the same again and adds
         // it to the list itself.
-        self.ask_what_reads(loc, snap, why, Vec::new());
+        self.ask_what_reads(loc, snap, why, Vec::new(), None);
     }
 
     fn as_before_open(&self) -> BeforeOpen {
@@ -2877,12 +2979,9 @@ impl Browser {
             return self.export_input(i);
         }
         match &self.modal {
-            // Screen 4b: the button the wheel picked.
-            Modal::Confirm {
-                what: Confirm::SaveCardOut(a),
-                ..
-            } => {
-                let yes = a.on_save;
+            // Screens 4b and 5b: the button the wheel picked.
+            Modal::Confirm { what, .. } if what.pick().is_some() => {
+                let yes = what.pick() == Some(true);
                 return self.input(if yes {
                     Input::ConfirmYes
                 } else {
@@ -3223,11 +3322,7 @@ impl Browser {
                 let Some(loc) = loc.filter(|_| r.kind == Kind::Project) else {
                     return;
                 };
-                self.mode = Mode::Versions(loc.clone(), Vec::new());
-                self.top = 0;
-                self.selected = None;
-                self.rows.clear();
-                self.send(Job::Versions(loc));
+                self.show_versions(loc);
             }
             Button::Load | Button::LoadToPad => {
                 let to_pad = b == Button::LoadToPad;
@@ -3577,6 +3672,11 @@ impl Browser {
                 ));
             }
         }
+        if let (false, Confirm::OpenedEarlier(a)) = (yes, &what) {
+            // Screen 5b's Earlier saves: the project's saves, the one that
+            // didn't check among them.
+            self.show_versions(a.loc.clone());
+        }
         if let (false, Confirm::ReplacePreset { name, .. }) = (yes, &what) {
             self.status = Some((
                 format!("{name} wasn't saved: Save preset again with another name"),
@@ -3603,6 +3703,7 @@ impl Browser {
                 }
                 Confirm::EmptyTrash => self.send(Job::EmptyTrash),
                 Confirm::SaveCardOut(_) => self.save_card_out_on_stick(),
+                Confirm::OpenedEarlier(_) => {}
                 Confirm::Open(loc) => self.send(Job::OpenProject(loc)),
                 Confirm::PlaySet(loc, set) => {
                     self.actions.push(BrowseAction::PlaySet { loc, set: *set })
@@ -3617,8 +3718,12 @@ impl Browser {
                         loc,
                         snap,
                         left_out,
+                        fell_back,
                     } = *a;
-                    self.accept_open(loc, snap, true, left_out, false);
+                    self.accept_open(loc.clone(), snap, true, left_out, false);
+                    if let Some(f) = fell_back {
+                        self.opened_earlier(loc, f);
+                    }
                 }
             }
         }
@@ -3967,31 +4072,70 @@ impl Browser {
         ) {
             self.modal = Modal::None;
         }
-        // Screen 4b's question too ("BROWSE: Cancel").
-        if matches!(
-            self.modal,
+        // Screen 4b's question too ("BROWSE: Cancel"), and screen 5b's
+        // sheet (as OK: it only tells).
+        match &self.modal {
             Modal::Confirm {
                 what: Confirm::SaveCardOut(_),
                 ..
-            }
-        ) {
-            self.confirm(false);
+            } => self.confirm(false),
+            Modal::Confirm {
+                what: Confirm::OpenedEarlier(_),
+                ..
+            } => self.confirm(true),
+            _ => {}
         }
     }
 
-    /// Screen 4b's question is open: the wheel's or - / +'s pick moves to
-    /// Save on the USB stick (`Some(true)`) or Cancel. False when it isn't
-    /// open.
-    fn card_out_pick(&mut self, save: Option<bool>) -> bool {
-        let Modal::Confirm {
-            what: Confirm::SaveCardOut(a),
-            ..
-        } = &mut self.modal
-        else {
+    /// The project's earlier saves, in the list (Earlier saves).
+    fn show_versions(&mut self, loc: Loc) {
+        self.mode = Mode::Versions(loc.clone(), Vec::new());
+        self.top = 0;
+        self.selected = None;
+        self.rows.clear();
+        self.send(Job::Versions(loc));
+    }
+
+    /// Screen 5b: `loc` opened from the save before its last, which
+    /// didn't check. The sheet says so; nothing was deleted, and the next
+    /// save carries on from this one (it isn't the newest save, so it
+    /// counts as unsaved).
+    pub(crate) fn opened_earlier(&mut self, loc: Loc, f: mpfree_library::FellBack) {
+        let now = now_utc();
+        let saved = when_short(f.saved, now);
+        self.unsaved = true;
+        self.unchecked_last = Some((loc.clone(), f.last.unwrap_or(0)));
+        self.status = Some((
+            format!(
+                "Opened {} from its save of {saved}: its last save doesn\u{2019}t check",
+                loc.name()
+            ),
+            true,
+        ));
+        self.modal = Modal::Confirm {
+            text: format!("\u{201c}{}\u{201d} opened from the save before", loc.name()),
+            what: Confirm::OpenedEarlier(EarlierOpened {
+                loc,
+                last: f.last.map(|t| when_short(t, now)),
+                saved,
+                on_ok: true,
+            }),
+        };
+    }
+
+    /// A sheet the wheel picks on is open (screen 4b's question, screen
+    /// 5b's sheet): the wheel's or - / +'s pick moves to the right-hand
+    /// button (`Some(true)`: Save on the USB stick, OK) or the left-hand
+    /// one. False when none is open.
+    fn card_out_pick(&mut self, right: Option<bool>) -> bool {
+        let Modal::Confirm { what, .. } = &mut self.modal else {
             return false;
         };
-        if let Some(v) = save {
-            a.on_save = v;
+        let Some(pick) = what.pick_mut() else {
+            return false;
+        };
+        if let Some(v) = right {
+            *pick = v;
         }
         true
     }

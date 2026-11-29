@@ -95,7 +95,10 @@ LIBRARY_NEEDLES = (
     ("mpfree-library/project.rs", "fs::rename(&parts, v.join(PARTS))?;"),               # project save: old parts kept
     ("mpfree-library/project.rs", "fs::rename(&new, &parts)?;"),                        # project save: new parts in
     ("mpfree-library/project.rs", "fs::rename(&part, dir.join(PROJECT_FILE))?;"),       # project save: project.txt in
-    ("mpfree-library/project.rs", "let _ = fs::remove_file(dir.join(format!(\"{PROJECT_FILE}.part\")));"),
+    # recover (B3c, 29 Nov 2026): a save's project.txt.part, written beside its new parts before they swap in,
+    # goes in (the rename above) if its check matches the parts in place, else this removes it. Only a plain
+    # file (symlink_metadata), in the project's own folder.
+    ("mpfree-library/project.rs", "let _ = fs::remove_file(&part);"),
     ("mpfree-library/project.rs", "let _ = fs::remove_dir_all(dir.join(VERSIONS).join(&old.id));"),  # versions past 5
     ("mpfree-library/project.rs", "fs::rename(&tmp, &dst)?;"),                          # project samples copied in
     # A project saved on the SD card (the SD card plan's B3, 29 Nov 2026): only in <card>/MPFree/Projects/<name>,
