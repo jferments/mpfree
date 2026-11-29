@@ -1555,6 +1555,23 @@ impl Player {
         self.peak_grains = self.peak_grains.max(self.engine.live_grains());
     }
 
+    /// [`Player::render_routed_until`] with the stream layer's player (the
+    /// one the audio tracks share with the sound loop), for the voices
+    /// playing from the stick (sampler plan step 22b,
+    /// `Engine::render_routed_with`): their frames are gathered from it
+    /// each part of the period. Between the player's `begin` and `end`.
+    pub fn render_routed_with(
+        &mut self,
+        frames: usize,
+        out: &mut impl PadOut,
+        deadline: Instant,
+        stream: &mut mpfree_stream::player::Player,
+    ) {
+        self.engine
+            .render_routed_with(frames, out, deadline, stream);
+        self.peak_grains = self.peak_grains.max(self.engine.live_grains());
+    }
+
     /// Counts what each kit's voices cost from the next render on, while
     /// on (`Engine::count_kits`), for System status's tracks.
     pub fn count_kits(&mut self, on: bool) {

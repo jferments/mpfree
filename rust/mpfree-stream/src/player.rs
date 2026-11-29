@@ -41,7 +41,7 @@ pub struct Gaps {
 impl Gaps {
     pub const MAX: usize = 4;
 
-    fn add(&mut self, first: usize, count: usize) {
+    pub(crate) fn add(&mut self, first: usize, count: usize) {
         if count == 0 {
             return;
         }
@@ -727,6 +727,31 @@ impl Player {
     /// at but not played, like an interpolator's neighbours).
     pub fn peek(&self, source: u16, from: u64, out: &mut [f32]) -> u64 {
         self.fill(source, from, out, None)
+    }
+
+    /// [`Player::peek`], adding where the frames missed lie to `gaps`,
+    /// `at` frames on (a cursor gathering a run into a longer span).
+    pub(crate) fn peek_gaps(
+        &self,
+        source: u16,
+        from: u64,
+        out: &mut [f32],
+        gaps: &mut Gaps,
+        at: usize,
+    ) -> u64 {
+        let mut found = Gaps::default();
+        let missed = self.fill(source, from, out, Some(&mut found));
+        for &(a, c) in found.runs() {
+            gaps.add(at + a, c);
+        }
+        missed
+    }
+
+    /// Counts `frames` missed that a read on another thread passed (a
+    /// cursor read there, [`crate::cursor::Cursor::take_missed`]), so the
+    /// count covers every engine reading through the player.
+    pub fn count_missed(&mut self, frames: u64) {
+        self.stats.missed += frames;
     }
 
     fn fill(&self, source: u16, from: u64, out: &mut [f32], mut gaps: Option<&mut Gaps>) -> u64 {

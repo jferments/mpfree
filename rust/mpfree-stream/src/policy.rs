@@ -127,7 +127,11 @@ pub struct Kind {
     pub rule: Rule,
     pub device: Device,
     /// The fastest it is read ([`TopSpeed`]): its start covers the refill
-    /// at that speed.
+    /// at that speed. An engine that reads a sound at a speed that changes
+    /// ([`Access::VaryingSpeed`]) must set it to the fastest it promises:
+    /// left at the default ([`TopSpeed::ONE`]), the start covers only a
+    /// read at the file's own speed, and a faster one runs out before the
+    /// refill comes.
     pub top: TopSpeed,
 }
 

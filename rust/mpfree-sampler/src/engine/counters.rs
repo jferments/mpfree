@@ -41,6 +41,13 @@ pub struct Stats {
     /// Layer grain settings a live value or a lock couldn't hold: the
     /// kit's table of [`LAYER_VALUES`] was full ([`Event::LayerLive`]).
     pub refused_layer_values: u64,
+    /// Frames voices playing from the stick played as silence because
+    /// their sound wasn't there in time (the stick was late), or with no
+    /// player to gather from (sampler plan step 22b). Never wrong sound.
+    pub stream_missed: u64,
+    /// Streamed voices a new one took the slot of, past the streamed voice
+    /// limit ([`Engine::set_stream_limit`]).
+    pub stream_steals: u64,
 }
 
 impl Engine {
