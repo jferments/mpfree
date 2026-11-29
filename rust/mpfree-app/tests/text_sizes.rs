@@ -359,6 +359,63 @@ fn the_perform_clip_grid_at_standard_draws_its_names_at_twenty() {
     );
 }
 
+/// A page's lines at Standard: the sizes each of `words` is drawn at, and
+/// that nothing is under 16 px.
+fn standard_page(page: &str) -> Vec<Small> {
+    let text = std::fs::read_to_string(dump().join(format!("{page}.text.tsv")))
+        .unwrap_or_else(|e| panic!("{page}: {e}"));
+    let lines = read_lines(&text);
+    let small: Vec<Small> = lines.iter().filter(|l| l.px < 16.0).cloned().collect();
+    assert!(
+        small.is_empty(),
+        "{page}: {} lines under 16 px at Standard:\n{}",
+        small.len(),
+        show(&small)
+    );
+    lines
+}
+
+fn sizes_of(lines: &[Small], words: &str) -> Vec<f32> {
+    lines
+        .iter()
+        .filter(|l| l.text == words)
+        .map(|l| l.px)
+        .collect()
+}
+
+#[test]
+fn the_number_pad_at_standard_draws_its_title_at_twenty_four() {
+    let lines = standard_page("numpad-tempo-standard");
+    let at = |w: &str| sizes_of(&lines, w);
+    assert_eq!(at("Type the tempo"), [24.0], "the title");
+    assert_eq!(at("20 to 400 BPM"), [20.0], "the range");
+    assert_eq!(at("now 120 BPM"), [20.0], "what it is now");
+    assert_eq!(at("98.5 BPM"), [44.0], "the number typed, as at Compact");
+    assert_eq!(at("7"), [32.0], "a digit, as at Compact");
+    assert_eq!(at("Enter"), [20.0], "a key's word");
+}
+
+#[test]
+fn the_browser_at_standard_draws_names_at_twenty_and_titles_at_twenty_four() {
+    let lines = standard_page("browser-standard");
+    let at = |w: &str| sizes_of(&lines, w);
+    assert_eq!(at("Live set"), [20.0], "a row's name");
+    // Picked: its row, then the Selected card's title.
+    assert_eq!(at("Night drive"), [20.0, 24.0]);
+    assert_eq!(at("Instruments"), [20.0], "a place");
+    assert_eq!(at("SELECTED"), [16.0], "a card's heading");
+    assert_eq!(at("92 BPM"), [20.0], "a fact");
+    assert_eq!(at("Earlier saves"), [20.0], "a button");
+    assert_eq!(at("A to Z"), [20.0], "a chip");
+    let lines = standard_page("browser-samples-standard");
+    let at = |w: &str| sizes_of(&lines, w);
+    assert_eq!(at("Samples / Drums"), [24.0], "where it is");
+    assert_eq!(at("Kick 01.wav"), [20.0, 24.0]);
+    assert_eq!(at("36 KB"), [16.0], "a row's size");
+    assert_eq!(at("Break 92"), [16.0], "a pad on the map");
+    assert_eq!(at("Next pad hit"), [20.0], "a button");
+}
+
 #[test]
 fn a_page_file_reads_back_its_small_lines() {
     let text = "# page play 1280 800\n\

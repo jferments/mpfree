@@ -93,19 +93,30 @@ pub fn dot(cx: &mut PaintCx, x: i32, y: i32, r: i32, c: Color) {
 /// A panel with a small heading in its top corners: the title in capitals
 /// on the left, `right` on the right. Returns the area under the heading.
 pub fn card(cx: &mut PaintCx, r: Rect, title: &str, right: &str) -> Rect {
+    card_at(cx, r, title, right, HEAD_PX)
+}
+
+/// [`card`] on a screen laid out for the profile's Text size (touch A10):
+/// its heading an annotation.
+pub fn card_sized(cx: &mut PaintCx, r: Rect, title: &str, right: &str) -> Rect {
+    let px = cx.theme.sized(crate::sizes::TextRole::Annotation, HEAD_PX);
+    card_at(cx, r, title, right, px)
+}
+
+fn card_at(cx: &mut PaintCx, r: Rect, title: &str, right: &str, px: f32) -> Rect {
     let t = cx.theme.clone();
     cx.panel(r);
     let (h, body) = card_head(r);
     cx.text(
         FontId::Bold,
-        HEAD_PX,
+        px,
         h,
         Align::Left,
         t.text_dim,
         &title.to_uppercase(),
     );
     if !right.is_empty() {
-        cx.text(FontId::Sans, HEAD_PX, h, Align::Right, t.text_faint, right);
+        cx.text(FontId::Sans, px, h, Align::Right, t.text_faint, right);
     }
     body
 }

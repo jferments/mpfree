@@ -17,6 +17,7 @@
 //! The wheel and – / + step the number ([`NumPad::nudge`]).
 
 use crate::geom::Rect;
+use crate::sizes::TextRole;
 use crate::text::{Align, FontId};
 use crate::ui::{EventKind, PaintCx, Touch, Widget};
 
@@ -256,9 +257,13 @@ impl Widget for NumPad {
         cx.panel(card);
         let inner = card.inset(16);
         let head = Rect::new(inner.x, inner.y, inner.w, 32);
+        // At a bigger Text size (touch A10): the title a title, the
+        // range and what it is now body text and a value, the keys'
+        // words labels; the number and the digits are already bigger.
+        let body_px = t.sized(TextRole::Body, t.size_body);
         cx.text(
             FontId::Bold,
-            t.size_title,
+            t.sized(TextRole::Title, t.size_title),
             head,
             Align::Left,
             t.text,
@@ -266,7 +271,7 @@ impl Widget for NumPad {
         );
         cx.text(
             FontId::Sans,
-            t.size_body,
+            body_px,
             head,
             Align::Right,
             t.text_dim,
@@ -295,7 +300,7 @@ impl Widget for NumPad {
         }
         cx.text(
             FontId::Sans,
-            t.size_body,
+            t.sized(TextRole::Value, t.size_body),
             small,
             Align::Right,
             t.text_dim,
@@ -305,7 +310,7 @@ impl Widget for NumPad {
         if !self.warning.is_empty() {
             cx.text(
                 FontId::Bold,
-                t.size_body,
+                body_px,
                 below,
                 Align::Left,
                 t.bad,
@@ -325,7 +330,7 @@ impl Widget for NumPad {
             let size = if k <= 9 || k == KEY_POINT || k == KEY_MINUS {
                 32.0
             } else {
-                t.size_title
+                t.sized(TextRole::Label, t.size_title).max(t.size_title)
             };
             cx.text(
                 FontId::Bold,

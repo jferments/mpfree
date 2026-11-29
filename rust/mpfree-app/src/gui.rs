@@ -26680,6 +26680,14 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         n.typed = "98.5".to_string();
     }
     out.push(("numpad-tempo", typing));
+    // The same at Prefs' Standard Text size (touch A10).
+    let mut typing = standard(sample_player(fonts()));
+    typing.apply(ToUi::Show(View::Play));
+    typing.type_tempo();
+    if let Some(n) = typing.ui.get_mut::<mpfree_ui::numpad::NumPad>(NUMPAD) {
+        n.typed = "98.5".to_string();
+    }
+    out.push(("numpad-tempo-standard", typing));
     // The power card (power.rs): a short press of the power button over
     // Play, then Shut down over unsaved work, and the card as the MPC goes.
     let mut power = sample_player(fonts());
@@ -29406,6 +29414,17 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     match browser_projects(fonts()) {
         Ok(browser) => out.push(("browser", browser)),
         Err(e) => eprintln!("browser: not drawn ({e})"),
+    }
+    // The same at Prefs' Standard Text size (touch A10).
+    match browser_projects(fonts()) {
+        Ok(browser) => out.push(("browser-standard", standard(browser))),
+        Err(e) => eprintln!("browser-standard: not drawn ({e})"),
+    }
+    // Samples / Drums at Standard: the filter chips, a sound's facts and
+    // the pad map.
+    match browser_samples(fonts()) {
+        Ok(browse) => out.push(("browser-samples-standard", standard(browse))),
+        Err(e) => eprintln!("browser-samples-standard: not drawn ({e})"),
     }
     // The browser's SD card place, a stand-in card open read only.
     match browser_sd_card(fonts()) {

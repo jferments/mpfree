@@ -9,6 +9,7 @@ use crate::export::{
 use crate::state::{Button, Filter, Input, Key, Modal, Row, Screen, Sort, Source, SOURCES};
 use mpfree_library::{AudioFormat, Kind, Place};
 use mpfree_ui::draw;
+use mpfree_ui::sizes::TextRole;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
 
 /// The places column's width.
@@ -975,7 +976,7 @@ impl Widget for BrowserView {
         let g = Geo::new(r, s);
         let t = cx.theme.clone();
         // Places.
-        draw::card(cx, g.places, &s.title, "");
+        draw::card_sized(cx, g.places, &s.title, "");
         for (&i, pr) in s.sources.iter().zip(&g.place_rows) {
             let src = &SOURCES[i];
             let on = i == s.source;
@@ -986,18 +987,21 @@ impl Widget for BrowserView {
             }
             let (icon, text) = pr.inset_xy(12, 0).take_left(30);
             source_icon(cx, icon, *src, if on { t.accent } else { t.text_dim });
+            let face = if on { FontId::Bold } else { FontId::Sans };
+            let label = s.place_label(i);
+            let px = cx.fit_size(face, TextRole::Label, t.size_body, label, text.w - 16);
             cx.text(
-                if on { FontId::Bold } else { FontId::Sans },
-                t.size_body,
+                face,
+                px,
                 text.inset_xy(8, 0),
                 Align::Left,
                 if on { t.text } else { t.text_dim },
-                s.place_label(i),
+                label,
             );
             if s.card_ejected && *src == Source::Place(Place::Card) {
                 cx.text(
                     FontId::Sans,
-                    t.size_small,
+                    t.sized(TextRole::Annotation, t.size_small),
                     text.inset_xy(8, 0),
                     Align::Right,
                     t.text_dim,
@@ -1226,7 +1230,8 @@ fn button(cx: &mut PaintCx, r: Rect, label: &str, lit: bool, danger: bool) {
     } else {
         t.text
     };
-    cx.text(FontId::Sans, t.size_body, r, Align::Center, ink, label);
+    let px = cx.fit_size(FontId::Sans, TextRole::Label, t.size_body, label, r.w - 12);
+    cx.text(FontId::Sans, px, r, Align::Center, ink, label);
 }
 
 fn chip(cx: &mut PaintCx, r: Rect, label: &str, on: bool) {
@@ -1236,9 +1241,10 @@ fn chip(cx: &mut PaintCx, r: Rect, label: &str, on: bool) {
     } else {
         cx.canvas.stroke_round_rect(r, r.h / 2, 1, t.outline);
     }
+    let px = cx.fit_size(FontId::Sans, TextRole::Label, t.size_small, label, r.w - 12);
     cx.text(
         FontId::Sans,
-        t.size_small,
+        px,
         r,
         Align::Center,
         if on { t.on_picked() } else { t.text_dim },
@@ -1300,35 +1306,28 @@ fn paint_row(cx: &mut PaintCx, rr: Rect, row: &Row, selected: bool) {
     } else {
         rest
     };
+    let detail_px = t.sized(TextRole::Annotation, t.size_small);
     let dw = if row.detail.is_empty() {
         0
     } else {
-        cx.measure(FontId::Sans, t.size_small, &row.detail)
+        cx.measure(FontId::Sans, detail_px, &row.detail)
             .min(rest.w / 2)
             + 16
     };
     let (detail, name) = rest.take_right(dw);
     let name = name.inset_xy(10, 0);
-    let fitted = cx
-        .fonts
-        .face(if selected { FontId::Bold } else { FontId::Sans })
-        .fit(t.size_body, &row.name, name.w);
-    cx.text(
-        if selected { FontId::Bold } else { FontId::Sans },
-        t.size_body,
-        name,
-        Align::Left,
-        t.text,
-        &fitted,
-    );
+    let face = if selected { FontId::Bold } else { FontId::Sans };
+    let name_px = cx.fit_size(face, TextRole::Name, t.size_body, &row.name, name.w);
+    let fitted = cx.fonts.face(face).fit(name_px, &row.name, name.w);
+    cx.text(face, name_px, name, Align::Left, t.text, &fitted);
     if dw > 0 {
         let fitted = cx
             .fonts
             .face(FontId::Sans)
-            .fit(t.size_small, &row.detail, detail.w);
+            .fit(detail_px, &row.detail, detail.w);
         cx.text(
             FontId::Sans,
-            t.size_small,
+            detail_px,
             detail,
             Align::Right,
             t.text_dim,
@@ -1601,21 +1600,21 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         cx.canvas.fill_round_rect(b, t.round(10), t.raised);
         cx.text(
             FontId::Bold,
-            t.size_title,
+            t.sized(TextRole::Title, t.size_title),
             b,
             Align::Center,
             t.text,
             "\u{2039}",
         );
     }
-    cx.text(
+    let path_px = cx.fit_size(
         FontId::Bold,
+        TextRole::Title,
         t.size_title,
-        g.path,
-        Align::Left,
-        t.text,
         &s.path,
+        g.path.w,
     );
+    cx.text(FontId::Bold, path_px, g.path, Align::Left, t.text, &s.path);
     for (b, br) in &g.list_buttons {
         button(cx, *br, b.label(), false, matches!(b, Button::EmptyTrash));
     }
@@ -1637,7 +1636,7 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         };
         cx.text(
             FontId::Sans,
-            t.size_body,
+            t.sized(TextRole::Body, t.size_body),
             g.rows,
             Align::Center,
             t.text_faint,
@@ -1664,23 +1663,24 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
     chip(cx, g.sort, s.sort.label(), s.sort == Sort::Newest);
     let clip = s.clipboard.as_deref().unwrap_or("");
     let mut status_at = g.status.inset_xy(4, 0);
+    let note_px = t.sized(TextRole::Annotation, t.size_small);
     if !clip.is_empty() {
         cx.text(
             FontId::Sans,
-            t.size_small,
+            note_px,
             g.status.inset_xy(4, 0),
             Align::Right,
             t.text_dim,
             clip,
         );
         // The status line stops short of what was copied, never over it.
-        let w = cx.measure(FontId::Sans, t.size_small, clip) + 24;
+        let w = cx.measure(FontId::Sans, note_px, clip) + 24;
         status_at = status_at.take_left((status_at.w - w).max(0)).0;
     }
     if let Some((msg, bad)) = &s.status {
         cx.text(
             FontId::Sans,
-            t.size_small,
+            note_px,
             status_at,
             Align::Left,
             if *bad { t.bad } else { t.text_dim },
@@ -1689,18 +1689,18 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
     }
     // Detail.
     let head = if s.busy { "working…" } else { "" };
-    draw::card(cx, g.detail, "Selected", head);
+    draw::card_sized(cx, g.detail, "Selected", head);
     let d = &s.detail;
     let mut body = g.detail_body;
     let (title, rest) = body.take_top(38);
-    cx.text(
+    let title_px = cx.fit_size(
         FontId::Bold,
+        TextRole::Title,
         t.size_title,
-        title,
-        Align::Left,
-        t.text,
         &d.title,
+        title.w,
     );
+    cx.text(FontId::Bold, title_px, title, Align::Left, t.text, &d.title);
     let (kind, rest) = rest.take_top(28);
     // With the pad map, the facts go on the kind's line, as one. Where it
     // is and the SD card's "Read only" line are left out: the path above
@@ -1716,14 +1716,15 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
             .collect::<Vec<_>>()
             .join(" · ")
     });
-    cx.text(
-        FontId::Sans,
-        t.size_small,
-        kind,
-        Align::Left,
-        t.text_dim,
-        summary.as_deref().unwrap_or(&d.kind),
-    );
+    let mut line = summary.as_deref().unwrap_or(&d.kind);
+    // At a bigger Text size the facts that don't fit are left off the end.
+    while t.text_size.bigger() && cx.measure(FontId::Sans, note_px, line) > kind.w {
+        match line.rsplit_once(" \u{b7} ") {
+            Some((head, _)) => line = head,
+            None => break,
+        }
+    }
+    cx.text(FontId::Sans, note_px, kind, Align::Left, t.text_dim, line);
     body = rest;
     if let Some(o) = &d.overview {
         let (wave, rest) = body.take_top(130.min(body.h));
@@ -1739,15 +1740,9 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         }
         let (line, rest) = body.take_top(32);
         let (l, v) = line.take_left(110);
-        cx.text(
-            FontId::Sans,
-            t.size_small,
-            l,
-            Align::Left,
-            t.text_dim,
-            label,
-        );
-        cx.text(FontId::Sans, t.size_body, v, Align::Left, t.text, value);
+        cx.text(FontId::Sans, note_px, l, Align::Left, t.text_dim, label);
+        let px = cx.fit_size(FontId::Sans, TextRole::Value, t.size_body, value, v.w);
+        cx.text(FontId::Sans, px, v, Align::Left, t.text, value);
         body = rest;
     }
     for (b, br) in &g.detail_buttons {
@@ -1765,7 +1760,7 @@ fn paint_map(cx: &mut PaintCx, m: &MapGeo, map: &crate::state::MapShown) {
     let t = cx.theme.clone();
     cx.text(
         FontId::Sans,
-        t.size_small,
+        t.sized(TextRole::Annotation, t.size_small),
         m.head,
         Align::Left,
         t.text_dim,
@@ -1795,9 +1790,10 @@ fn paint_map(cx: &mut PaintCx, m: &MapGeo, map: &crate::state::MapShown) {
         }
         let inner = r.inset_xy(10, 6);
         let (top, bottom) = inner.take_top(inner.h / 2);
+        let px = t.sized(TextRole::Annotation, t.size_small);
         cx.text(
             FontId::Sans,
-            t.size_small,
+            px,
             top,
             Align::Left,
             if cell.picked { t.accent } else { t.text_dim },
@@ -1808,7 +1804,8 @@ fn paint_map(cx: &mut PaintCx, m: &MapGeo, map: &crate::state::MapShown) {
             (None, true) => ("empty · picked".to_string(), t.accent),
             (None, false) => ("empty".to_string(), t.text_faint),
         };
-        cx.text(FontId::Sans, t.size_small, bottom, Align::Left, ink, &name);
+        let name = cx.fonts.face(FontId::Sans).fit(px, &name, bottom.w);
+        cx.text(FontId::Sans, px, bottom, Align::Left, ink, &name);
     }
 }
 

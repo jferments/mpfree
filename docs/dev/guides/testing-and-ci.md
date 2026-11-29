@@ -393,7 +393,10 @@ when an effect's mode switch moved the controls a Q-Link had learned.
   but the marks a fixed space holds; and the Perform mixer at Standard
   (`mixer-perform-standard`): names, levels, MUTE and SOLO at 20; and the
   Perform clip grid (`clips-perform-standard`): names at 20, a clip's
-  lines at 16, the position at 28.
+  lines at 16, the position at 28; the number pad
+  (`numpad-tempo-standard`): its title at 24, its words at 20; and the
+  browser (`browser-standard`, `browser-samples-standard`): names at
+  20, titles at 24, nothing under 16.
 - **Audio-thread code doesn't allocate or block.** Each engine proves this
   with a counting allocator (`tests/no_alloc.rs`), CI runs
   `mpfree-bench --check-allocs` over the profiled engines, and
