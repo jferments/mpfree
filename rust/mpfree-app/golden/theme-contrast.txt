@@ -670,8 +670,8 @@ spaceship mixer-io-cv-moving 18 # before the theme refactor (phase 0 baseline)
 spaceship mixer-io-learn 17 # before the theme refactor (phase 0 baseline)
 spaceship mixer-io-learn-clips 27 # before the theme refactor (phase 0 baseline)
 spaceship mixer-io-learn-looper 29 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn-play 31 # before the theme refactor (phase 0 baseline)
-spaceship mixer-io-learn-show 29 # as mixer-io-learn-play: the Learn section's faint runs (live shows B1)
+spaceship mixer-io-learn-play 32 # before the theme refactor (phase 0 baseline); touch A9: the Learn section's faint help at the 14 px floor takes a line more
+spaceship mixer-io-learn-show 30 # as mixer-io-learn-play: the Learn section's faint runs (live shows B1); touch A9: its help a line more at 14 px
 spaceship mixer-io-monitor 40 # before the theme refactor (phase 0 baseline)
 spaceship mixer-io-port 28 # before the theme refactor (phase 0 baseline)
 spaceship mixer-io-routing 30 # before the theme refactor (phase 0 baseline)

@@ -26,6 +26,7 @@ use mpfree_midi::monitor::{Dir, Monitor, To};
 use mpfree_midi::port::PortKind;
 use mpfree_midi::setup::TempoSource;
 use mpfree_midi::PortId;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{Align, Color, FontId, PaintCx, Rect};
 
 use crate::monitor::{port_text, went_ink, went_to};
@@ -400,7 +401,7 @@ fn paint_keys(cx: &mut PaintCx, d: &NowData, r: Rect) {
         if vel > 0 {
             cx.text(
                 FontId::Bold,
-                t.size_small * 0.8,
+                SIZE_FLOOR,
                 foot,
                 Align::Center,
                 t.ink_on(t.good),
@@ -409,7 +410,7 @@ fn paint_keys(cx: &mut PaintCx, d: &NowData, r: Rect) {
         } else if note % 12 == 0 {
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.75,
+                SIZE_FLOOR,
                 foot.inset_xy(2, 0),
                 Align::Left,
                 t.readable(t.text_faint, white),
@@ -567,7 +568,7 @@ fn paint_controls(cx: &mut PaintCx, d: &NowData, r: Rect) {
     }
     cx.text(
         FontId::Sans,
-        t.size_small * 0.9,
+        SIZE_FLOOR,
         Rect::new(body.x, body.bottom() - 20, body.w, 20),
         Align::Left,
         t.text_faint,
@@ -667,7 +668,7 @@ fn paint_clock(cx: &mut PaintCx, d: &NowData, r: Rect) {
     }
     cx.text(
         FontId::Sans,
-        t.size_small * 0.85,
+        SIZE_FLOOR,
         Rect::new(body.x, bars.bottom() + 6, body.w, 20),
         Align::Left,
         t.text_faint,
@@ -764,7 +765,7 @@ fn paint_still(cx: &mut PaintCx, d: &NowData, r: Rect, button: Rect) {
         let stuck = s.held_s >= STUCK_S;
         cx.text(
             FontId::Sans,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(body.x, y + 20, body.w, 20),
             Align::Left,
             if stuck {
@@ -792,7 +793,7 @@ fn paint_still(cx: &mut PaintCx, d: &NowData, r: Rect, button: Rect) {
     );
     cx.text(
         FontId::Sans,
-        t.size_small * 0.85,
+        SIZE_FLOOR,
         Rect::new(body.x, button.bottom() + 2, body.w, 20),
         Align::Left,
         t.text_faint,

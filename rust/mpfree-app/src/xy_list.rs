@@ -16,6 +16,7 @@
 //! The one playing is lit in the accent. Two faint lines under them; more
 //! than fit scroll with a drag.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::RefCell;
 
 use mpfree_ui::{Align, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
@@ -173,7 +174,7 @@ impl Widget for XyList {
         );
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(
                 inner.x + tw + 24,
                 inner.y,
@@ -203,9 +204,16 @@ impl Widget for XyList {
         ] {
             let y = body.y + self.group_y(yours) - self.scroll;
             let lr = Rect::new(body.x + 4, y, body.w, GROUP_H);
-            let w = cx.text(FontId::Bold, 12.0, lr, Align::Left, t.text_dim, &label);
+            let w = cx.text(
+                FontId::Bold,
+                SIZE_FLOOR,
+                lr,
+                Align::Left,
+                t.text_dim,
+                &label,
+            );
             let nr = Rect::new(lr.x + w + 10, y, body.w, GROUP_H);
-            cx.text(FontId::Sans, 12.0, nr, Align::Left, t.text_dim, note);
+            cx.text(FontId::Sans, SIZE_FLOOR, nr, Align::Left, t.text_dim, note);
         }
         let mut hits = self.hits.borrow_mut();
         hits.clear();
@@ -246,14 +254,14 @@ impl Widget for XyList {
             let text = tr.inset_xy(14, 6);
             let (top, bottom) = text.take_top(text.h / 2 + 2);
             cx.text(FontId::Bold, 15.0, top, Align::Left, ink, name);
-            cx.text(FontId::Sans, 12.0, bottom, Align::Left, dim, detail);
+            cx.text(FontId::Sans, SIZE_FLOOR, bottom, Align::Left, dim, detail);
         }
         cx.canvas.set_clip(clip);
         let foot = Rect::new(inner.x + 4, body.bottom() + 4, inner.w, FOOT_H - 8);
         let (l1, l2) = foot.take_top(foot.h / 2);
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             l1,
             Align::Left,
             t.text_dim,
@@ -261,7 +269,7 @@ impl Widget for XyList {
         );
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             l2,
             Align::Left,
             t.text_dim,

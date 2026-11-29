@@ -30,6 +30,7 @@ use crate::looper_deck::{LoopDeck, DECK};
 use crate::looping::{Edge, LoopWave, MoveAct, MoveStep, Side, SongButton, POINT_BARS};
 use mpfree_looper::{LayerCommand, Snap};
 use mpfree_ui::draw::speaker_on;
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::{
     Align, Color, EventKind, FontId, PaintCx, Rect, Shape, Target, Theme, Touch, Ui, Widget,
 };
@@ -427,7 +428,7 @@ pub(crate) fn paint_card(cx: &mut PaintCx, d: &LayerDrag) {
     );
     cx.text(
         FontId::Sans,
-        12.0,
+        SIZE_FLOOR,
         Rect::new(line.x + 18 + nw + 10, line.y, line.w - nw - 28, line.h),
         Align::Left,
         t.text_faint,
@@ -440,7 +441,7 @@ pub(crate) fn paint_card(cx: &mut PaintCx, d: &LayerDrag) {
     };
     cx.text(
         FontId::Bold,
-        12.5,
+        SIZE_FLOOR,
         Rect::new(line.x, line.bottom() + 2, line.w, 18),
         Align::Left,
         ink,
@@ -1389,7 +1390,7 @@ impl LoopEditor {
         if let Some(first) = rects.get(fixed) {
             cx.text(
                 FontId::Bold,
-                11.5,
+                SIZE_FLOOR,
                 Rect::new(first.x, first.y - 22, lanes.w - 48, 14),
                 Align::Left,
                 t.text_dim,
@@ -1428,7 +1429,7 @@ impl LoopEditor {
             );
             cx.text(
                 FontId::Sans,
-                13.0,
+                SIZE_FLOOR,
                 Rect::new(b.x + 10, b.y + b.h / 2 + 4, b.w - 20, 18),
                 Align::Center,
                 dim,
@@ -1503,7 +1504,8 @@ impl LoopEditor {
                     "Feedback".to_string(),
                     true,
                 ));
-                let xo = x + 84;
+                // Clear of FEEDBACK's label at the size floor.
+                let xo = x + 94;
                 for (i, l) in OVERDUB_CHOICES.iter().enumerate() {
                     out.push((
                         Ctl::Overdubs(i as u8),
@@ -2040,7 +2042,7 @@ fn group_label(cx: &mut PaintCx, x: i32, y: i32, s: &str) {
     let t = cx.theme.clone();
     cx.text(
         FontId::Bold,
-        11.5,
+        SIZE_FLOOR,
         Rect::new(x, y, 160, 14),
         Align::Left,
         t.text_dim,
@@ -2054,10 +2056,10 @@ fn group_label(cx: &mut PaintCx, x: i32, y: i32, s: &str) {
 /// apart they are.
 fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
     let t = cx.theme.clone();
-    let tw = cx.measure(FontId::Bold, 13.0, &pane.title);
+    let tw = cx.measure(FontId::Bold, SIZE_FLOOR, &pane.title);
     cx.text(
         FontId::Bold,
-        13.0,
+        SIZE_FLOOR,
         Rect::new(title.x, title.y, tw + 2, title.h),
         Align::Left,
         t.text,
@@ -2067,7 +2069,7 @@ fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
     let note_x = title.x + NUDGE_X + 88 + 12;
     cx.text(
         FontId::Sans,
-        13.0,
+        SIZE_FLOOR,
         Rect::new(note_x, title.y, title.right() - note_x, title.h),
         Align::Right,
         if pane.found.is_some() {
@@ -2107,7 +2109,7 @@ fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
     let xy = at(pane.you.0);
     let you_ink = t.text.mix(t.text_dim, 0.4);
     fn label(cx: &mut PaintCx, x: i32, y: i32, left: bool, ink: Color, s: &str) {
-        let w = cx.measure(FontId::Bold, 12.0, s);
+        let w = cx.measure(FontId::Bold, SIZE_FLOOR, s);
         let x = if left { x - 6 - w } else { x + 6 };
         // On a backing, to read over the peaks.
         let back = cx.theme.bg.with_alpha(170);
@@ -2115,7 +2117,7 @@ fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
             .fill_round_rect(Rect::new(x - 3, y - 1, w + 6, 16), 4, back);
         cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(x, y, w + 2, 14),
             Align::Left,
             ink,
@@ -2132,7 +2134,7 @@ fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
         // Each label on the side away from the other line.
         label(cx, xf, win.y + 6, xf < xy, t.accent, name);
         if !gap.is_empty() {
-            let gw = cx.measure(FontId::Bold, 12.0, gap);
+            let gw = cx.measure(FontId::Bold, SIZE_FLOOR, gap);
             let back = t.bg.with_alpha(170);
             cx.canvas.fill_round_rect(
                 Rect::new((l + r - gw) / 2 - 3, win.bottom() - 25, gw + 6, 16),
@@ -2141,7 +2143,7 @@ fn point_pane(cx: &mut PaintCx, pane: &PointPane, title: Rect, win: Rect) {
             );
             cx.text(
                 FontId::Bold,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new((l + r - gw) / 2, win.bottom() - 24, gw + 2, 14),
                 Align::Left,
                 lit_ink,
@@ -2208,7 +2210,7 @@ fn knob(cx: &mut PaintCx, centre: (i32, i32), d: i32, v: f32, lit: Color, value:
     s.draw(cx.canvas, t.text);
     cx.text(
         FontId::Bold,
-        12.5,
+        SIZE_FLOOR,
         Rect::new(centre.0 - d / 2, centre.1 - 9, d, 18),
         Align::Center,
         t.text,
@@ -2387,10 +2389,10 @@ impl LoopEditor {
         let pp = LoopEditor::point_parts(a, look);
         cx.canvas.fill_round_rect(a, 10, t.surface);
         cx.canvas.stroke_round_rect(a, 10, 1, t.outline);
-        let lw = cx.measure(FontId::Bold, 11.5, "LOOP POINT");
+        let lw = cx.measure(FontId::Bold, SIZE_FLOOR, "LOOP POINT");
         cx.text(
             FontId::Bold,
-            11.5,
+            SIZE_FLOOR,
             Rect::new(pp.head.x, pp.head.y, lw + 2, pp.head.h),
             Align::Left,
             t.text_dim,
@@ -2411,7 +2413,7 @@ impl LoopEditor {
         );
         cx.text(
             FontId::Bold,
-            11.5,
+            SIZE_FLOOR,
             pp.step_label,
             Align::Right,
             t.text_dim,
@@ -2440,7 +2442,7 @@ impl LoopEditor {
         }
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             pp.line,
             Align::Left,
             t.text_dim,
@@ -2457,7 +2459,7 @@ impl LoopEditor {
         cx.canvas.fill_rect(pp.rule, t.outline);
         cx.text(
             FontId::Bold,
-            11.5,
+            SIZE_FLOOR,
             pp.read_label,
             Align::Left,
             t.text_dim,
@@ -2483,7 +2485,7 @@ impl LoopEditor {
             let x = r.x + (b as f32 / bars as f32 * r.w as f32) as i32;
             cx.text(
                 FontId::Bold,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(x + 7, r.y, 40, r.h),
                 Align::Left,
                 t.text_faint,
@@ -2497,7 +2499,7 @@ impl LoopEditor {
                 if n < 0 { "←" } else { "→" },
                 n.abs()
             );
-            cx.text(FontId::Bold, 12.5, r, Align::Center, t.accent, &label);
+            cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Center, t.accent, &label);
         }
         if let Some(ticks) = self.trim_ticks.filter(|&t| t > 0) {
             let (from, to) = self.trimming.map_or((0, ticks), |t| (t.2, t.3));
@@ -2527,7 +2529,7 @@ impl LoopEditor {
                         .to_string()
                 };
                 let label = format!("keep {} of {} beats", beats(to - from), beats(ticks));
-                cx.text(FontId::Bold, 12.5, r, Align::Center, t.text, &label);
+                cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Center, t.text, &label);
             }
         }
     }
@@ -2573,7 +2575,7 @@ impl LoopEditor {
         );
         cx.text(
             FontId::Sans,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(p.head.x + 14, top + 26, p.listen.x - p.head.x - 18, 18),
             Align::Left,
             if l.recording { t.warn } else { t.text_dim },
@@ -2708,13 +2710,13 @@ impl LoopEditor {
             let lanes = p.lanes;
             let wx = lanes.x + LANE_HEAD + 18;
             let r = Rect::new(wx, lanes.bottom() - 16, 260, 16);
-            let w = cx.measure(FontId::Bold, 12.0, &label);
+            let w = cx.measure(FontId::Bold, SIZE_FLOOR, &label);
             cx.canvas.fill_round_rect(
                 Rect::new(r.x - 6, r.y - 1, w + 12, r.h + 2),
                 t.round(6),
                 t.bg.with_alpha(220),
             );
-            cx.text(FontId::Bold, 12.0, r, Align::Left, t.text, &label);
+            cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Left, t.text, &label);
         }
     }
 
@@ -2774,7 +2776,7 @@ impl LoopEditor {
         let inner = lanes.inset_xy(14, 10);
         cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(inner.x, inner.y, inner.w, 16),
             Align::Left,
             t.text_dim,
@@ -2797,7 +2799,7 @@ impl LoopEditor {
             cx.canvas.fill_rect(Rect::new(x, w.y, 1, w.h), t.outline);
             cx.text(
                 FontId::Bold,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(x + 5, w.y + 2, 40, 14),
                 Align::Left,
                 t.text_dim,
@@ -2841,7 +2843,7 @@ impl LoopEditor {
             .fill_rect(Rect::new(w.right() - 2, w.y, 2, w.h), t.text);
         cx.text(
             FontId::Bold,
-            12.0,
+            SIZE_FLOOR,
             Rect::new(w.right() - 40, inner.y, 36, 16),
             Align::Right,
             t.text,
@@ -2851,7 +2853,7 @@ impl LoopEditor {
         cx.text(FontId::Bold, 15.0, says, Align::Center, t.text, &e.says);
         if let Some(waits) = &e.waits {
             let r = Rect::new(inner.x, inner.bottom() - 16, inner.w, 16);
-            cx.text(FontId::Bold, 13.0, r, Align::Right, t.bad, waits);
+            cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Right, t.bad, waits);
         }
     }
 
@@ -2886,7 +2888,7 @@ impl LoopEditor {
             };
             cx.text(
                 FontId::Sans,
-                12.0,
+                SIZE_FLOOR,
                 Rect::new(sr.right() - 100, sr.y, 86, sr.h),
                 Align::Right,
                 if now { t.text_dim } else { t.text_faint },
@@ -2899,7 +2901,7 @@ impl LoopEditor {
             let more = format!("steps {} to {} of {}", first + 1, last, h.rows.len());
             cx.text(
                 FontId::Sans,
-                11.5,
+                SIZE_FLOOR,
                 Rect::new(rows.x, rows.bottom() - 2, rows.w, 14),
                 Align::Right,
                 t.text_faint,
@@ -2934,7 +2936,7 @@ impl LoopEditor {
             };
             cx.text(
                 FontId::Sans,
-                13.0,
+                SIZE_FLOOR,
                 Rect::new(b.x + 10, b.y + b.h / 2 + 4, b.w - 20, 18),
                 Align::Center,
                 t.text_dim,
@@ -3051,7 +3053,14 @@ impl LoopEditor {
                         }
                     }
                     if chips.is_empty() {
-                        cx.text(FontId::Sans, 12.0, hi, Align::Center, t.text_faint, "–");
+                        cx.text(
+                            FontId::Sans,
+                            SIZE_FLOOR,
+                            hi,
+                            Align::Center,
+                            t.text_faint,
+                            "–",
+                        );
                     }
                     if self.history.is_some() {
                         cx.canvas.stroke_round_rect(hi, t.round(8), 2, t.accent);

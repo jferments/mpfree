@@ -60,6 +60,10 @@
 //!                      they answer a finger and what they declare about
 //!                      touch, new NAME.touch.tsv files in DIR (for the touch
 //!                      audit, tests/touch_audit.rs)
+//!   --text-sizes DIR   host only: writes every line of text each sample page
+//!                      draws, its face, size and place, new NAME.text.tsv
+//!                      files in DIR (for the text size check,
+//!                      tests/text_sizes.rs)
 //!
 //! `--sound-cores shared|core3|two|three` (play and app) picks where the
 //! sound runs for this run, in place of Prefs' saved "Sound cores" (shared
@@ -288,6 +292,9 @@ struct Options {
     /// `--touch-targets DIR`: every sample page's controls as the touch
     /// audit reads them ([`touch_targets`]).
     touch_targets: Option<PathBuf>,
+    /// `--text-sizes DIR`: every line of text each sample page draws
+    /// ([`text_sizes`]).
+    text_sizes: Option<PathBuf>,
     font: Option<PathBuf>,
     bold_font: Option<PathBuf>,
     mono_font: Option<PathBuf>,
@@ -360,6 +367,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         check_theme: None,
         contact_sheet: None,
         touch_targets: None,
+        text_sizes: None,
         font: None,
         bold_font: None,
         mono_font: None,
@@ -411,6 +419,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--check-theme" => o.check_theme = Some(PathBuf::from(value()?)),
             "--contact-sheet" => o.contact_sheet = Some(PathBuf::from(value()?)),
             "--touch-targets" => o.touch_targets = Some(PathBuf::from(value()?)),
+            "--text-sizes" => o.text_sizes = Some(PathBuf::from(value()?)),
             "--font" => o.font = Some(PathBuf::from(value()?)),
             "--bold-font" => o.bold_font = Some(PathBuf::from(value()?)),
             "--mono-font" => o.mono_font = Some(PathBuf::from(value()?)),
@@ -437,6 +446,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         && o.check_theme.is_none()
         && o.contact_sheet.is_none()
         && o.touch_targets.is_none()
+        && o.text_sizes.is_none()
         && o.command.is_empty()
     {
         return Err(
@@ -17907,6 +17917,63 @@ fn touch_targets(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// Every line of text each sample page draws, as the text size check reads
+/// them (tests/text_sizes.rs, the touch design's 14 px floor), one new
+/// NAME.text.tsv file per page in DIR: a `# page NAME W H` line, a header,
+/// then one line per line of text in drawing order: its face and size,
+/// where it landed (its capitals' top to its baseline, cut by the clip),
+/// the drawing code that asked for it (file:line) and the text as shown. No devices are opened; it writes only new files.
+fn text_sizes(o: &Options) -> Result<(), String> {
+    let dir = o.text_sizes.as_ref().unwrap();
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let fonts = || {
+        Fonts::with_files(
+            o.font.as_deref(),
+            o.bold_font.as_deref(),
+            o.mono_font.as_deref(),
+        )
+    };
+    fonts()?;
+    let theme = load_theme(o)?;
+    let clean = |s: &str| s.replace(['\t', '\n'], " ");
+    let mut pages = 0;
+    for (name, mut p) in gui::sample_screens(|| fonts().unwrap_or_else(|_| Fonts::embedded())) {
+        p.ui.set_theme(theme.clone());
+        let (w, h) = p.ui.size();
+        let mut canvas = SoftCanvas::new(w, h);
+        p.ui.fonts.log_text(true);
+        p.ui.paint(&mut canvas);
+        let lines = p.ui.fonts.take_text();
+        p.ui.fonts.log_text(false);
+        let mut text = format!("# page {name} {w} {h}\nface\tpx\tx\ty\tw\th\tat\ttext\n");
+        for d in lines {
+            let r = d.rect;
+            text.push_str(&format!(
+                "{:?}\t{}\t{}\t{}\t{}\t{}\t{}:{}\t{}\n",
+                d.font,
+                d.px,
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                d.at.file(),
+                d.at.line(),
+                clean(&d.text),
+            ));
+        }
+        let path = dir.join(format!("{name}.text.tsv"));
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        pages += 1;
+    }
+    println!("text sizes written: {pages} pages in {}", dir.display());
+    Ok(())
+}
+
 /// The runs of text under 3:1 on page `p` drawn in theme `t` (the
 /// contrast check's measure, `mpfree_ui::lint`).
 fn unreadable_runs(p: &mut gui::Player, t: &Theme) -> Result<Vec<mpfree_ui::lint::Run>, String> {
@@ -18201,6 +18268,9 @@ fn main() {
         }
         if o.touch_targets.is_some() {
             return gui::on_screens_stack(|| touch_targets(&o));
+        }
+        if o.text_sizes.is_some() {
+            return gui::on_screens_stack(|| text_sizes(&o));
         }
         match o.command.as_str() {
             "inventory" => inventory(&o),

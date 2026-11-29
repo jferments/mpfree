@@ -27,6 +27,7 @@
 //! themselves and hand it their touches. A touch on them outside the card
 //! closes it.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::widgets::OptionRow;
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Role, Target, Touch};
 
@@ -302,7 +303,7 @@ impl SceneCard {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             pencil,
             Align::Right,
             t.text_dim,
@@ -351,7 +352,7 @@ impl SceneCard {
         // for.
         cx.text(
             FontId::Bold,
-            t.size_small - 1.0,
+            SIZE_FLOOR,
             Rect::new(c.x + 24, c.y + CELLS_Y, c.w - 48, 18),
             Align::Left,
             t.text_dim,
@@ -389,7 +390,7 @@ impl SceneCard {
             let (top, bottom) = text.take_top(text.h / 2);
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 top,
                 Align::Left,
                 t.readable(tr.color, fill),
@@ -400,7 +401,7 @@ impl SceneCard {
                 CardCell::Stop => ("Stop", t.text, FontId::Bold),
                 CardCell::Keep => ("Keep", t.readable(t.good, fill), FontId::Bold),
             };
-            cx.text(font, t.size_small - 1.0, bottom, Align::Left, ink, word);
+            cx.text(font, SIZE_FLOOR, bottom, Align::Left, ink, word);
         }
         // The foot.
         for (k, (_, word)) in FOOT.iter().enumerate() {

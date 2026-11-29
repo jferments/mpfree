@@ -41,6 +41,7 @@
 //! - The pads' squares under an output say whether the armed track plays
 //!   its kit on that port (drum pads out, by the gear's profile).
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -1675,7 +1676,7 @@ fn paint_square(cx: &mut PaintCx, r: Rect, sq: &Square, inward: bool, picked: bo
         cx.canvas.fill_round_rect(b, 8, t.accent2);
         cx.text(
             FontId::Bold,
-            t.size_small * 0.75,
+            SIZE_FLOOR,
             b,
             Align::Center,
             t.ink_on(t.accent2),
@@ -1696,14 +1697,7 @@ fn paint_square(cx: &mut PaintCx, r: Rect, sq: &Square, inward: bool, picked: bo
     let (a, b) = inner.take_top(inner.h / 2);
     cx.text(FontId::Sans, t.size_small, a, Align::Left, ink, &sq.text);
     let sub_ink = if sq.waits { t.warn } else { t.text_dim };
-    cx.text(
-        FontId::Sans,
-        t.size_small * 0.85,
-        b,
-        Align::Left,
-        sub_ink,
-        &sq.sub,
-    );
+    cx.text(FontId::Sans, SIZE_FLOOR, b, Align::Left, sub_ink, &sq.sub);
 }
 
 fn button(cx: &mut PaintCx, r: Rect, text: &str, lit: bool) {
@@ -2083,7 +2077,7 @@ impl Routing {
             let help = Rect::new(tl.row.x, k[0].bottom() + 6, tl.row.w, LINE_H);
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.9,
+                SIZE_FLOOR,
                 help,
                 Align::Left,
                 t.text_faint,
@@ -2130,7 +2124,7 @@ impl Routing {
                 let words = Rect::new(r.x + 10, r.y + 44, r.w - 20, r.h - 50);
                 wrap(
                     cx,
-                    t.size_small * 0.85,
+                    SIZE_FLOOR,
                     words,
                     Align::Center,
                     t.text_dim,
@@ -2157,7 +2151,7 @@ impl Routing {
         );
         let now = m.monitor.now(self.now.as_secs_f64());
         let said = last_through(m, w, port, blocks);
-        let px = t.size_small * 0.9;
+        let px = SIZE_FLOOR;
         let Some(said) = said else {
             cx.text(
                 FontId::Sans,
@@ -2229,11 +2223,13 @@ fn paint_tile(cx: &mut PaintCx, r: Rect, b: &Block, picked: bool) {
     if picked {
         cx.canvas.stroke_round_rect(r, t.round(10), 2, t.accent);
     }
-    let inner = Rect::new(r.x + 12, r.y + 8, r.w - 24, r.h - 16);
+    // 8 px in from the sides: two kinds' words ("drops pressure,") fit
+    // a line at the size floor in the narrowest tile.
+    let inner = Rect::new(r.x + 8, r.y + 8, r.w - 16, r.h - 16);
     let name = b.kind().name().to_uppercase();
     cx.text(
         FontId::Bold,
-        t.size_small * 0.85,
+        SIZE_FLOOR,
         Rect::new(inner.x, inner.y, inner.w - 20, 18),
         Align::Left,
         t.text_dim,
@@ -2275,14 +2271,14 @@ fn paint_tile(cx: &mut PaintCx, r: Rect, b: &Block, picked: bool) {
         Block::Velocity { fixed: None, .. } => value,
         _ => under,
     };
-    wrap(cx, t.size_small * 0.85, u, Align::Left, t.text_dim, &under);
+    wrap(cx, SIZE_FLOOR, u, Align::Left, t.text_dim, &under);
 }
 
 /// `text` on one line in `r`, as large as fits.
 fn fit(cx: &mut PaintCx, r: Rect, text: &str, ink: Color) {
     let t = cx.theme.clone();
     let mut px = t.size_body * 1.1;
-    while px > t.size_small * 0.8 && cx.measure(FontId::Bold, px, text) > r.w {
+    while px > SIZE_FLOOR && cx.measure(FontId::Bold, px, text) > r.w {
         px -= 1.0;
     }
     cx.text(FontId::Bold, px, r, Align::Left, ink, text);
@@ -2534,7 +2530,7 @@ impl IoSection for Routing {
             .fill_round_rect(Rect::new(a.x, a.y + 6, 3, a.h - 12), 1, t.good);
         cx.text(
             FontId::Sans,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(a.x + 8, a.y, a.w - 8, a.h),
             Align::Left,
             t.text_dim,
@@ -2544,7 +2540,7 @@ impl IoSection for Routing {
             .fill_round_rect(Rect::new(b.x, b.y + 6, 3, b.h - 12), 1, t.accent);
         cx.text(
             FontId::Sans,
-            t.size_small * 0.9,
+            SIZE_FLOOR,
             Rect::new(b.x + 8, b.y, b.w - 8, b.h),
             Align::Left,
             t.text_dim,
@@ -2567,14 +2563,7 @@ impl IoSection for Routing {
                 if plugged { t.text } else { t.text_faint },
                 &name,
             );
-            cx.text(
-                FontId::Sans,
-                t.size_small * 0.85,
-                b,
-                Align::Left,
-                t.text_dim,
-                &sub,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, b, Align::Left, t.text_dim, &sub);
         }
         let shown = Self::rows_shown(l.body);
         let top = self.top_for(g.rows.len(), shown);
@@ -2592,14 +2581,7 @@ impl IoSection for Routing {
                 if faint { t.text_faint } else { t.text },
                 &name,
             );
-            cx.text(
-                FontId::Sans,
-                t.size_small * 0.85,
-                b,
-                Align::Left,
-                t.text_dim,
-                &sub,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, b, Align::Left, t.text_dim, &sub);
             for (col, d) in g.cols.iter().enumerate() {
                 if let Some(sr) = self.square_rect(&l, top, row, col) {
                     let sq = square(&m, s, d);
@@ -2611,7 +2593,7 @@ impl IoSection for Routing {
             let more = Rect::new(l.grid.x + 10, l.grid.bottom() - 18, NAME_W, 16);
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.85,
+                SIZE_FLOOR,
                 more,
                 Align::Left,
                 t.text_faint,
@@ -2627,7 +2609,7 @@ impl IoSection for Routing {
             let more = Rect::new(l.grid.right() - 300, l.grid.bottom() - 18, 290, 16);
             cx.text(
                 FontId::Sans,
-                t.size_small * 0.85,
+                SIZE_FLOOR,
                 more,
                 Align::Right,
                 t.text_faint,
@@ -3278,10 +3260,9 @@ mod tests {
     #[test]
     fn a_tiles_words_fit_it() {
         let mut fonts = mpfree_ui::Fonts::embedded();
-        let theme = mpfree_ui::Theme::default();
         let l = layout(AREA, 6);
         let tl = tiles(&l);
-        let inner = tl.w - 24;
+        let inner = tl.w - 16;
         let mut all: Vec<Block> = vec![
             Block::Filter(mpfree_midi::blocks::Kinds::NONE.with(MsgKind::Program, true)),
             Block::Filter(
@@ -3294,6 +3275,12 @@ mod tests {
                     .with(MsgKind::Notes, true)
                     .with(MsgKind::Pressure, true)
                     .with(MsgKind::Bend, true),
+            ),
+            Block::Filter(
+                mpfree_midi::blocks::Kinds::NONE
+                    .with(MsgKind::Notes, true)
+                    .with(MsgKind::Bend, true)
+                    .with(MsgKind::Controls, true),
             ),
             Block::Channel(15),
             Block::Split { low: 1, high: 127 },
@@ -3316,9 +3303,15 @@ mod tests {
         all.extend(BlockKind::ALL.iter().map(|k| k.new_block()));
         for b in all {
             let (value, under) = tile_text(&b);
-            let px = theme.size_small * 0.8;
-            let vw = fonts.measure(FontId::Bold, px, &value);
-            assert!(vw <= inner, "{value:?} is {vw} wide, the tile {inner}");
+            // A velocity curve draws the curve, its words going under it
+            // (as paint_tile does).
+            let under = if let Block::Velocity { fixed: None, .. } = b {
+                value
+            } else {
+                let vw = fonts.measure(FontId::Bold, SIZE_FLOOR, &value);
+                assert!(vw <= inner, "{value:?} is {vw} wide, the tile {inner}");
+                under
+            };
             let words: Vec<&str> = under.split(' ').collect();
             let mut lines = 1;
             let mut line = String::new();
@@ -3328,9 +3321,7 @@ mod tests {
                 } else {
                     format!("{line} {w}")
                 };
-                if !line.is_empty()
-                    && fonts.measure(FontId::Sans, theme.size_small * 0.85, &longer) > inner
-                {
+                if !line.is_empty() && fonts.measure(FontId::Sans, SIZE_FLOOR, &longer) > inner {
                     lines += 1;
                     line = w.to_string();
                 } else {

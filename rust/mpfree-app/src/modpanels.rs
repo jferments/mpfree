@@ -453,7 +453,7 @@ impl ChainHost {
     }
 
     /// Opens the sidechain list over the selected effect's page (a tap on
-    /// its "SC from ..." or "Nothing picked" on the mixer's Effects look).
+    /// its "SC from ..." or "Pick a track" on the mixer's Effects look).
     pub fn list_sidechain(&mut self, h: &MixHost) {
         let Some(slot) = self.selected else {
             return;
@@ -1254,7 +1254,7 @@ impl Panels {
         app.open_chain()
     }
 
-    /// A tap on an effect's "SC from ..." or "Nothing picked" on the
+    /// A tap on an effect's "SC from ..." or "Pick a track" on the
     /// mixer's Effects look: the effect in the chain editor with its
     /// sidechain list up (layout spec 4a).
     pub fn open_sidechain(

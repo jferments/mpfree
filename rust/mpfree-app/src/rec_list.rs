@@ -9,6 +9,7 @@
 //! Pin the arm are switches under them; on the right, what moves the arm
 //! and the chip's three looks.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::RefCell;
 
 use mpfree_ui::draw;
@@ -172,7 +173,7 @@ impl RecList {
         );
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(r.x + 16 + lw + 16, r.y, r.w - lw - 120, r.h),
             Align::Left,
             t.text_dim,
@@ -210,7 +211,7 @@ impl Widget for RecList {
         );
         cx.text(
             FontId::Sans,
-            13.0,
+            SIZE_FLOOR,
             Rect::new(
                 inner.x + tw + 24,
                 inner.y,
@@ -238,7 +239,7 @@ impl Widget for RecList {
             // Two columns: a narrower pill, and the sub line only if it
             // fits under the title.
             let narrow = rr.w < 400;
-            let pill_w = if narrow { 76 } else { 92 };
+            let pill_w = if narrow { 84 } else { 92 };
             let armed = row.pill != ArmPill::Arm;
             if armed {
                 cx.canvas
@@ -270,7 +271,7 @@ impl Widget for RecList {
             let rw = if row.right.is_empty() || narrow {
                 0
             } else {
-                cx.measure(FontId::Sans, 12.0, &row.right) + 16
+                cx.measure(FontId::Sans, SIZE_FLOOR, &row.right) + 16
             };
             cx.text(
                 FontId::Bold,
@@ -282,7 +283,7 @@ impl Widget for RecList {
             );
             cx.text(
                 FontId::Sans,
-                13.0,
+                SIZE_FLOOR,
                 Rect::new(x, rr.y + 34, rr.right() - x - 12, 22),
                 Align::Left,
                 t.text_dim,
@@ -291,7 +292,7 @@ impl Widget for RecList {
             if rw > 0 {
                 cx.text(
                     FontId::Sans,
-                    12.0,
+                    SIZE_FLOOR,
                     Rect::new(rr.right() - rw, rr.y + 8, rw - 12, 22),
                     Align::Right,
                     t.text_faint,
@@ -333,7 +334,7 @@ impl Widget for RecList {
             let ink = if i < 6 { t.text } else { t.text_dim };
             cx.text(
                 FontId::Sans,
-                13.0,
+                SIZE_FLOOR,
                 Rect::new(body.x, y, body.w, 22),
                 Align::Left,
                 ink,
@@ -372,7 +373,7 @@ impl Widget for RecList {
             );
             cx.text(
                 FontId::Sans,
-                13.0,
+                SIZE_FLOOR,
                 Rect::new(cr.right() + 12, cr.y, body.right() - cr.right() - 12, ch),
                 Align::Left,
                 t.text_dim,

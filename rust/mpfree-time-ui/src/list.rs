@@ -26,6 +26,7 @@
 //! title line (4b.5): a tap opens a chooser under it, Song from the list
 //! or List from the song, and a touch anywhere else closes it.
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::Cell;
 
 use mpfree_ui::{Align, EventKind, FontId, PaintCx, Rect, Target, Touch, Widget};
@@ -418,7 +419,7 @@ impl Widget for SongListView {
         ] {
             cx.text(
                 FontId::Sans,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(c.x + x, c.y, w, c.h),
                 Align::Left,
                 t.text_faint,
@@ -523,7 +524,7 @@ impl Widget for SongListView {
                 let (words, bar) = tail.take_top(line.h / 2 + 4);
                 cx.text(
                     FontId::Bold,
-                    t.size_small - 1.0,
+                    SIZE_FLOOR,
                     words,
                     Align::Left,
                     t.good,
@@ -535,20 +536,13 @@ impl Widget for SongListView {
                 cx.canvas
                     .fill_round_rect(Rect::new(track.x, track.y, w, track.h), 2, t.good);
             } else if row.waiting {
-                cx.text(
-                    FontId::Bold,
-                    t.size_small - 1.0,
-                    tail,
-                    Align::Left,
-                    t.warn,
-                    "next",
-                );
+                cx.text(FontId::Bold, SIZE_FLOOR, tail, Align::Left, t.warn, "next");
             } else if row.changed {
                 let dot = Rect::new(tail.x, tail.y + tail.h / 2 - 4, 8, 8);
                 cx.canvas.fill_round_rect(dot, 4, t.warn);
                 cx.text(
                     FontId::Bold,
-                    t.size_small - 1.0,
+                    SIZE_FLOOR,
                     Rect::new(tail.x + 14, tail.y, tail.w - 14, tail.h),
                     Align::Left,
                     t.warn,
@@ -631,7 +625,7 @@ impl Widget for SongListView {
                 cx.text(FontId::Bold, t.size_body, top, Align::Left, t.text, name);
                 cx.text(
                     FontId::Sans,
-                    t.size_small - 1.0,
+                    SIZE_FLOOR,
                     under,
                     Align::Left,
                     t.text_dim,

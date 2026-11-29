@@ -29,6 +29,7 @@ use crate::widgets::{Slider, SliderStack};
 use mpfree_arp::phrase::PLAIN_VELOCITY;
 use mpfree_arp::scale::{NOTE_NAMES, SCALES};
 use mpfree_arp::{Feel, Follow, Phrase, PhraseKind, Scale, Written, PPQ};
+use mpfree_ui::sizes::SIZE_FLOOR;
 use mpfree_ui::text::FontId;
 use mpfree_ui::{Align, Color, EventKind, PaintCx, Rect, Target, Touch, Widget};
 use std::cell::RefCell;
@@ -169,7 +170,7 @@ impl Sketch {
                 if tick < self.ticks {
                     cx.text(
                         FontId::Sans,
-                        t.size_small - 2.0,
+                        SIZE_FLOOR,
                         Rect::new(x + 5, numbers.y, 28, numbers.h),
                         Align::Left,
                         t.faded(t.text_dim, t.bg),

@@ -68,6 +68,7 @@ pub mod compose;
 pub mod gesture;
 pub mod zoom;
 
+use mpfree_ui::sizes::SIZE_FLOOR;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -4646,7 +4647,7 @@ impl NoteGrid {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             note,
             Align::Left,
             t.text_faint,
@@ -5579,7 +5580,7 @@ impl NoteGrid {
             .stroke_round_rect(panel, t.round(12), 1, t.outline);
         cx.text(
             FontId::Bold,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             Rect::new(panel.x + 16, panel.y + 8, panel.w - 32, 26),
             Align::Left,
             t.text_dim,
@@ -5597,7 +5598,7 @@ impl NoteGrid {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 3.0,
+                SIZE_FLOOR,
                 Rect::new(m.x + 118, m.y, m.w - 126, m.h),
                 Align::Left,
                 t.text_dim,
@@ -5676,7 +5677,7 @@ impl NoteGrid {
             cx.canvas.fill_round_rect(r, 8, fill);
             cx.text(
                 FontId::Bold,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 r,
                 Align::Center,
                 t.ink_on(fill),
@@ -5701,7 +5702,7 @@ impl NoteGrid {
             cx.canvas.fill_round_rect(r, t.round(8), fill);
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(r.x + 8, r.y, r.w - 22, r.h),
                 Align::Left,
                 ink,
@@ -5768,7 +5769,7 @@ impl NoteGrid {
             cx.canvas.fill_round_rect(g.hidden_chip, t.round(8), fill);
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 g.hidden_chip,
                 Align::Center,
                 t.ink_on(fill),
@@ -5860,7 +5861,7 @@ impl NoteGrid {
             };
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 key,
                 align,
                 key_ink,
@@ -5942,7 +5943,7 @@ impl NoteGrid {
             if let Some(label) = label {
                 cx.text(
                     FontId::Sans,
-                    t.size_small - 2.0,
+                    SIZE_FLOOR,
                     Rect::new(self.x_of(g, at) + 3, g.ruler.y, 60, g.ruler.h),
                     Align::Left,
                     if at % bar == 0 { t.text } else { t.text_faint },
@@ -6262,7 +6263,7 @@ impl NoteGrid {
             }
             let x = self.x_of(g, at);
             let number = format!("{}", at / bar + 1);
-            let skip = cx.measure(FontId::Sans, t.size_small - 2.0, &number) + 8;
+            let skip = cx.measure(FontId::Sans, SIZE_FLOOR, &number) + 8;
             let lit = self.picked_bars.contains(&b);
             let ink = match lit {
                 true => t.ink_on(t.bg.mix(t.accent, 0.35)),
@@ -6281,7 +6282,7 @@ impl NoteGrid {
             }
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(tx, g.ruler.y, 120, g.ruler.h),
                 Align::Left,
                 ink,
@@ -6309,7 +6310,7 @@ impl NoteGrid {
             cx.canvas.fill_round_rect(g.chip, 6, t.raised);
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 g.chip,
                 Align::Center,
                 t.ink_on(t.raised),
@@ -6352,7 +6353,7 @@ impl NoteGrid {
             };
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(r.x + 6, r.y, (r.w - 8).max(0), r.h),
                 Align::Left,
                 ink,
@@ -6389,7 +6390,7 @@ impl NoteGrid {
         const LINE: i32 = 20;
         for (k, layer) in self.ghosts.iter().enumerate() {
             let text = format!("{} · {}", layer.name, layer.kind_name());
-            let w = cx.measure(FontId::Sans, t.size_small - 2.0, &text) + 30;
+            let w = cx.measure(FontId::Sans, SIZE_FLOOR, &text) + 30;
             let w = w.min(g.roll.w - 8);
             let tag = Rect::new(
                 g.roll.right() - 4 - w,
@@ -6405,7 +6406,7 @@ impl NoteGrid {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 Rect::new(tag.x + 24, tag.y, tag.w - 28, tag.h),
                 Align::Left,
                 t.text_dim,
@@ -6430,7 +6431,7 @@ impl NoteGrid {
         cx.canvas.fill_round_rect(m.none, t.round(8), none_fill);
         cx.text(
             FontId::Bold,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             m.none,
             Align::Center,
             t.ink_on(none_fill),
@@ -6447,7 +6448,7 @@ impl NoteGrid {
         }
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             m.line,
             Align::Left,
             t.text_dim,
@@ -6462,17 +6463,10 @@ impl NoteGrid {
             let ink = t.ink_on(fill);
             cx.canvas.fill_round_rect(c, t.round(8), fill);
             let (top, bottom) = c.inset(4).take_top((c.h - 8) / 2);
-            cx.text(
-                FontId::Bold,
-                t.size_small - 2.0,
-                top,
-                Align::Center,
-                ink,
-                &o.name,
-            );
+            cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Center, ink, &o.name);
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 bottom,
                 Align::Center,
                 ink,
@@ -6483,7 +6477,7 @@ impl NoteGrid {
             cx.canvas.fill_round_rect(c, t.round(8), t.raised);
             cx.text(
                 FontId::Bold,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 c,
                 Align::Center,
                 t.ink_on(t.raised),
@@ -6527,7 +6521,7 @@ impl NoteGrid {
             cx.canvas.fill_round_rect(*m, t.round(8), fill);
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 *m,
                 Align::Center,
                 t.ink_on(fill),
@@ -6700,7 +6694,7 @@ impl NoteGrid {
         );
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(hint.x + 8, hint.y + hint.h / 2 - 2, hint.w - 16, hint.h / 2),
             Align::Left,
             t.text_dim,
@@ -6770,7 +6764,7 @@ impl NoteGrid {
         }
         cx.text(
             FontId::Sans,
-            t.size_small - 3.0,
+            SIZE_FLOOR,
             Rect::new(g.roll.x + 40, mid - 13, 80, 12),
             Align::Left,
             t.text_dim,
@@ -6789,7 +6783,7 @@ impl NoteGrid {
         };
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             Rect::new(body.x + 4, on.y, on.x - body.x - 16, on.h),
             Align::Right,
             t.text_dim,
@@ -6800,19 +6794,12 @@ impl NoteGrid {
             false => (t.raised, t.ink_on(t.raised)),
         };
         cx.canvas.fill_round_rect(on, t.round(6), fill);
-        cx.text(
-            FontId::Bold,
-            t.size_small - 2.0,
-            on,
-            Align::Center,
-            ink,
-            "On",
-        );
+        cx.text(FontId::Bold, SIZE_FLOOR, on, Align::Center, ink, "On");
         cx.canvas.fill_round_rect(remove, t.round(6), t.raised);
         let ink = t.ink_on(t.raised);
         cx.text(
             FontId::Sans,
-            t.size_small - 2.0,
+            SIZE_FLOOR,
             remove,
             Align::Center,
             ink,
@@ -6837,14 +6824,7 @@ impl NoteGrid {
                 false => (g.chip, false),
             };
             cx.canvas.fill_round_rect(g.chip, 6, t.raised);
-            cx.text(
-                FontId::Sans,
-                t.size_small - 2.0,
-                text,
-                Align::Center,
-                ink,
-                &name,
-            );
+            cx.text(FontId::Sans, SIZE_FLOOR, text, Align::Center, ink, &name);
             if caret {
                 let y = g.chip.y + g.chip.h / 2;
                 paint_caret(cx, g.chip.right() - 12, y, true, ink);
@@ -6885,7 +6865,7 @@ impl NoteGrid {
         if lane.bars.is_empty() && !empty.is_empty() {
             cx.text(
                 FontId::Sans,
-                t.size_small - 2.0,
+                SIZE_FLOOR,
                 body,
                 Align::Center,
                 t.text_dim,
@@ -6896,7 +6876,7 @@ impl NoteGrid {
             if let Some(card) = self.lock_card(&lane, &bar_notes, a) {
                 cx.text(
                     FontId::Sans,
-                    11.0,
+                    SIZE_FLOOR,
                     Rect::new(body.x + 4, body.y, body.w - 8, 14),
                     Align::Right,
                     t.text_dim,
@@ -7271,14 +7251,7 @@ impl NoteGrid {
                 (t.raised, t.text)
             };
             cx.canvas.fill_round_rect(r, 8, fill);
-            cx.text(
-                FontId::Bold,
-                t.size_small - 2.0,
-                r,
-                Align::Center,
-                ink,
-                label,
-            );
+            cx.text(FontId::Bold, SIZE_FLOOR, r, Align::Center, ink, label);
         }
     }
 
@@ -7368,7 +7341,7 @@ impl NoteGrid {
         for (name, w) in LIST_COLS {
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(x, head.y, w, head.h),
                 Align::Left,
                 t.text_dim,
@@ -7513,7 +7486,7 @@ impl NoteGrid {
         for (name, w) in TRACK_COLS {
             cx.text(
                 FontId::Bold,
-                t.size_small - 1.0,
+                SIZE_FLOOR,
                 Rect::new(x, head.y, w, head.h),
                 Align::Left,
                 t.text_dim,
@@ -7572,7 +7545,7 @@ impl NoteGrid {
                 };
                 cx.text(
                     if c == 0 { FontId::Mono } else { FontId::Sans },
-                    t.size_small - 1.0,
+                    SIZE_FLOOR,
                     Rect::new(x, rr.y, *w, rr.h),
                     Align::Left,
                     ink,

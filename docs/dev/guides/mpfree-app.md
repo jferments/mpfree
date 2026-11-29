@@ -86,6 +86,8 @@ Wrap every command in `python3 tools/mpc-one/results.py run NAME -- ...` so the 
 
 `mpfree --preview DIR` draws the screens with sample data into new PNG files in `DIR` (`console`, `loading`, `loading-failed`, `play`, `debug`, `syslog`, `prefs`, `options` and `guide`, each `.png`) on the workstation, with no devices; CI runs it for ARM under qemu. `--font`, `--bold-font` and `--mono-font FILE` replace the built-in fonts with any TTF or OTF file, on the workstation or the MPC.
 
+`mpfree --text-sizes DIR` draws the same sample screens and writes each one's lines of text to `DIR/NAME.text.tsv`: the face, the size in px, the line's box (cap top to baseline, inside its clip), the source line that drew it (`file:line`, through `#[track_caller]` on `Fonts::draw_in` and `PaintCx::text`) and its words. `tests/text_sizes.rs` reads them to keep text at the 14 px floor ([testing and CI](testing-and-ci.md)); they also find where a word is drawn, and which lines a change cut or made overlap.
+
 ## Round 1 results (2026-11-10)
 
 From the owner's results zip (clone at `da8a614`):
