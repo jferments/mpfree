@@ -41,6 +41,30 @@
 //! 14. Saving files to SD as MPFree will: each written as `NAME.part`,
 //!     fsync, renamed, the folder synced.
 //!
+//! The heavier mixes (the SD card round's B2 checks 2 and 3), with 8 takes
+//! recording as the recorder writes them: one thread, each take its own
+//! file, a block to each in turn, 3.1 MB/s in all, every take's file
+//! fdatasynced once a second:
+//!
+//! 15. SD: 8 takes recording and 8 streams playing.
+//! 16. SD: 8 takes recording and 16 streams playing (6.2 MB/s).
+//! 17. 16 streams playing from USB while 8 takes record to SD.
+//! 18. Step 15 with each take's room given first (`fallocate`, keeping
+//!     the size if the drive can): whether Akai's exFAT takes it, what
+//!     the call costs, and the takes' times with it. Left out where the
+//!     drive can't.
+//! 19. Step 15 with each take's pages dropped from the cache once synced
+//!     (`posix_fadvise DONTNEED`), and how much the page cache grew in
+//!     15 and here.
+//! 20. Directory changes one at a time, on SD (which the write window
+//!     mounts `dirsync`, so each is written as it happens) and on USB
+//!     (ext4, without it): an empty `NAME.part` made, renamed to `NAME`,
+//!     then deleted. Turning `dirsync` off isn't measured: the window
+//!     always mounts with it, which a pull's safety needs.
+//!
+//! Every paced step gives the slowest 1 in 100, 1 in 1,000 and 1 in
+//! 10,000 of its reads, writes and syncs, and the worst, for each drive.
+//!
 //! `--desktop-test DIR` plays it on a stand-in: the windows' files under
 //! `DIR/run/mpfree-app` and `DIR/run/mpfree-setup` (the test answers them
 //! as the stick's services would), the card at `DIR/run/mpfree-sd`, the
@@ -55,6 +79,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -81,9 +106,23 @@ const WRITE_CLOSE: Duration = Duration::from_secs(1800);
 
 /// The files the run makes, and so the only ones it deletes (with the
 /// saves, `save-NNN.bin` and `save-NNN.bin.part`).
-const OWN: [&str; 7] = [
-    "seq.bin", "copy.bin", "rec.bin", "mix0.bin", "mix1.bin", "mix2.bin", "mix3.bin",
+const OWN: [&str; 15] = [
+    "seq.bin", "copy.bin", "rec.bin", "mix0.bin", "mix1.bin", "mix2.bin", "mix3.bin", TAKES[0],
+    TAKES[1], TAKES[2], TAKES[3], TAKES[4], TAKES[5], TAKES[6], TAKES[7],
 ];
+/// The heavier mixes' 8 takes, each its own file.
+const TAKES: [&str; STREAMS] = [
+    "take0.bin",
+    "take1.bin",
+    "take2.bin",
+    "take3.bin",
+    "take4.bin",
+    "take5.bin",
+    "take6.bin",
+    "take7.bin",
+];
+/// Step 20: this many directory changes of each kind.
+const DIR_CHANGES: usize = 200;
 
 /// A summary's rows: the step and what it gave.
 type Rows = Vec<(String, String)>;
@@ -471,29 +510,53 @@ fn open_ro(p: &Path) -> Result<File, String> {
         .map_err(|e| format!("open one of the card's files: {e}"))
 }
 
-/// Part 1: the read-only window, reading the card's own files.
-fn read_part(p: &Places, rows: &mut Rows) -> Result<(), read::Fail> {
-    say!("\n== Part 1: the SD card read-only (step S1's window) ==");
+/// Ask for the read-only window; with no card in the slot, ask again
+/// every [`CARD_AGAIN`] for up to `wait` (`None`: until a card is there,
+/// or Ctrl-C).
+fn ask_read(
+    p: &Places,
+    wait: Option<Duration>,
+) -> Result<(Window<'_>, BTreeMap<String, String>), NotOpen> {
     let start = Instant::now();
-    let asked = loop {
+    loop {
         match Window::ask(p, &READ_WINDOW, READ_OPEN, "") {
-            Err(n) if n.state == "none" && start.elapsed() + CARD_AGAIN <= p.card_wait => {
-                say!(
-                    "no card in the SD slot yet: put it in now (asking again in {} s, for up to {} s more)",
-                    CARD_AGAIN.as_secs(),
-                    p.card_wait.saturating_sub(start.elapsed()).as_secs()
-                );
+            Err(n)
+                if n.state == "none" && wait.is_none_or(|w| start.elapsed() + CARD_AGAIN <= w) =>
+            {
+                match wait {
+                    Some(w) => say!(
+                        "no card in the SD slot yet: put it in now (asking again in {} s, for up to {} s more)",
+                        CARD_AGAIN.as_secs(),
+                        w.saturating_sub(start.elapsed()).as_secs()
+                    ),
+                    None => say!(
+                        "no card in the SD slot yet (asking again every {} s, as long as it takes)",
+                        CARD_AGAIN.as_secs()
+                    ),
+                }
                 let until = Instant::now() + CARD_AGAIN;
                 while Instant::now() < until {
-                    stopped().map_err(read::Fail::Refused)?;
+                    if stopped().is_err() {
+                        return Err(NotOpen {
+                            state: "stopped".into(),
+                            message: "stopped (Ctrl-C, SIGTERM or the session closed)".into(),
+                        });
+                    }
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
-            r => break r,
+            r => return r,
         }
-    };
+    }
+}
+
+/// Part 1: the read-only window, reading the card's own files.
+fn read_part(p: &Places, rows: &mut Rows) -> Result<(), read::Fail> {
+    say!("\n== Part 1: the SD card read-only (step S1's window) ==");
+    let asked = ask_read(p, Some(p.card_wait));
     let (w, st) = match asked {
         Ok(x) => x,
+        Err(n) if n.state == "stopped" => return Err(read::Fail::Refused(n.message)),
         Err(n) if n.state == "none" => {
             return Err(read::Fail::Refused(format!(
                 "there is no card in the SD slot ({})",
@@ -840,19 +903,233 @@ fn save(dir: &Path, n: usize, size: usize) -> Result<(f64, Times), String> {
     Ok((rate, each))
 }
 
+/// How the heavier mixes' takes are written.
+#[derive(Clone, Copy, Default)]
+struct TakeWay {
+    /// Each take's file given its room first (fallocate).
+    room: bool,
+    /// Each take's pages dropped from the cache once synced.
+    drop: bool,
+}
+
+/// What 8 takes recording gave.
+struct Takes {
+    writes: Times,
+    syncs: Times,
+    behind: f64,
+    /// How giving the takes their room went (with [`TakeWay::room`]):
+    /// `Ok` with how and each call's time, or why it couldn't.
+    room: Option<Result<(&'static str, Times), String>>,
+    /// How much the page cache grew while they recorded, in MiB (none
+    /// where `/proc/meminfo` can't be read).
+    cache_mib: Option<f64>,
+}
+
+/// The page cache's size (`Cached:` in `/proc/meminfo`), KiB.
+fn cached_kib() -> Option<i64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("Cached:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Give `f` room for `len` bytes: keeping its size if the drive can,
+/// else setting it. Says which.
+fn give_room(f: &File, len: u64) -> std::io::Result<&'static str> {
+    let len = libc::off_t::try_from(len)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: a valid descriptor; it only allocates this file's blocks.
+    if unsafe { libc::fallocate(f.as_raw_fd(), libc::FALLOC_FL_KEEP_SIZE, 0, len) } == 0 {
+        return Ok("keeping the size");
+    }
+    let e = std::io::Error::last_os_error();
+    if e.raw_os_error() != Some(libc::EOPNOTSUPP) {
+        return Err(e);
+    }
+    // SAFETY: as above; this one also sets the file's size to `len`.
+    if unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, len) } == 0 {
+        return Ok("setting the size");
+    }
+    Err(std::io::Error::last_os_error())
+}
+
+/// 8 takes recording as the recorder writes them: one thread, each take
+/// its own file of at most `each` (going on from its start when full), a
+/// block to each in turn, `rate` bytes a second in all, every take's file
+/// fdatasynced once a second. Their files are deleted after.
+fn record_takes(
+    dir: &Path,
+    each: u64,
+    secs: f64,
+    rate: f64,
+    way: TakeWay,
+) -> Result<Takes, String> {
+    let before = cached_kib();
+    let mut files = Vec::new();
+    for name in TAKES {
+        files.push(create(dir, name)?);
+    }
+    let room = way.room.then(|| {
+        let mut t = Times::default();
+        let mut how = "";
+        for f in &files {
+            how = t.time(|| give_room(f, each)).map_err(|e| {
+                if e.contains(&format!("os error {}", libc::EOPNOTSUPP)) {
+                    format!("the drive doesn't take it ({e})")
+                } else {
+                    format!("it failed: {e}")
+                }
+            })?;
+        }
+        Ok((how, t))
+    });
+    if let Some(Err(_)) = room {
+        drop(files);
+        for name in TAKES {
+            remove(dir, name)?;
+        }
+        return Ok(Takes {
+            writes: Times::default(),
+            syncs: Times::default(),
+            behind: 0.0,
+            room,
+            cache_mib: None,
+        });
+    }
+    let mut buf = vec![0u8; BLOCK];
+    let (mut w, mut s) = (Times::default(), Times::default());
+    let mut at = [0u64; STREAMS];
+    let mut p = Pace::new(rate);
+    let mut last = Instant::now();
+    let round = |files: &[File], s: &mut Times| -> Result<(), String> {
+        for f in files {
+            s.time(|| f.sync_data())?;
+            if way.drop {
+                drop_cache(f);
+            }
+        }
+        Ok(())
+    };
+    while p.next(secs) {
+        stopped()?;
+        let k = (p.n as usize - 1) % STREAMS;
+        let f = &mut files[k];
+        if at[k] + BLOCK as u64 > each {
+            f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+            at[k] = 0;
+        }
+        pattern(&mut buf, p.n);
+        w.time(|| f.write_all(&buf))?;
+        at[k] += BLOCK as u64;
+        if last.elapsed() >= Duration::from_secs(1) {
+            round(&files, &mut s)?;
+            last = Instant::now();
+        }
+    }
+    round(&files, &mut s)?;
+    let after = cached_kib();
+    drop(files);
+    for name in TAKES {
+        remove(dir, name)?;
+    }
+    Ok(Takes {
+        writes: w,
+        syncs: s,
+        behind: p.behind_ms,
+        room,
+        cache_mib: before.zip(after).map(|(b, a)| (a - b) as f64 / 1024.0),
+    })
+}
+
+/// 8 takes recording to `to` while `n` streams play `from`'s sequential
+/// file (`bytes` long), 3.1 MB/s for every 8 streams: the takes, the
+/// reads and how far behind the playing fell.
+fn takes_and_streams(
+    to: &Path,
+    from: &Path,
+    bytes: u64,
+    n: usize,
+    each: u64,
+    secs: f64,
+    way: TakeWay,
+) -> Result<(Takes, Times, f64), String> {
+    std::thread::scope(|s| {
+        let rec = s.spawn(|| record_takes(to, each, secs, RATE, way));
+        let played = play(from, bytes, secs, RATE * n as f64 / STREAMS as f64, n);
+        let takes = rec
+            .join()
+            .map_err(|_| "the recording failed".to_string())??;
+        let (r, behind) = played?;
+        Ok((takes, r, behind))
+    })
+}
+
+/// A heavier mix's lines and its summary row.
+fn say_takes(rows: &mut Rows, step: &str, t: &Takes, r: &Times, played: f64, pl: &str, rl: &str) {
+    say!(
+        "{}\n{}\n{}\n  furthest behind schedule: recording {:.1} ms, playing {played:.1} ms",
+        r.report_tails(&format!("{pl} read")),
+        t.writes.report_tails(&format!("{rl} write")),
+        t.syncs.report_tails(&format!("{rl} fdatasync")),
+        t.behind
+    );
+    if let Some(mib) = t.cache_mib {
+        say!("  the page cache grew by {mib:.1} MiB while they recorded");
+    }
+    rows.push((
+        step.to_string(),
+        format!(
+            "{:.0} / {played:.0} ms, sync {:.0}",
+            t.behind,
+            t.syncs.max()
+        ),
+    ));
+}
+
+/// Step 20: `n` empty files made as `NAME.part`, each renamed to `NAME`,
+/// then each deleted, one at a time: each change's time.
+fn dir_changes(dir: &Path, n: usize) -> Result<(Times, Times, Times), String> {
+    let (mut made, mut renamed, mut deleted) =
+        (Times::default(), Times::default(), Times::default());
+    for i in 0..n {
+        stopped()?;
+        let name = format!("save-{i:03}.bin");
+        let part = format!("{name}.part");
+        debug_assert!(own(&name) && own(&part));
+        made.time(|| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(dir.join(&part))
+                .map(drop)
+        })?;
+        renamed.time(|| fs::rename(dir.join(&part), dir.join(&name)))?;
+    }
+    for i in 0..n {
+        stopped()?;
+        deleted.time(|| fs::remove_file(dir.join(format!("save-{i:03}.bin"))))?;
+    }
+    Ok((made, renamed, deleted))
+}
+
 struct Sizes {
     sd: u64,
     usb: u64,
     secs: f64,
     saves: usize,
     save_bytes: usize,
+    dir_changes: usize,
 }
 
 fn round_block(b: u64) -> u64 {
     (b / BLOCK as u64).max(STREAMS as u64) * BLOCK as u64
 }
 
-/// The 14 steps once, with the rows for the summary.
+/// The 20 steps once, with the rows for the summary.
 fn steps(sd: &Path, usb: &Path, z: &Sizes) -> Result<Rows, String> {
     let mut rows = Vec::new();
     let row = |rows: &mut Rows, step: &str, value: String| {
@@ -1089,6 +1366,127 @@ fn steps(sd: &Path, usb: &Path, z: &Sizes) -> Result<Rows, String> {
         format!("{rate:.1} files/s"),
     );
 
+    let each = round_block(z.sd / STREAMS as u64);
+    for (num, n, from, pl, title, short) in [
+        (
+            15,
+            STREAMS,
+            sd,
+            "SD",
+            "SD: 8 takes recording and 8 streams playing",
+            "SD 8 takes + 8 playing",
+        ),
+        (
+            16,
+            2 * STREAMS,
+            sd,
+            "SD",
+            "SD: 8 takes recording and 16 streams playing",
+            "SD 8 takes + 16 playing",
+        ),
+        (
+            17,
+            2 * STREAMS,
+            usb,
+            "USB",
+            "16 streams playing from USB while 8 takes record to SD",
+            "play 16 USB + 8 takes SD",
+        ),
+    ] {
+        let bytes = if from == sd { z.sd } else { z.usb };
+        say!(
+            "\n{num}. {title}, {:.2} MB/s recording and {:.2} MB/s playing, {:.0} s",
+            RATE / 1e6,
+            RATE * n as f64 / STREAMS as f64 / 1e6,
+            z.secs
+        );
+        let (t, r, behind) =
+            takes_and_streams(sd, from, bytes, n, each, z.secs, TakeWay::default())?;
+        say_takes(
+            &mut rows,
+            &format!("{num}. {short}"),
+            &t,
+            &r,
+            behind,
+            pl,
+            "SD",
+        );
+    }
+
+    say!(
+        "\n18. SD: step 15 with each take's room given first (fallocate, {} MiB a take)",
+        each / MIB
+    );
+    let room = TakeWay {
+        room: true,
+        ..TakeWay::default()
+    };
+    let (t, r, behind) = takes_and_streams(sd, sd, z.sd, STREAMS, each, z.secs, room)?;
+    match &t.room {
+        Some(Ok((how, calls))) => {
+            say!(
+                "  fallocate works on the card, {how}\n{}",
+                calls.report("fallocate")
+            );
+            say_takes(
+                &mut rows,
+                "18. 15 with room given first",
+                &t,
+                &r,
+                behind,
+                "SD",
+                "SD",
+            );
+        }
+        Some(Err(why)) => {
+            say!("  fallocate on the card: {why}; the step is left out");
+            rows.push((
+                "18. 15 with room given first".into(),
+                "fallocate: no".into(),
+            ));
+        }
+        None => unreachable!("room was asked for"),
+    }
+
+    say!("\n19. SD: step 15 with each take's pages dropped from the cache once synced");
+    let dropped = TakeWay {
+        drop: true,
+        ..TakeWay::default()
+    };
+    let (t, r, behind) = takes_and_streams(sd, sd, z.sd, STREAMS, each, z.secs, dropped)?;
+    say_takes(
+        &mut rows,
+        "19. 15 with synced pages dropped",
+        &t,
+        &r,
+        behind,
+        "SD",
+        "SD",
+    );
+
+    say!(
+        "\n20. Directory changes one at a time: {} empty files made, renamed and deleted on SD (the window mounts it dirsync) and on USB",
+        z.dir_changes
+    );
+    let mut cells = Vec::new();
+    for (dir, drive) in [(sd, "SD"), (usb, "USB")] {
+        let (made, renamed, deleted) = dir_changes(dir, z.dir_changes)?;
+        say!(
+            "{}\n{}\n{}",
+            made.report(&format!("{drive} make")),
+            renamed.report(&format!("{drive} rename")),
+            deleted.report(&format!("{drive} delete"))
+        );
+        cells.push(format!(
+            "{} {:.0}/{:.0}/{:.0} ms",
+            drive,
+            made.quantile(0.5),
+            renamed.quantile(0.5),
+            deleted.quantile(0.5)
+        ));
+    }
+    row(&mut rows, "20. directory changes (p50)", cells.join(", "));
+
     remove(sd, "seq.bin")?;
     remove(usb, "seq.bin")?;
     Ok(rows)
@@ -1154,7 +1552,7 @@ fn print_summary(
     busy: Option<&[(String, String)]>,
     closed: &str,
 ) {
-    say!("\nSUMMARY (MB/s, or how far behind schedule a paced step fell at most)");
+    say!("\nSUMMARY (MB/s, or how far behind schedule a paced step fell at most; for 15 to 19 the takes / the streams, ms, and the slowest sync, ms)");
     for (k, v) in own {
         say!("  {k:<38} {v}");
     }
@@ -1255,6 +1653,7 @@ fn write_steps(p: &Places) -> Result<(Rows, Option<Rows>), read::Fail> {
             secs: 2.0,
             saves: 4,
             save_bytes: 64 * 1024,
+            dir_changes: 4,
         }
     } else {
         Sizes {
@@ -1263,6 +1662,7 @@ fn write_steps(p: &Places) -> Result<(Rows, Option<Rows>), read::Fail> {
             secs: 30.0,
             saves: SAVES,
             save_bytes: SAVE_BYTES,
+            dir_changes: DIR_CHANGES,
         }
     };
     if !p.quick && (z.sd < SEQ_MIN || z.usb < SEQ_MIN) {
@@ -1301,6 +1701,299 @@ fn write_steps(p: &Places) -> Result<(Rows, Option<Rows>), read::Fail> {
     Ok(rows)
 }
 
+/// After the card went, how long to wait for the other sign of it (the
+/// reads failing, or the window saying so); `--quick` waits 1 s.
+const PULL_BOTH: Duration = Duration::from_secs(10);
+/// How long the window may take to let the card go once it is out.
+const PULL_GONE: Duration = Duration::from_secs(60);
+/// What the reads take of the card's own files after it is back.
+const PULL_READ_AGAIN: u64 = 32 * MIB;
+
+/// The card's files open for the pull's reads: up to 8 of the largest.
+fn pull_files(p: &Places) -> Result<(u64, Vec<(File, u64)>), String> {
+    let (_, files, _, mut found) = walk(&p.card);
+    found.sort_by_key(|f| std::cmp::Reverse(f.len));
+    let mut opened = Vec::new();
+    for f in found.iter().take(STREAMS) {
+        let file = open_ro(&f.path)?;
+        drop_cache(&file);
+        opened.push((file, f.len));
+    }
+    Ok((files, opened))
+}
+
+/// `--sd-card-pull`: the SD card round's one real pull (its check 5),
+/// only while the card is open read-only, so nothing can be written to
+/// it. The read-only window opens; 8 paced streams read the card's own
+/// files, each block's pages dropped from the cache after it is read, so
+/// every read goes to the card; and the run says `PULL-NOW` and waits, with
+/// no time limit, for the owner to pull the card. It says how the card's
+/// going showed (the reads failing, the window saying it was taken out,
+/// and in which order), the slowest read before, and how the window let it
+/// go. Then it waits, again with no limit, for the card to be back, opens
+/// the read-only window again, checks the card holds as many files as
+/// before, reads them again and closes the window, which must say nothing
+/// was written. It never asks for the write window. Ctrl-C stops it.
+pub(super) fn pull(p: &Places) -> Result<(), read::Fail> {
+    if !p.app.is_dir() {
+        return Err(read::Fail::Refused(format!(
+            "{} is missing: is this the stick's system with the pad player?",
+            p.app.display()
+        )));
+    }
+    say!("\n== The SD card pulled while it is open read-only (the SD card round's check 5) ==");
+    let (w, st) = match ask_read(p, Some(p.card_wait)) {
+        Ok(x) => x,
+        Err(n) if n.state == "none" || n.state == "stopped" => {
+            return Err(read::Fail::Refused(format!(
+                "the card isn't there to pull ({})",
+                n.message
+            )))
+        }
+        Err(n) => {
+            return Err(read::Fail::Failed(format!(
+                "the read-only window didn't open: {}: {}",
+                n.state, n.message
+            )))
+        }
+    };
+    say!(
+        "open: {} ({}, {} sectors)",
+        st.get("message").map(String::as_str).unwrap_or(""),
+        st.get("fs").map(String::as_str).unwrap_or("?"),
+        st.get("sectors").map(String::as_str).unwrap_or("?")
+    );
+    if !p.desktop {
+        match check_mounts(p, false) {
+            Ok(s) => say!("mounts: {s}"),
+            Err(e) => return Err(read::Fail::Failed(format!("the read-only window: {e}"))),
+        }
+    }
+    let (files, mut opened) = pull_files(p).map_err(read::Fail::Failed)?;
+    if opened.is_empty() {
+        let _ = w.close(READ_CLOSE);
+        return Err(read::Fail::Refused(
+            "the card has no file of 64 KiB or more to read while it is pulled".into(),
+        ));
+    }
+    say!(
+        "{STREAMS} streams read {} of the card's own files ({files} files on it), {:.2} MB/s in all",
+        opened.len(),
+        RATE / 1e6
+    );
+    say!(
+        "PULL-NOW: YOUR TURN: pull the SD card out of the MPC's slot now. It is open read-only, so nothing \
+         is written to it. Put it back in after about 10 s. No hurry: the reads go on until it goes."
+    );
+    // Paced reads until the card goes: by a read failing, or the window
+    // saying so; then up to PULL_BOTH for the other.
+    let mut buf = vec![0u8; BLOCK];
+    let n = opened.len();
+    let mut pos = vec![0u64; n];
+    let mut r = Times::default();
+    let mut p_ = Pace::new(RATE);
+    let waited = Instant::now();
+    let both = if p.quick {
+        Duration::from_secs(1)
+    } else {
+        PULL_BOTH
+    };
+    // A read failing (when, its error, how long it took) and the window
+    // saying the card was taken out (when, its words).
+    let mut failed: Option<(Instant, String, f64)> = None;
+    let mut said: Option<(Instant, String)> = None;
+    let mut looked = Instant::now();
+    loop {
+        stopped().map_err(read::Fail::Refused)?;
+        let first = failed
+            .as_ref()
+            .map(|f| f.0)
+            .into_iter()
+            .chain(said.as_ref().map(|s| s.0))
+            .min();
+        if (failed.is_some() && said.is_some()) || first.is_some_and(|t| t.elapsed() >= both) {
+            break;
+        }
+        if said.is_none() && looked.elapsed() >= Duration::from_millis(200) {
+            looked = Instant::now();
+            let st = read_status(p, &READ_WINDOW);
+            if st.get("ask") == Some(&w.word) && st.get("state").map(String::as_str) != Some("open")
+            {
+                said = Some((
+                    Instant::now(),
+                    st.get("message").cloned().unwrap_or_default(),
+                ));
+            }
+        }
+        if failed.is_some() {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        if !p_.next(f64::INFINITY) {
+            break;
+        }
+        let k = (p_.n as usize - 1) % n;
+        let (f, len) = &mut opened[k];
+        let blocks = (*len / BLOCK as u64).max(1);
+        let b = pos[k] % blocks;
+        pos[k] += 1;
+        let want = (*len - b * BLOCK as u64).min(BLOCK as u64) as usize;
+        let t = Instant::now();
+        let got = f
+            .seek(SeekFrom::Start(b * BLOCK as u64))
+            .and_then(|_| f.read_exact(&mut buf[..want]));
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        drop_cache(f);
+        match got {
+            Ok(()) => r.ms.push(ms),
+            Err(e) => failed = Some((Instant::now(), e.to_string(), ms)),
+        }
+    }
+    say!(
+        "the card went {:.0} s after PULL-NOW",
+        failed
+            .as_ref()
+            .map(|f| f.0)
+            .into_iter()
+            .chain(said.as_ref().map(|s| s.0))
+            .min()
+            .map_or(0.0, |t| t.duration_since(waited).as_secs_f64())
+    );
+    say!("{}", r.report_tails("read before it went"));
+    say!(
+        "  furthest behind schedule before it went: {:.1} ms",
+        p_.behind_ms
+    );
+    let order = match (&failed, &said) {
+        (Some(f), Some(s)) if f.0 <= s.0 => format!(
+            "the reads failed first, {:.0} ms before the window said so",
+            s.0.duration_since(f.0).as_secs_f64() * 1e3
+        ),
+        (Some(f), Some(s)) => format!(
+            "the window said so first, {:.0} ms before a read failed",
+            f.0.duration_since(s.0).as_secs_f64() * 1e3
+        ),
+        (Some(_), None) => format!(
+            "a read failed; the window didn't say so within {} s",
+            both.as_secs()
+        ),
+        (None, Some(_)) => format!(
+            "the window said so; no read failed within {} s",
+            both.as_secs()
+        ),
+        (None, None) => "stopped before it went".into(),
+    };
+    say!("  {order}");
+    if let Some((_, e, ms)) = &failed {
+        say!("  the failing read: {e}, after {ms:.0} ms");
+    }
+    drop(opened);
+    // The window lets the card go by itself once it is out.
+    let start = Instant::now();
+    let gone = loop {
+        let st = read_status(p, &READ_WINDOW);
+        if st.get("ask") == Some(&w.word)
+            && matches!(
+                st.get("state").map(String::as_str),
+                Some("none" | "closed" | "failed")
+            )
+        {
+            break Ok(st);
+        }
+        if start.elapsed() >= PULL_GONE {
+            break Err(format!(
+                "the read-only window didn't let the card go within {} s",
+                PULL_GONE.as_secs()
+            ));
+        }
+        stopped().map_err(read::Fail::Refused)?;
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let gone = match gone {
+        Ok(st) => {
+            let msg = st.get("message").cloned().unwrap_or_default();
+            say!(
+                "the window: {} ({msg})",
+                st.get("state").map(String::as_str).unwrap_or("?")
+            );
+            // It is closed already; this only stops the counter.
+            drop(w);
+            Ok(msg)
+        }
+        Err(e) => {
+            say!("{e}");
+            let _ = w.close(READ_CLOSE);
+            Err(read::Fail::Failed(e))
+        }
+    };
+    if !p.desktop {
+        match mount_of(&p.card.to_string_lossy()) {
+            Err(_) => say!("{}: not mounted any more", p.card.display()),
+            Ok((src, _, _)) => say!("{}: still mounted from {src}", p.card.display()),
+        }
+    }
+    let gone = gone?;
+    if failed.is_none() && said.is_none() {
+        return Err(read::Fail::Refused("stopped before the card went".into()));
+    }
+    say!("PULL-BACK: YOUR TURN: put the SD card back in its slot, if it isn't already. No hurry: it waits as long as it takes.");
+    let (w, _) = match ask_read(p, None) {
+        Ok(x) => x,
+        Err(n) => {
+            return Err(read::Fail::Failed(format!(
+                "the card back: the read-only window didn't open: {}: {}",
+                n.state, n.message
+            )))
+        }
+    };
+    let (again, mut opened) = pull_files(p).map_err(read::Fail::Failed)?;
+    let mut back = Times::default();
+    let mut read = 0u64;
+    let limit = if p.quick { 4 * MIB } else { PULL_READ_AGAIN };
+    'files: for (f, len) in &mut opened {
+        let mut left = *len;
+        while left > 0 {
+            if read >= limit {
+                break 'files;
+            }
+            stopped().map_err(read::Fail::Refused)?;
+            let n = (left as usize).min(BLOCK);
+            back.time(|| f.read_exact(&mut buf[..n]))
+                .map_err(|e| read::Fail::Failed(format!("reading the card again: {e}")))?;
+            left -= n as u64;
+            read += n as u64;
+        }
+    }
+    drop(opened);
+    say!(
+        "the card is back: {again} files ({} before); read again: {:.0} MiB",
+        files,
+        read as f64 / MIB as f64
+    );
+    say!("{}", back.report("read after it was back"));
+    let closed = w.close(READ_CLOSE).map_err(read::Fail::Failed)?;
+    let msg = closed.get("message").cloned().unwrap_or_default();
+    say!("closed: {msg}");
+    if closed.get("state").map(String::as_str) != Some("closed")
+        || !msg.contains("Nothing was written")
+    {
+        return Err(read::Fail::Failed(format!(
+            "the read-only window did not close cleanly: {msg}"
+        )));
+    }
+    if again != files {
+        return Err(read::Fail::Failed(format!(
+            "the card holds {again} files after it was back, {files} before"
+        )));
+    }
+    say!(
+        "PULL-RESULT: {order}; the slowest read before it went {:.0} ms; the window let it go ({gone}); \
+         back with the same {files} files, read again, closed with nothing written",
+        r.max()
+    );
+    Ok(())
+}
+
 /// The whole run. On the MPC the caller has checked the stick's partition
 /// 4 first, as every run does, while no MMC device was there.
 pub(super) fn run(p: &Places) -> Result<(), read::Fail> {
@@ -1330,6 +2023,8 @@ mod tests {
             "mix3.bin",
             "save-000.bin",
             "save-039.bin.part",
+            "take0.bin",
+            "take7.bin",
         ] {
             assert!(own(n), "{n}");
         }
@@ -1340,6 +2035,8 @@ mod tests {
             "notes.txt",
             "seq.bin.part",
             "save-001.wav",
+            "take8.bin",
+            "take0.bin.part",
         ] {
             assert!(!own(n), "{n}");
         }

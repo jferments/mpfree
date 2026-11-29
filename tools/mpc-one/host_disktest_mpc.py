@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mpfree-disktest on the test build: how fast and how steadily the stick's partition 4 streams audio. Seven ways to run it:
+"""mpfree-disktest on the test build: how fast and how steadily the stick's partition 4 streams audio. Eight ways to run it:
 
   --survey-only   READ-ONLY. Steps 1 and 2 only: nothing is copied to or run on the MPC.
   --read-only     RAM ONLY on the MPC. Copies the program into the test build's RAM and runs
@@ -31,6 +31,10 @@
                   filesystem records only: fsck.exfat -y, then checked again; no undo, the records
                   it mends were wrong). A card that checks clean is not touched. The SD card round
                   passes it.
+  --sd-card-pull  READS THE SD CARD through its read-only window and WAITS, WITH NO TIME LIMIT, FOR
+                  YOU TO PULL IT OUT AND PUT IT BACK (the SD card round's one real pull). Nothing is
+                  written to the card or the stick: the card is mounted read-only and the write window
+                  is never asked for. Needs MPFREE_ACCEPT_DISKTEST=READ-ONLY (or YES).
 
 Run it while the test build runs from the USB stick (started at power-on by
 the boot hook on the installed 3.10.1, or by `collect-over-ssh.sh --kexec-boot`
@@ -129,7 +133,12 @@ the second waits for you to press Enter:
      scaling_max_freq, cpuinfo_max_freq, scaling_governor) at the start
      and the end. It reads /sys/class/thermal and /sys/devices/system/cpu
      only and writes no file. Ctrl-C or the ssh session closing stops it.
-  4f. With --sd-card, THE SD CARD AND PARTITION 4: runs `mpfree-disktest
+  4f. With --sd-card, THE SD CARD AND PARTITION 4: first stops our own pad
+     player (mpfree-test-app, RAM state only; since the SD card plan's B2c it
+     holds the card open for its takes), asks each SD card window it held to
+     close and waits up to 3 minutes for them (host_app_mpc.py CARD_LET_GO),
+     and starts the pad player again at the end, also after an error or
+     Ctrl-C. Then runs `mpfree-disktest
      --sd-card --card-wait 120` (and `--repair-card` with --repair-card),
      about 20 minutes (step S2a of
      docs/dev/hardware/sd-card-and-internal-drive.md). It refuses (exit code
@@ -158,7 +167,30 @@ the second waits for you to press Enter:
      It deletes both folders at the end, after an error, on Ctrl-C, or when
      the ssh session closes, and closes the window, which unmounts the card,
      checks the mark is clear and runs fsck.exfat -n again. This tool then
-     prints both windows' own logs (read-only).
+     prints both windows' own logs (read-only). Then the heavier mixes (the
+     SD card round's B2 checks 2 and 3), each paced step with its slowest 1
+     in 100, 1 in 1,000 and worst read, write and sync per drive: 8 takes
+     recording on the card (one writer, each take its own file, fdatasync
+     once a second) with 8 and with 16 streams playing from it, 16 playing
+     from the stick while 8 record on the card, the 8 takes with their room
+     given first (fallocate; left out if the card's exFAT doesn't take it)
+     and with their synced pages dropped from the cache (and how much the
+     page cache grew), and directory changes one at a time on each drive
+     (the card is mounted dirsync). 20 steps in all, about 30 minutes.
+  4g. With --sd-card-pull, THE SD CARD READ-ONLY: the pad player lets go
+     of the card first, as in 4f, and starts again at the end. Then
+     `mpfree-disktest --sd-card-pull --card-wait 120` asks for the
+     read-only window only, checks the card is mounted read-only from the
+     SD controller, and reads its largest files (8 paced streams, each
+     block's pages dropped from the cache after it is read, so every read
+     goes to the card). It says PULL-NOW: YOUR TURN: pull the SD card out
+     (it is read-only, so nothing is written to it), and waits as long as it
+     takes. It says how the card's going showed (a read failing, the window
+     saying the card was taken out, which came first), the slowest read
+     before, and how the window let the card go; then PULL-BACK: put the
+     card back, and it waits as long as it takes again, opens the read-only
+     window, checks the card holds as many files as before, reads them
+     again, and needs the window to close saying nothing was written.
   Beside every set of streams (4a, 4c and 4d) it also reads the stick's
   partitions' block counters in sysfs (/sys/class/block/sdX/sdXN/stat and
   inflight, read-only) every 10 ms, and says what the other partitions
@@ -192,7 +224,7 @@ rm -r /run/mpfree-data/mpfree-disktest
 
 Nothing here writes to the eMMC (the test build cannot see it), the U-Boot
 environment, or the stick's partitions 1 to 3, and only --sd-card writes to the
-SD card, in its MPFree folder only. To go back: switch
+SD card, in its MPFree folder only (--sd-card-pull only reads it). To go back: switch
 the MPC off with its power switch, take out the stick, wait 10 s, switch it on.
 """
 import argparse
@@ -221,9 +253,11 @@ TIMEOUT_LOAD = 1500
 TIMEOUT_RECORDER = 1800
 # The heat run: 30 minutes at the most, and its start and end.
 TIMEOUT_HEAT = 2400
-# The SD card run: up to 15 minutes waiting for the card, the write window's two checks of the whole card, and
-# 14 steps twice (about 20 minutes).
+# The SD card run: up to 2 minutes waiting for the card, the write window's two checks of the whole card, and
+# 20 steps twice (about 30 minutes).
 TIMEOUT_SD = 3600
+# The pull: it waits for the owner's hands twice, with no limit a person would meet (a week).
+TIMEOUT_PULL = 7 * 24 * 3600
 REFUSED = 3
 DEFAULT_SSH = {
     "ip": os.environ.get("MPC_IP", "10.42.0.141"),
@@ -282,6 +316,9 @@ exec "$R/run/mpfree-disktest/mpfree-disktest" --sd-card --card-wait 120
 """
 # The same, with a repair in the MPC first if the card is marked or doesn't check clean (--repair-card).
 RUN_SD_REPAIR = RUN_SD.replace("--card-wait 120\n", "--card-wait 120 --repair-card\n")
+# The pull (--sd-card-pull): the read-only window only; it waits for the owner to pull the card and put it back.
+RUN_SD_PULL = RUN_SD.replace("--sd-card --card-wait 120\n", "--sd-card-pull --card-wait 120\n")
+assert RUN_SD_PULL != RUN_SD, "RUN_SD's command line moved"
 # Read-only: both SD card windows' own logs and last statuses, after the SD card test. A status's serial= line
 # (the card's volume serial, the SD card plan's B2c) is left out: it never goes into the round's results.
 WINDOW_LOGS = r"""R=''
@@ -353,6 +390,9 @@ def main(argv):
                       help="copy the program to the test build's RAM and run its SD card test (reads the card's "
                            "files; writes test files in the card's MPFree folder and on partition 4, then deletes "
                            "them; keeps the processor busy for its second pass)")
+    mode.add_argument("--sd-card-pull", action="store_true",
+                      help="copy the program to the test build's RAM, open the SD card read-only, read its files "
+                           "and wait, with no time limit, for you to pull it out and put it back; writes nothing")
     p.add_argument("--repair-card", action="store_true",
                    help="with --sd-card: repair the card in the MPC first if it is marked \"not safely removed\" "
                         "or doesn't check clean (fsck.exfat -y, the card's filesystem records only)")
@@ -376,11 +416,15 @@ def main(argv):
         raise Stop("opt-in required (keeps the processor busy until the temperature settles, 30 minutes at the "
                    "most, stopping at 75 degrees C; writes no file): "
                    "MPFREE_ACCEPT_DISKTEST=YES python3 tools/mpc-one/host_disktest_mpc.py --heat")
+    if args.sd_card_pull and accept not in ("YES", "READ-ONLY"):
+        raise Stop("opt-in required (stops the pad player, reads the SD card read-only and waits for you to pull it "
+                   "out and put it back; writes nothing to the card or the stick): "
+                   "MPFREE_ACCEPT_DISKTEST=READ-ONLY python3 tools/mpc-one/host_disktest_mpc.py --sd-card-pull")
     if args.sd_card and accept != "YES":
         raise Stop("opt-in required (reads the SD card's files, writes test files in its MPFree folder and on the "
                    "stick's partition 4, then deletes them, and keeps the processor busy for a while): "
                    "MPFREE_ACCEPT_DISKTEST=YES python3 tools/mpc-one/host_disktest_mpc.py --sd-card")
-    if not args.read_only and not args.survey_only and accept != "YES":
+    if not args.read_only and not args.sd_card_pull and not args.survey_only and accept != "YES":
         raise Stop("opt-in required (writes test files on the stick's partition 4, then deletes them): "
                    "MPFREE_ACCEPT_DISKTEST=YES python3 tools/mpc-one/host_disktest_mpc.py")
     if not args.survey_only and not app.TESTING and not app.ROUND and not sys.stdin.isatty():
@@ -400,6 +444,9 @@ def main(argv):
     elif args.heat:
         out.say("MPFree heat test on the test build (RAM, and the processor kept busy until the temperature "
                 "settles; no file written)")
+    elif args.sd_card_pull:
+        out.say("MPFree SD card pull on the test build (RAM, and reads of the SD card while it is read-only; "
+                "nothing is written to the card or the stick)")
     elif args.sd_card:
         out.say("MPFree SD card test on the test build (RAM, reads of the SD card, and test files in the card's "
                 "MPFree folder and on the stick's partition 4 that it deletes"
@@ -439,6 +486,7 @@ def main(argv):
     signal.signal(signal.SIGINT, signal.default_int_handler)
     result = 1
     writeback_before = None
+    restart = False
     if args.recorder:
         rc, text = mpc.run(WRITEBACK, test=True)
         writeback_before = text.strip().splitlines()
@@ -486,7 +534,12 @@ def main(argv):
                     + (". If the card is marked \"not safely removed\" or doesn't check clean, it REPAIRS IT FIRST "
                        "(fsck.exfat -y on the card's filesystem records, then checked again)" if args.repair_card
                        else "") + ". With no card in the slot it waits up to 2 minutes for one")
-            answer = app.ready(out, "Takes about 20 minutes; the SD card stays in the MPC's slot.")
+            answer = app.ready(out, "Takes about 30 minutes; the SD card stays in the MPC's slot.")
+        elif args.sd_card_pull:
+            out.say("\n[4/4] The SD card pull: READS the card's own files through the read-only window (nothing is "
+                    "written to the card or the stick), then waits, with no time limit, for you to pull the card "
+                    "out and put it back")
+            answer = app.ready(out, "When it says PULL-NOW, pull the SD card out; when it says PULL-BACK, put it back.")
         else:
             out.say("\n[4/4] The disk test: WRITES test files in /run/mpfree-data/mpfree-disktest "
                     "(stick partition 4), then deletes them")
@@ -499,16 +552,41 @@ def main(argv):
         else:
             script = RUN_READ if args.read_only else RUN_LOAD if args.under_load \
                 else RUN_RECORDER if args.recorder else RUN_HEAT if args.heat \
-                else (RUN_SD_REPAIR if args.repair_card else RUN_SD) if args.sd_card else RUN
+                else (RUN_SD_REPAIR if args.repair_card else RUN_SD) if args.sd_card \
+                else RUN_SD_PULL if args.sd_card_pull else RUN
             timeout = TIMEOUT_LOAD if args.under_load else TIMEOUT_RECORDER if args.recorder \
-                else TIMEOUT_HEAT if args.heat else TIMEOUT_SD if args.sd_card else TIMEOUT
-            rc, _ = app.stream(mpc, script, timeout, out)
-            if args.sd_card:
+                else TIMEOUT_HEAT if args.heat else TIMEOUT_SD if args.sd_card \
+                else TIMEOUT_PULL if args.sd_card_pull else TIMEOUT
+            card = args.sd_card or args.sd_card_pull
+            if card:
+                # The pad player holds the card open for its takes (B2c): it lets go first, and starts again at
+                # the end.
+                out.say("  the pad player lets go of the SD card first (stopped, RAM state only; it starts again "
+                        "at the end):")
+                lrc, text = mpc.run(kexec.fill(app.CARD_LET_GO, WAIT=str(app.CARD_LET_GO_S)), test=True)
+                for line in text.strip().splitlines():
+                    out.say(f"    {line}")
+                if "pad player: was active" in text:
+                    restart = True
+                if lrc != 0:
+                    raise Stop("the SD card's windows didn't close (above); nothing was written to the card")
+            rc, text = app.stream(mpc, script, timeout, out)
+            if card:
                 out.say("  the SD card windows' own logs (read-only):")
                 _, text = mpc.run(WINDOW_LOGS, test=True)
                 for line in text.splitlines():
                     out.say(f"    {line}")
-            if rc == REFUSED and args.sd_card:
+            if rc == REFUSED and args.sd_card_pull:
+                out.say("  the SD card pull refused (reason above); nothing was written")
+                result = 2
+            elif rc != 0 and args.sd_card_pull:
+                raise Stop(f"mpfree-disktest --sd-card-pull ended with exit code {rc} (reason above); it writes "
+                           "nothing")
+            elif args.sd_card_pull:
+                pulled = next((ln for ln in text.splitlines() if ln.startswith("PULL-RESULT: ")), "")
+                out.say(f"  {pulled or 'PULL-RESULT: (none said)'}")
+                result = 0
+            elif rc == REFUSED and args.sd_card:
                 out.say("  the SD card test refused (reason above); it wrote no test file")
                 result = 2
             elif rc != 0 and args.sd_card:
@@ -527,6 +605,9 @@ def main(argv):
     except (Stop, KeyboardInterrupt) as err:
         out.say(f"\nSTOP: {str(err) or 'interrupted (Ctrl-C)'}")
         result = 1
+    if restart:
+        rc, text = mpc.run(app.APP_START, test=True)
+        out.say(f"  {text.strip() or f'no answer, exit code {rc}'} (started again)")
     rc, text = mpc.run(DF, test=True)
     for line in text.splitlines():
         out.say(f"  {line}")
@@ -544,6 +625,8 @@ def main(argv):
         else "the recorder test ran (numbers above)." if args.recorder \
         else "the heat test ran (numbers above); it wrote no file." if args.heat \
         else "the SD card test ran (numbers above); the card checked clean after." if args.sd_card \
+        else "the SD card was pulled and put back while read-only (above); nothing was written." \
+        if args.sd_card_pull \
         else "the disk test ran (numbers above)."
     stopped = "stopped early; the read-only test writes nothing on the stick." if args.read_only else "stopped early."
     out.say("\nRESULT: " + {0: ran, 2: "refused by the disk test; nothing was written on the stick.",

@@ -226,6 +226,13 @@ case "$1" in
       mpfree-test-screen.service) cat "$FAKE_SCREEN" ;;
       mpfree-test-app.service) cat "$FAKE_APP" ;;
       acvs.service) echo "$FAKE_ACVS" ;;
+      # FAKE_WINDOW: the pad player's SD card write window, open until asked to close (CARD_LET_GO).
+      mpfree-setup-sd-card-write.service)
+        if [ -n "$FAKE_WINDOW" ] && [ ! -e "$FAKE_ROOT/run/mpfree-app/sd-card-write.close" ]; then
+          echo activating
+        else
+          echo inactive
+        fi ;;
       *) echo inactive ;;
     esac ;;
   stop)

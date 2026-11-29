@@ -93,6 +93,9 @@ enum ReadOnly {
     NoCard,
     /// No card for this many requests, then the card.
     LateCard(u32),
+    /// Open; taken out while open once the test makes `pulled` in the
+    /// root, and back (answering requests again) once it makes `back`.
+    Pulled,
 }
 
 struct Window {
@@ -166,11 +169,13 @@ impl Services {
                         if i == 0 {
                             reads += 1;
                         }
+                        let out = root.join("pulled").exists() && !root.join("back").exists();
                         let refused = (i == 0
                             && match read {
                                 ReadOnly::NoCard => true,
                                 ReadOnly::LateCard(n) => reads <= n,
                                 ReadOnly::Open => false,
+                                ReadOnly::Pulled => out,
                             })
                             || (i == 1 && write == Write::Refuse)
                             || (i == 1 && write == Write::Marked && !repair);
@@ -201,6 +206,16 @@ impl Services {
                         );
                         log.push(format!("{} open", w.name));
                         open[i] = Some((ask, alive));
+                    }
+                    if i == 0
+                        && read == ReadOnly::Pulled
+                        && open[0].is_some()
+                        && root.join("pulled").exists()
+                        && !root.join("back").exists()
+                    {
+                        let (ask, _) = open[0].take().unwrap();
+                        status(w, &format!("state=closed\nmessage=The card was taken out while it was open. Nothing was written to it.\nask={ask}\n"));
+                        log.push("read taken out".into());
                     }
                     if open[i].is_some() && app.join(w.close).exists() {
                         let (ask, alive) = open[i].take().unwrap();
@@ -309,6 +324,16 @@ fn a_quick_sd_card_run_reports_every_step_and_leaves_nothing() {
         "12. 8 streams playing from USB while recording to SD",
         "13. 8 streams playing from SD while recording to USB",
         "14. Saving 4 files of 64 KiB to SD",
+        "15. SD: 8 takes recording and 8 streams playing, 3.10 MB/s recording and 3.10 MB/s playing",
+        "16. SD: 8 takes recording and 16 streams playing, 3.10 MB/s recording and 6.20 MB/s playing",
+        "17. 16 streams playing from USB while 8 takes record to SD",
+        "18. SD: step 15 with each take's room given first (fallocate",
+        "19. SD: step 15 with each take's pages dropped from the cache once synced",
+        "20. Directory changes one at a time: 4 empty files made, renamed and deleted",
+        "SD make: 4 ops",
+        "USB rename: 4 ops",
+        "SD fdatasync:",
+        "p99.9 ",
         "fdatasync:",
         "furthest behind schedule",
         "no temperature to read: the busy-core steps are left out",
@@ -316,6 +341,9 @@ fn a_quick_sd_card_run_reports_every_step_and_leaves_nothing() {
         "closed: Closed cleanly: 3 MiB written; the card checks clean.",
         "SUMMARY",
         "14. saving files to SD",
+        "17. play 16 USB + 8 takes SD",
+        "19. 15 with synced pages dropped",
+        "20. directory changes (p50)",
         "(left out)",
         "done",
     ] {
@@ -386,6 +414,7 @@ fn with_temperatures_the_steps_run_again_with_busy_cores() {
         "{text}"
     );
     assert_eq!(text.matches("\n14. Saving").count(), 2, "{text}");
+    assert_eq!(text.matches("\n20. Directory changes").count(), 2, "{text}");
     assert!(!text.contains("(left out)"), "{text}");
     assert_eq!(
         std::fs::read_dir(d.join("run/mpfree-data"))
@@ -610,4 +639,108 @@ fn the_sd_card_run_is_a_run_of_its_own() {
         assert_eq!(out.status.code(), Some(2), "{other}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("are different runs"));
     }
+}
+
+/// `--sd-card-pull` on the stand-in: the test pulls the card when the run
+/// says PULL-NOW and puts it back when it says PULL-BACK.
+fn run_pull(root: &Path) -> (Option<i32>, String, String) {
+    use std::io::BufRead;
+    let mut child = bin()
+        .arg("--desktop-test")
+        .arg(root)
+        .args(["--sd-card-pull", "--quick"])
+        .env_remove("MPFREE_DISKTEST_THERMAL")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut text = String::new();
+    for line in std::io::BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+    {
+        if line.starts_with("PULL-NOW") {
+            std::fs::write(root.join("pulled"), "").unwrap();
+        }
+        if line.starts_with("PULL-BACK") {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(root.join("back"), "").unwrap();
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        text,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_pull_while_read_only_is_waited_for_said_and_the_card_read_again_after() {
+    let d = scratch("pull");
+    let card = d.join("run/mpfree-sd");
+    card_files(&card);
+    let before = snapshot(&card, &card.join("MPFree"));
+    let svc = Services::start(&d, ReadOnly::Pulled, Write::Refuse);
+    let (code, text, err) = run_pull(&d);
+    let log = svc.log();
+    assert_eq!(code, Some(0), "{text}\n{err}");
+    for want in [
+        "== The SD card pulled while it is open read-only",
+        "asked for the read-only window",
+        "8 streams read 3 of the card's own files (4 files on it)",
+        "PULL-NOW: YOUR TURN: pull the SD card out",
+        "the card went ",
+        "read before it went: ",
+        "the window said so; no read failed within 1 s",
+        "the window: closed (The card was taken out while it was open. Nothing was written to it.)",
+        "PULL-BACK: YOUR TURN: put the SD card back",
+        "the card is back: 4 files (4 before)",
+        "closed: Closed. Nothing was written to the card.",
+        "PULL-RESULT: the window said so",
+        "done",
+    ] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+    for name in ["kit0", "Samples", "notes.txt"] {
+        assert!(!text.contains(name), "{name} printed in\n{text}");
+    }
+    // The write window is never asked; the read-only one opens, the card
+    // goes, the asks find no card until it is back, and it opens again.
+    // (A short second opening may close before its counter moves.)
+    let log: Vec<String> = log
+        .into_iter()
+        .filter(|l| l != "read alive moved")
+        .collect();
+    assert!(log.len() >= 4, "{log:?}");
+    assert_eq!(log[..2], ["read open", "read taken out"], "{log:?}");
+    assert_eq!(
+        log[log.len() - 2..],
+        ["read open", "read closed"],
+        "{log:?}"
+    );
+    assert!(
+        log[2..log.len() - 2].iter().all(|l| l == "read none"),
+        "{log:?}"
+    );
+    assert_eq!(snapshot(&card, &card.join("MPFree")), before);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn sd_card_pull_is_a_run_of_its_own() {
+    let d = scratch("pull-alone");
+    for more in [["--sd-card"], ["--read-only"], ["--repair-card"]] {
+        let out = bin()
+            .arg("--desktop-test")
+            .arg(&d)
+            .arg("--sd-card-pull")
+            .args(more)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{more:?}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
 }

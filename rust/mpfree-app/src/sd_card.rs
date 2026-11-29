@@ -605,6 +605,14 @@ impl Slot {
         self
     }
 
+    /// The write window left alone from now on: the card opens read-only
+    /// (a scripted run that doesn't need sd-card, script.rs [`SD_CARD`]).
+    ///
+    /// [`SD_CARD`]: crate::script::SD_CARD
+    pub fn read_only(&mut self) {
+        self.write = None;
+    }
+
     /// The pad player's card on the MPC.
     pub fn on_the_mpc(report_dir: &Path) -> Slot {
         Slot::new(
@@ -891,7 +899,141 @@ fn open_either(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// Tests: the stick's two windows stood in for in a folder, answering as
+    /// the services do, so a test (and the smoke session's workflows that
+    /// need sd-card) can open, save to, eject and open again a card that is a
+    /// folder: a request is answered `open` (the write window's with its
+    /// `MPFree` folder writable), a close `closed`.
+    pub(crate) mod stand_in {
+        use super::super::*;
+
+        /// Both windows, served on a thread until dropped.
+        pub struct StandIn {
+            pub dir: PathBuf,
+            /// The card's mount point; its `MPFree` folder is the writable one.
+            pub card: PathBuf,
+            stop: Arc<AtomicBool>,
+            serving: Option<thread::JoinHandle<()>>,
+        }
+
+        impl StandIn {
+            /// Both windows' files in `dir` (made, emptied first), the card at
+            /// `dir/card`.
+            pub fn start(dir: &Path) -> StandIn {
+                let _ = fs::remove_dir_all(dir);
+                let card = dir.join("card");
+                fs::create_dir_all(card.join("MPFree")).expect("the stand-in card");
+                fs::create_dir_all(dir.join("run")).expect("the stand-in /run");
+                for w in ["", "-write"] {
+                    fs::write(dir.join(format!("setup-sd-card{w}.sh")), "# stand-in\n")
+                        .expect("a stand-in service");
+                }
+                fs::write(
+                    dir.join("mounts"),
+                    format!("card {} exfat rw 0 0\n", card.display()),
+                )
+                .expect("the stand-in mounts");
+                let stop = Arc::new(AtomicBool::new(false));
+                let serving = {
+                    let (stop, dir, card) = (Arc::clone(&stop), dir.to_path_buf(), card.clone());
+                    thread::Builder::new()
+                        .name("sd-card-stand-in".into())
+                        .spawn(move || {
+                            while !stop.load(Ordering::Relaxed) {
+                                serve(&dir, &card);
+                                thread::sleep(Duration::from_millis(2));
+                            }
+                        })
+                        .ok()
+                };
+                StandIn {
+                    dir: dir.to_path_buf(),
+                    card,
+                    stop,
+                    serving,
+                }
+            }
+
+            /// One window's files: `""` the read-only one, `"-write"` the
+            /// write window.
+            pub fn paths(&self, w: &str) -> Paths {
+                Paths {
+                    service: self.dir.join(format!("setup-sd-card{w}.sh")),
+                    status: self.dir.join(format!("run/sd-card{w}-status")),
+                    request: self.dir.join(format!("run/sd-card{w}.request")),
+                    close: self.dir.join(format!("run/sd-card{w}.close")),
+                    alive: self.dir.join(format!("run/sd-card{w}.alive")),
+                    mounts: self.dir.join("mounts"),
+                }
+            }
+
+            /// The pad player's slot on these windows, quick to answer.
+            pub fn slot(&self) -> Slot {
+                let timing = Timing {
+                    poll: Duration::from_millis(5),
+                    answer: Duration::from_secs(5),
+                    close: Duration::from_secs(5),
+                    beat: Duration::from_millis(10),
+                };
+                Slot::new(self.paths(""), timing, PUT_AWAY).with_writing(self.paths("-write"))
+            }
+        }
+
+        impl Drop for StandIn {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+                if let Some(h) = self.serving.take() {
+                    let _ = h.join();
+                }
+                let _ = fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        /// One look at both windows' requests and closes.
+        fn serve(dir: &Path, card: &Path) {
+            for (w, write) in [("", false), ("-write", true)] {
+                let status = dir.join(format!("run/sd-card{w}-status"));
+                let request = dir.join(format!("run/sd-card{w}.request"));
+                let close = dir.join(format!("run/sd-card{w}.close"));
+                if let Ok(text) = fs::read_to_string(&request) {
+                    let _ = fs::remove_file(&request);
+                    let ask = text.lines().next().unwrap_or("").trim().to_string();
+                    let open = if write {
+                        format!(
+                            "state=open\nmessage=The SD card is open; its MPFree folder can be written.\nask={ask}\ncard=mmcblk1\nfs=exfat\nsectors=124735488\nmount={}\nwrite={}\nserial=5EC01A2B\n",
+                            card.display(),
+                            card.join("MPFree").display()
+                        )
+                    } else {
+                        format!(
+                            "state=open\nmessage=The SD card is open, read-only.\nask={ask}\ncard=mmcblk1\nfs=exfat\nsectors=124735488\nmount={}\ndirty=no\n",
+                            card.display()
+                        )
+                    };
+                    let _ = put(&status, &open);
+                }
+                if close.exists() {
+                    let _ = fs::remove_file(&close);
+                    let ask = fs::read_to_string(&status)
+                        .ok()
+                        .and_then(|t| parse_status(&t))
+                        .map(|s| s.ask)
+                        .unwrap_or_default();
+                    let said = if write {
+                        "Closed; the card checks clean."
+                    } else {
+                        "Closed. Nothing was written to the card."
+                    };
+                    let _ = put(
+                        &status,
+                        &format!("state=closed\nmessage={said}\nask={ask}\n"),
+                    );
+                }
+            }
+        }
+    }
+
     use super::*;
 
     struct Tmp(PathBuf);
@@ -938,6 +1080,38 @@ mod tests {
             alive: t.0.join("run/sd-card-write.alive"),
             mounts: t.0.join("mounts"),
         }
+    }
+
+    /// A scripted run that doesn't need sd-card (script.rs): its slot
+    /// never asks for the write window, even on a stick that has it, so
+    /// the card opens read-only.
+    #[test]
+    fn a_read_only_slot_never_asks_for_the_write_window() {
+        let dir = std::env::temp_dir().join(format!("mpfree-sd-card-ro-{}", std::process::id()));
+        let windows = stand_in::StandIn::start(&dir);
+        let mut slot = windows.slot();
+        assert!(slot.writes(), "this stick has the write window");
+        slot.read_only();
+        assert!(!slot.writes());
+        slot.open();
+        let end = Instant::now() + Duration::from_secs(5);
+        let card = loop {
+            let heard = slot.tick(true);
+            if let Some(c) = heard.iter().find_map(|h| match h {
+                Heard::Open(c) => Some(c.clone()),
+                _ => None,
+            }) {
+                break c;
+            }
+            assert!(Instant::now() < end, "never opened");
+            thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!(card.mount, windows.card);
+        assert!(card.write.is_none(), "read-only");
+        assert!(
+            read_status(&windows.paths("-write")).is_none(),
+            "the write window was never asked for"
+        );
     }
 
     fn quick() -> Timing {
