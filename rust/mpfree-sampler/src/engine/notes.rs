@@ -979,8 +979,7 @@ impl Engine {
         });
         let slice = match slice {
             Some((a, b)) => {
-                let frames = (l.data.len() / if l.stereo { 2 } else { 1 }) as i64;
-                let (a, b) = (a.max(0), b.min(frames));
+                let (a, b) = (a.max(0), b.min(l.frames));
                 if a >= b {
                     return None;
                 }
@@ -1290,6 +1289,13 @@ impl Engine {
         // pad's sound is cut short. A full voice past the full-voice limit
         // takes one of the full voices the same way. A streamed voice past
         // the streamed voice limit takes a streamed voice's.
+        // A sound not loaded (it stays on the stick) plays only from the
+        // stick: read any other way, or with streams off, it has nothing
+        // to play.
+        if l.data.is_empty() && streamed.is_none() {
+            self.stats.not_loaded_hits += 1;
+            return None;
+        }
         let stream_slot = streamed.and_then(|_| self.stream_victim());
         if stream_slot.is_some() {
             self.stats.stream_steals += 1;
@@ -1492,6 +1498,10 @@ impl Engine {
             let (from, to) = (start_frame.max(0) as u64, end.max(0) as u64);
             if v.stream.start(s.source, from, looping, to, s.top) {
                 v.data = None;
+            } else if l.data.is_empty() {
+                // No cursor in its slot, and no samples to read instead.
+                v.active = false;
+                self.stats.not_loaded_hits += 1;
             }
         }
         if self.tape != 1.0 {

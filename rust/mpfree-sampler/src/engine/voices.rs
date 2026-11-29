@@ -498,8 +498,17 @@ pub(super) struct VoiceStream {
     /// The voice playing now reads through the cursor.
     pub(super) on: bool,
     /// The fastest it reads (file frames an output frame): its layer's
-    /// promise ([`StreamLayer::top`]). Its step is held to it.
+    /// promise ([`StreamLayer::top`]).
     pub(super) top: f64,
+    /// The fastest it reads this part of the block: the faster of its
+    /// promise and its speed when the part's frames were gathered, so a
+    /// voice tuned past its promise live still plays at its pitch (the
+    /// stick may be late for it, counted). Its step is held to it until
+    /// the next part.
+    pub(super) part_top: f64,
+    /// It has read faster than its promise ([`Stats::past_promise`]),
+    /// counted once.
+    pub(super) past: bool,
 }
 
 impl VoiceStream {
@@ -527,6 +536,8 @@ impl VoiceStream {
         // ([`render_voice_stream`]), as a voice from memory does.
         k.set_read(StreamRead::Sinc8);
         self.top = top.clamp(f64::MIN_POSITIVE, MAX_STREAM_SPEED);
+        self.part_top = self.top;
+        self.past = false;
         self.on = true;
         true
     }

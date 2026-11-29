@@ -102,6 +102,14 @@ pub fn to_text(
             w.ids.insert(s.id(), i);
             w.line(&format!("source.{i}.file"), one_line(&file_of(s)));
             w.line(&format!("source.{i}.name"), one_line(&s.name));
+            // Automatic, the default, isn't written: a kit saved before
+            // step 22 opens as it was.
+            if s.memory != MemoryRule::Automatic {
+                w.line(
+                    &format!("source.{i}.memory"),
+                    word_of(s.memory, MEMORY_RULES),
+                );
+            }
         }
         w.line("chops", p.chop_sets.len());
         for (i, c) in p.chop_sets.iter().enumerate() {
@@ -181,6 +189,17 @@ fn write_pad(w: &mut Writer, at: &str, pad: &Pad) {
 pub fn from_text(
     text: &str,
     read: &mut dyn FnMut(&str) -> Result<Source, String>,
+) -> Result<Opened, String> {
+    from_text_with(text, &mut |f, _| read(f))
+}
+
+/// [`from_text`], with `read` told each sound's rule for memory as the
+/// first kit naming its file saved it (sampler plan step 22c), so it can
+/// leave a sound on the stick ([`Source::not_loaded`]) instead of reading
+/// it. Each source keeps its own kit's rule whatever `read` was told.
+pub fn from_text_with(
+    text: &str,
+    read: &mut dyn FnMut(&str, MemoryRule) -> Result<Source, String>,
 ) -> Result<Opened, String> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     if lines.next() != Some(FORMAT) {
@@ -275,7 +294,7 @@ fn read_kit(
     r: &mut Reader,
     kit: &str,
     files: &mut HashMap<String, Result<Source, String>>,
-    read: &mut dyn FnMut(&str) -> Result<Source, String>,
+    read: &mut dyn FnMut(&str, MemoryRule) -> Result<Source, String>,
 ) -> Project {
     let mut p = Project::new();
     let mut ids: Vec<Option<SourceId>> = Vec::new();
@@ -285,15 +304,20 @@ fn read_kit(
             ids.push(None);
             continue;
         };
+        let memory = r
+            .text(&format!("source.{i}.memory"))
+            .and_then(|m| from_word(&m, MEMORY_RULES))
+            .unwrap_or_default();
         let got = files
             .entry(file.clone())
-            .or_insert_with(|| read(&file))
+            .or_insert_with(|| read(&file, memory))
             .clone();
         match got {
             Ok(mut s) => {
                 if let Some(n) = r.text(&format!("source.{i}.name")) {
                     s.name = n;
                 }
+                s.memory = memory;
                 ids.push(Some(p.add_source(s)));
             }
             Err(e) => {
@@ -705,6 +729,11 @@ fn from_word<T: Copy>(s: &str, words: &[(&str, T)]) -> Option<T> {
     words.iter().find(|(w, _)| *w == s).map(|(_, v)| *v)
 }
 
+const MEMORY_RULES: &[(&str, MemoryRule)] = &[
+    ("automatic", MemoryRule::Automatic),
+    ("keep", MemoryRule::Keep),
+    ("stream", MemoryRule::Stream),
+];
 const GRAIN_MODES: &[(&str, GrainMode)] = &[
     ("cloud", GrainMode::Cloud),
     ("stretch", GrainMode::Stretch),

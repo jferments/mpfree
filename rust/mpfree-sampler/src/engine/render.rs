@@ -1247,7 +1247,7 @@ const STREAM_CHUNK: usize = FILTER_STEP as usize;
 /// plan step 22b): read from what the sound thread gathered for it this
 /// part of the block ([`Engine::run`], `Cursor::gather`), never from the
 /// player, so it renders on a lane as on the sound thread. It reads a
-/// chunk at its step (held to its top), then each frame takes the
+/// chunk at its step (held to its top for the part), then each frame takes the
 /// region's fades, the gains, envelopes and filter of every voice
 /// ([`finish`]); a step that moves ends the chunk on that frame, and the
 /// next one reads at the new step. It ends at its region's end; round a
@@ -1265,7 +1265,7 @@ pub(super) fn render_voice_stream<const FOLLOW: bool>(
         v.active = false;
         return 0;
     };
-    let top = v.stream.top;
+    let top = v.stream.part_top;
     let n = left.len().min(right.len());
     let mut buf = [0.0f32; 2 * STREAM_CHUNK];
     let mut old = [0.0f32; 2 * STREAM_CHUNK];

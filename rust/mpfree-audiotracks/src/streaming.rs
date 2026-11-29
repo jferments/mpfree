@@ -75,9 +75,9 @@ use mpfree_stream::coord::{
     Coordinator, DriveTimes, HoldId, HoldTier, IoThread, JobId, JobTier, Plan,
 };
 use mpfree_stream::format::Layout;
-use mpfree_stream::msg::MAX_SOURCES;
+use mpfree_stream::msg::{MAX_SOURCES, SAMPLER_SOURCES};
 use mpfree_stream::player::{Config, Player, UNIT};
-use mpfree_stream::policy::Device as Place;
+use mpfree_stream::policy::{self, Access, Class, Device as Place, Kind, Refill, Rule, TopSpeed};
 use mpfree_stream::status::Watch;
 use mpfree_stream::storage::{Card, CardHandle, Located};
 use mpfree_stream::times::Summary;
@@ -112,6 +112,16 @@ impl StreamConfig {
         }
     }
 
+    /// The same with room for `seconds` of stereo more at `rate` Hz: what
+    /// the sampler's sounds left on the stick hold of their starts
+    /// ([`SamplerAsk::Room`], sampler plan step 22c), so the tracks' plays
+    /// and starts keep theirs.
+    pub fn and_room(mut self, seconds: u32, rate: u32) -> StreamConfig {
+        let samples = seconds as usize * rate as usize * 2;
+        self.cache.slots += samples.div_ceil(UNIT);
+        self
+    }
+
     /// The cache's size in bytes.
     pub fn cache_bytes(&self) -> usize {
         self.cache.slots * UNIT * std::mem::size_of::<f32>()
@@ -132,15 +142,24 @@ pub fn check_file(path: &Path, channels: usize, frames: usize, rate: u32) -> Res
 /// `rate` Hz, if it isn't. Without `frames` (a file still being written,
 /// so its length grows) only its channels and rate count.
 fn mismatch(l: &Layout, channels: usize, frames: Option<usize>, rate: u32) -> Option<String> {
+    mismatch_of("the take", l, channels, frames, rate)
+}
+
+/// [`mismatch`] for `what` (the take, or a sampler's sound at its own
+/// rate).
+fn mismatch_of(
+    what: &str,
+    l: &Layout,
+    channels: usize,
+    frames: Option<usize>,
+    rate: u32,
+) -> Option<String> {
     if usize::from(l.channels) != channels {
-        Some(format!(
-            "it has {} channels, the take {channels}",
-            l.channels
-        ))
+        Some(format!("it has {} channels, {what} {channels}", l.channels))
     } else if let Some(frames) = frames.filter(|&f| l.frames != f as u64) {
-        Some(format!("it has {} frames, the take {frames}", l.frames))
+        Some(format!("it has {} frames, {what} {frames}", l.frames))
     } else if l.rate != rate {
-        Some(format!("it is at {} Hz, the tracks at {rate} Hz", l.rate))
+        Some(format!("it is at {} Hz, {what} at {rate} Hz", l.rate))
     } else if frames.is_some() && l.cut_short {
         Some("it holds less audio than its header says".into())
     } else {
@@ -225,6 +244,72 @@ pub(crate) enum ToStream {
         root: PathBuf,
         card: Card,
     },
+    /// What the sampler asks for its sounds left on the stick.
+    Sampler(SamplerAsk),
+}
+
+/// What the sampler asks of the stream thread for its sounds left on the
+/// stick (sampler plan step 22c), on sources of its own
+/// ([`SAMPLER_SOURCES`]): the tracks' sources and holds are never touched.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SamplerAsk {
+    /// At most this many samples (frames times channels) of the cache for
+    /// the sampler's starts from now on: the room
+    /// [`StreamConfig::and_room`] added. Starts already held stay.
+    Room { samples: u64 },
+    /// Open the sound file at `path` as source `source` if it holds
+    /// `channels` and `frames` at `rate` Hz, and hold its start from each
+    /// of `starts` in the cache, long enough to play through the stick's
+    /// refill at `top` ([`policy::start_frames`]). `ask` is the sampler's
+    /// own number, given back with the answer. From the stick only: a file
+    /// on the card fails.
+    Open {
+        ask: u32,
+        source: u16,
+        path: PathBuf,
+        channels: usize,
+        frames: u64,
+        rate: u32,
+        class: Class,
+        top: TopSpeed,
+        starts: Vec<u64>,
+    },
+    /// Hold source `source`'s starts again, for `top` and `starts` in
+    /// place of what it held, if it is still generation `gen`: a faster
+    /// promise, or its pads edited.
+    Hold {
+        source: u16,
+        gen: u32,
+        top: TopSpeed,
+        starts: Vec<u64>,
+    },
+    /// Close source `source`, if it is still generation `gen`; its starts
+    /// go.
+    Close { source: u16, gen: u32 },
+}
+
+/// What the stream thread answers the sampler ([`SamplerAsk`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SamplerAnswer {
+    /// Ask `ask` opened `source` at generation `gen`, and its starts are
+    /// held if `held`; if not, they didn't fit beside what plays and the
+    /// sampler's room, and the sampler loads the sound whole.
+    Open {
+        ask: u32,
+        source: u16,
+        gen: u32,
+        held: bool,
+    },
+    /// Ask `ask` couldn't open `source`, or it doesn't hold what the sound
+    /// does: nothing stays open.
+    Failed { ask: u32, source: u16, why: String },
+    /// Its starts held again ([`SamplerAsk::Hold`]), or not: then it holds
+    /// none.
+    Held { source: u16, gen: u32, held: bool },
+    /// Its starts were given back for room (what plays needed it), or its
+    /// file can't be read any more: a hit may miss from now on, so the
+    /// sampler loads it whole or holds it again.
+    GivenBack { source: u16, gen: u32 },
 }
 
 /// The start of a region of a take on its file, to hold in the cache:
@@ -279,7 +364,24 @@ pub(crate) enum FromStream {
     CueShort { cue: u32 },
     /// It was held, and has been given back for room.
     CueGivenBack { cue: u32 },
+    /// For the sampler.
+    Sampler(SamplerAnswer),
 }
+
+/// A sampler source open on the stream thread: its generation, what kind
+/// of sound it is (as opened, for its holds again), the holds on its
+/// starts, and the samples they take.
+#[derive(Clone, Debug)]
+struct SamplerSide {
+    gen: u32,
+    class: Class,
+    holds: Vec<HoldId>,
+    samples: u64,
+}
+
+/// A held start lasts the stick's refill and this much more, as the
+/// tracks' starts do, in seconds.
+const SAMPLER_MARGIN_S: f64 = 0.5;
 
 /// A cue's hold on the stream thread: the parts it needs, and whether the
 /// host has heard they are all in the cache.
@@ -444,6 +546,8 @@ fn run(
         cues: Vec::new(),
         cards: Vec::new(),
         on_card: vec![None; MAX_SOURCES],
+        sampler: vec![None; SAMPLER_SOURCES.len()],
+        sampler_room: 0,
         board,
         watch: Watch::new(),
         looked: Instant::now(),
@@ -504,6 +608,11 @@ struct Side {
     /// Each source opened from a card: what it was opened as, so it can
     /// open again once its card is back.
     on_card: Vec<Option<OnCard>>,
+    /// The sampler's sources open, from [`SAMPLER_SOURCES`]'s first, and
+    /// the samples of the cache its starts may take
+    /// ([`SamplerAsk::Room`]).
+    sampler: Vec<Option<SamplerSide>>,
+    sampler_room: u64,
     /// Where each drive's read timings go.
     board: Board,
     /// What System status was last told, and when.
@@ -558,6 +667,18 @@ impl Side {
         }
         let (mut lost, mut live) = (0, true);
         while let Some(tag) = self.c.lost() {
+            // A sampler source is the sampler's to hear about, at any
+            // generation: never a card removed for System status.
+            if Self::sampler_slot(tag.source).is_some() {
+                if let Some(gen) = self.sampler_gone(tag.source, Some(tag.gen)) {
+                    let source = tag.source;
+                    live &= answer(FromStream::Sampler(SamplerAnswer::GivenBack {
+                        source,
+                        gen,
+                    }));
+                }
+                continue;
+            }
             lost += 1;
             let away = self
                 .on_card
@@ -676,11 +797,21 @@ impl Side {
                 true
             }
             ToStream::Project => {
-                // Every hold goes with the sources.
-                self.c.new_project();
-                self.gens.fill(0);
-                self.heads.clear();
-                self.cues.clear();
+                // The tracks' sources go, and their holds with them; the
+                // sampler's sources, theirs and what the cache holds of
+                // them stay (sampler plan step 22c).
+                for take in 0..SAMPLER_SOURCES.start as u16 {
+                    self.c.close(take);
+                }
+                for (id, _) in self.heads.drain(..) {
+                    self.c.release_hold(id);
+                }
+                for h in self.cues.drain(..) {
+                    for id in h.ids {
+                        self.c.release_hold(id);
+                    }
+                }
+                self.gens[..SAMPLER_SOURCES.start].fill(0);
                 self.on_card.fill(None);
                 true
             }
@@ -705,6 +836,7 @@ impl Side {
                 }
                 !back || self.reopen(&root, answer)
             }
+            ToStream::Sampler(a) => self.sampler(a, answer),
             ToStream::Read { job, path } => match match card_of(&self.cards, &path) {
                 Some(card) => self
                     .c
@@ -810,6 +942,199 @@ impl Side {
             })
     }
 
+    /// The sampler's source `source`'s slot, if it is one of its own.
+    fn sampler_slot(source: u16) -> Option<usize> {
+        usize::from(source)
+            .checked_sub(SAMPLER_SOURCES.start)
+            .filter(|&i| i < SAMPLER_SOURCES.len())
+    }
+
+    /// The samples the sampler's starts take now.
+    fn sampler_used(&self) -> u64 {
+        self.sampler.iter().flatten().map(|x| x.samples).sum()
+    }
+
+    /// A sampler source's starts go (it stays open), if it is open at
+    /// `gen` (any, for None): its generation, else None.
+    fn sampler_gone(&mut self, source: u16, gen: Option<u32>) -> Option<u32> {
+        let i = Self::sampler_slot(source)?;
+        let x = self.sampler[i]
+            .as_mut()
+            .filter(|x| gen.is_none_or(|g| g == x.gen))?;
+        for id in x.holds.drain(..) {
+            self.c.release_hold(id);
+        }
+        x.samples = 0;
+        Some(x.gen)
+    }
+
+    /// A hold the coordinator gave back for room, if it was one of a
+    /// sampler source's starts: the rest of its starts go too, and the
+    /// sampler hears it. None if it wasn't one, else whether the answer
+    /// went.
+    fn sampler_given_back(
+        &mut self,
+        id: HoldId,
+        answer: &impl Fn(FromStream) -> bool,
+    ) -> Option<bool> {
+        let i = self
+            .sampler
+            .iter()
+            .position(|x| x.as_ref().is_some_and(|x| x.holds.contains(&id)))?;
+        let source = (SAMPLER_SOURCES.start + i) as u16;
+        if let Some(x) = self.sampler[i].as_mut() {
+            x.holds.retain(|&h| h != id);
+        }
+        let gen = self.sampler_gone(source, None)?;
+        Some(answer(FromStream::Sampler(SamplerAnswer::GivenBack {
+            source,
+            gen,
+        })))
+    }
+
+    /// Hold sampler source `source`'s start from each of `starts`, long
+    /// enough for the stick's refill at `top`, within the sampler's room:
+    /// all of them, or none (and its holds before go either way).
+    fn sampler_hold(&mut self, source: u16, class: Class, top: TopSpeed, starts: &[u64]) -> bool {
+        self.sampler_gone(source, None);
+        let (Some(i), Some(l)) = (Self::sampler_slot(source), self.c.layout(source)) else {
+            return false;
+        };
+        let kind = Kind {
+            class,
+            access: Access::VaryingSpeed,
+            rule: Rule::PreferStreaming,
+            device: Place::Stick,
+            top,
+        };
+        let refill = Refill {
+            stall_s: self.c.stall(),
+            decode_s: 0.0,
+            deliver_s: SAMPLER_MARGIN_S,
+        };
+        let n = policy::start_frames(&kind, &refill, l.rate).max(1);
+        let parts: Vec<(u16, u64, u64)> = starts
+            .iter()
+            .filter(|&&at| at < l.frames)
+            .map(|&at| (source, at, at.saturating_add(n).min(l.frames)))
+            .collect();
+        let samples: u64 = parts
+            .iter()
+            .map(|p| (p.2 - p.1) * u64::from(l.channels))
+            .sum();
+        if parts.is_empty() || self.sampler_used() + samples > self.sampler_room {
+            return false;
+        }
+        match self.c.hold_all(&parts, None, HoldTier::Head) {
+            Ok(ids) => {
+                if let Some(x) = self.sampler[i].as_mut() {
+                    x.holds = ids;
+                    x.samples = samples;
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// One of the sampler's asks. False once the answer can't go.
+    fn sampler(&mut self, a: SamplerAsk, answer: &impl Fn(FromStream) -> bool) -> bool {
+        let said = match a {
+            SamplerAsk::Room { samples } => {
+                self.sampler_room = samples;
+                return true;
+            }
+            SamplerAsk::Open {
+                ask,
+                source,
+                path,
+                channels,
+                frames,
+                rate,
+                class,
+                top,
+                starts,
+            } => {
+                let failed = |why: String| SamplerAnswer::Failed { ask, source, why };
+                let Some(i) = Self::sampler_slot(source) else {
+                    return answer(FromStream::Sampler(failed(format!(
+                        "source {source} isn't one of the sampler's"
+                    ))));
+                };
+                // Whatever it was goes first.
+                self.sampler_gone(source, None);
+                self.sampler[i] = None;
+                self.c.close(source);
+                if card_of(&self.cards, &path).is_some() {
+                    failed("it is on the card, and the sampler streams from the stick only".into())
+                } else {
+                    match self.c.open(source, &path) {
+                        Err(why) => failed(why),
+                        Ok(tag) => {
+                            let why = match self.c.layout(source) {
+                                None => Some("it isn't a sound file the stream layer reads".into()),
+                                Some(l) => mismatch_of(
+                                    "the sound",
+                                    &l,
+                                    channels,
+                                    Some(frames as usize),
+                                    rate,
+                                ),
+                            };
+                            match why {
+                                Some(why) => {
+                                    self.c.close(source);
+                                    failed(why)
+                                }
+                                None => {
+                                    self.sampler[i] = Some(SamplerSide {
+                                        gen: tag.gen,
+                                        class,
+                                        holds: Vec::new(),
+                                        samples: 0,
+                                    });
+                                    let held = self.sampler_hold(source, class, top, &starts);
+                                    SamplerAnswer::Open {
+                                        ask,
+                                        source,
+                                        gen: tag.gen,
+                                        held,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SamplerAsk::Hold {
+                source,
+                gen,
+                top,
+                starts,
+            } => {
+                let Some(class) = Self::sampler_slot(source)
+                    .and_then(|i| self.sampler[i].as_ref())
+                    .filter(|x| x.gen == gen)
+                    .map(|x| x.class)
+                else {
+                    return true;
+                };
+                let held = self.sampler_hold(source, class, top, &starts);
+                SamplerAnswer::Held { source, gen, held }
+            }
+            SamplerAsk::Close { source, gen } => {
+                if self.sampler_gone(source, Some(gen)).is_some() {
+                    if let Some(i) = Self::sampler_slot(source) {
+                        self.sampler[i] = None;
+                    }
+                    self.c.close(source);
+                }
+                return true;
+            }
+        };
+        answer(FromStream::Sampler(said))
+    }
+
     /// Grow take `take`'s source, if it is recording `rec`'s file opened
     /// as it grew, to `frames`: None if it isn't.
     fn grow(&mut self, take: u16, rec: RecordingId, frames: u64) -> Option<Result<(), String>> {
@@ -894,7 +1219,9 @@ impl Side {
         // Holds given back before now were the old heads' (or a cue's,
         // whose host hears it).
         while let Some(id) = self.c.given_back() {
-            if !self.heads.iter().any(|&(h, _)| h == id) {
+            if !self.heads.iter().any(|&(h, _)| h == id)
+                && self.sampler_given_back(id, answer).is_none()
+            {
                 self.cue_given_back(id, answer);
             }
         }
@@ -929,6 +1256,10 @@ impl Side {
             if self.heads.iter().any(|&(h, _)| h == id) {
                 gone = true;
                 self.heads.retain(|&(h, _)| h != id);
+            } else if let Some(went) = self.sampler_given_back(id, answer) {
+                if !went {
+                    return false;
+                }
             } else if !self.cue_given_back(id, answer) {
                 return false;
             }

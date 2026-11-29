@@ -92,9 +92,9 @@ use crate::hits::{self, HitCell};
 use crate::model::{
     edge_gain, ChannelPick, Fade, GrainMode, GrainParams, GrainRoutes, Keys, KeysPlay, LayerSelect,
     Levels, LfoShape, LfoTarget, LoopMode, MasterFx, Mono, PadLfo, PadsPlay, Pcm, PitchEnv,
-    PlayMode, PressureRoute, PressureTarget, Project, RouteFrom, SliceSet, WarpMethod, GLIDE_MS,
-    GRAIN_GLIDE_MAX_MS, LFO_BEATS, LFO_RATE_HZ, PADS, PITCH_DECAY_MS, PITCH_ENV_ST, RANDOM_OCTAVES,
-    RANDOM_RES, VEL_ATTACK_MS,
+    PlayMode, PressureRoute, PressureTarget, Project, RouteFrom, SliceSet, SourceId, WarpMethod,
+    GLIDE_MS, GRAIN_GLIDE_MAX_MS, LFO_BEATS, LFO_RATE_HZ, PADS, PITCH_DECAY_MS, PITCH_ENV_ST,
+    RANDOM_OCTAVES, RANDOM_RES, VEL_ATTACK_MS,
 };
 use crate::warp::{CopyMap, Warps};
 use mpfree_grain::{Budget, GrainFx, GrainSource, GrainVoice, MIN_SPAN};
@@ -397,7 +397,8 @@ impl Engine {
     /// every slot's frames missed since the last part counted (in the
     /// player's count and [`Stats::stream_missed`]), and for each voice
     /// playing from the stick, its loop brought up to date and its next
-    /// `frames` gathered at its top speed. With no player the voices play
+    /// `frames` gathered at its top speed for the part: the faster of its
+    /// promise and its speed now. With no player the voices play
     /// silence, counted. The lane's share only while it is here (away, it
     /// renders nothing). Never allocates.
     fn gather_streams(&mut self, player: Option<&mut Player>, frames: usize) {
@@ -419,6 +420,14 @@ impl Engine {
             let missed = k.take_missed();
             self.stats.stream_missed += missed;
             let on = v.active && v.stream.on;
+            if on {
+                let now = (v.step as f64 / ONE as f64).min(MAX_STREAM_SPEED);
+                v.stream.part_top = v.stream.top.max(now);
+                if now > v.stream.top && !v.stream.past {
+                    v.stream.past = true;
+                    self.stats.past_promise += 1;
+                }
+            }
             match player.as_deref_mut() {
                 Some(p) => {
                     p.count_missed(missed);
@@ -427,7 +436,7 @@ impl Engine {
                             v.looping
                                 .then_some((v.loop_start.max(0) as u64, v.loop_end.max(0) as u64)),
                         );
-                        k.gather(p, frames, v.stream.top);
+                        k.gather(p, frames, v.stream.part_top);
                     }
                 }
                 None if on => {

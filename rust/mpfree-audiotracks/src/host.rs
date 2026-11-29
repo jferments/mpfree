@@ -78,7 +78,8 @@ use crate::files::{
 use crate::render::{Provenance, RenderDesc};
 use crate::save::{Saved, TakeFile};
 use crate::streaming::{
-    self, Board, FromStream, Head, Read, Stream, StreamConfig, Syncs, Timings, ToStream,
+    self, Board, FromStream, Head, Read, SamplerAnswer, SamplerAsk, Stream, StreamConfig, Syncs,
+    Timings, ToStream,
 };
 use crate::stretch::{fit_ratio, StretchJob};
 use crate::{
@@ -141,6 +142,10 @@ const PROBLEMS: usize = 64;
 const PLAYER_LOOK_EVERY: u64 = 64;
 /// Answers about cues' audio waiting to be taken, at most (made at start).
 const CUE_ANSWERS: usize = 64;
+/// The sampler's answers kept for it at most: two for each of its sources
+/// (an open and a give-back) before it takes them.
+const SAMPLER_ANSWERS: usize =
+    2 * (mpfree_stream::msg::SAMPLER_SOURCES.end - mpfree_stream::msg::SAMPLER_SOURCES.start);
 
 /// What the host says about the audio a cue waits for
 /// ([`AudioHost::hold_cue`], [`AudioHost::cue_audio`]).
@@ -326,6 +331,8 @@ enum ToWorker {
     Stream(Box<StreamConfig>),
     /// Hold these regions' starts in the cache (the room comes back).
     Heads(Vec<Head>),
+    /// The sampler's ask for its sounds left on the stick.
+    Sampler(SamplerAsk),
     /// Hold what cue `cue` needs from takes on their files.
     Cue {
         cue: u32,
@@ -671,6 +678,15 @@ pub struct AudioHost {
     /// found no room are counted.
     cue_answers: Vec<(u32, CueAudio)>,
     pub cue_answers_lost: u64,
+    /// The stream thread's answers to the sampler, for it to take between
+    /// periods ([`AudioHost::sampler_answer`]), and those with no room:
+    /// all of them, and the give-backs apart, since a lost one leaves the
+    /// sampler thinking a sound's starts are held. Two a source, taken
+    /// every period, never fill (a source has at most an open or a hold
+    /// and a give-back waiting), so both stay 0.
+    sampler_answers: Vec<SamplerAnswer>,
+    pub sampler_answers_lost: u64,
+    pub sampler_given_back_lost: u64,
     /// The transport's loop, as its blocks last said.
     loop_range: Option<(Tick, Tick)>,
     /// That project's tracks (its takes taken out), waiting until every
@@ -790,6 +806,9 @@ impl AudioHost {
             clip_starts: Vec::new(),
             cue_answers: Vec::with_capacity(CUE_ANSWERS),
             cue_answers_lost: 0,
+            sampler_answers: Vec::with_capacity(SAMPLER_ANSWERS),
+            sampler_answers_lost: 0,
+            sampler_given_back_lost: 0,
             loop_range: None,
             render: RenderSide::new(),
         }
@@ -870,6 +889,25 @@ impl AudioHost {
         if self.streaming {
             self.send(ToWorker::LetCueGo { cue });
         }
+    }
+
+    /// Ask the stream thread for the sampler's sounds left on the stick
+    /// (sampler plan step 22c): its answers come back through
+    /// [`AudioHost::sampler_answer`]. False (nothing sent) unless takes
+    /// stream, since the sampler's sources share their stream layer.
+    pub fn sampler_ask(&mut self, a: SamplerAsk) -> bool {
+        if !self.streaming {
+            return false;
+        }
+        self.send(ToWorker::Sampler(a));
+        true
+    }
+
+    /// The stream thread's next answer to the sampler, oldest first. Take
+    /// them between periods: a failure's words are freed where they are
+    /// taken.
+    pub fn sampler_answer(&mut self) -> Option<SamplerAnswer> {
+        (!self.sampler_answers.is_empty()).then(|| self.sampler_answers.remove(0))
     }
 
     /// The next answer about a cue's audio, oldest first.
@@ -2455,6 +2493,19 @@ impl AudioHost {
             FromStream::CueHeld { cue } => self.cue_said(cue, CueAudio::Held),
             FromStream::CueShort { cue } => self.cue_said(cue, CueAudio::Short),
             FromStream::CueGivenBack { cue } => self.cue_said(cue, CueAudio::GivenBack),
+            FromStream::Sampler(a) => {
+                if self.sampler_answers.len() < SAMPLER_ANSWERS {
+                    self.sampler_answers.push(a);
+                } else {
+                    // Never while the sampler takes its answers (above): a
+                    // failure dropped here would free its words on the
+                    // audio thread.
+                    self.sampler_answers_lost += 1;
+                    if matches!(a, SamplerAnswer::GivenBack { .. }) {
+                        self.sampler_given_back_lost += 1;
+                    }
+                }
+            }
             FromStream::Open {
                 take,
                 rec,
@@ -3930,6 +3981,10 @@ impl Worker {
             }
             ToWorker::Heads(heads) => {
                 self.to_stream(ToStream::Heads(heads));
+                return None;
+            }
+            ToWorker::Sampler(a) => {
+                self.to_stream(ToStream::Sampler(a));
                 return None;
             }
             ToWorker::Cue { cue, parts } => {

@@ -183,6 +183,7 @@ mod sampler_commands;
 mod screen_cost;
 mod screen_picture;
 mod script;
+mod stick_sounds;
 // The SD card's windows, the pad player's side, for the Browser's "SD card" place.
 mod sd_card;
 // Recording to the SD card's MPFree folder when it opens for saving (S2b, B2b; switched off until B2c).
@@ -4459,6 +4460,28 @@ fn sampler_status(player: &sampler::Player, time: &RenderTime) -> String {
         c.skipped_grains,
         c.faded_grains,
         c.held_back_clouds
+    ) + &stick_status(&c)
+}
+
+/// The pads from the stick's part of the sampler's status line (sampler
+/// plan step 22c), once anything has played from there or missed it.
+fn stick_status(c: &sampler::Counters) -> String {
+    if c.stream_voices == 0
+        && c.stream_missed == 0
+        && c.stream_steals == 0
+        && c.not_loaded_hits == 0
+        && c.past_promise == 0
+    {
+        return String::new();
+    }
+    format!(
+        "; from the stick: {} voices now, {:.2} s silent (the stick late), {} taken for the limit, \
+         {} hits with no sound, {} past their promised speed",
+        c.stream_voices,
+        c.stream_missed as f64 / f64::from(RATE),
+        c.stream_steals,
+        c.not_loaded_hits,
+        c.past_promise
     )
 }
 
@@ -10651,6 +10674,9 @@ fn player_session(
     // (kept here, never freed on this thread), how many views were swapped
     // in, its playheads, and whether a view changed the playing kit's pads.
     let mut view_back: Option<gui::ToUi> = None;
+    // The stream thread's answer about a kit's sound left on the stick on
+    // its way to the screen (sampler plan step 22c).
+    let mut stick_back: Option<gui::ToUi> = None;
     // The browser's preview playing, and one going back to be freed.
     let mut preview: Option<Box<preview::Preview>> = None;
     let mut preview_back: Option<Box<preview::Preview>> = None;
@@ -10945,8 +10971,17 @@ fn player_session(
         .workflow
         .as_ref()
         .is_some_and(|w| w.needs.iter().any(|n| n == script::STREAM_AUDIO));
+    // Dev's "Pads from the stick" (sampler plan step 22c) shares the
+    // takes' stream layer: its sounds' starts get room of their own in the
+    // cache.
+    let pads_stream = app.settings.stream_pads;
     if app.settings.stream_audio || script_streams {
-        if let Some(bytes) = tracks.stream(audio_memory.seconds()) {
+        let started = if pads_stream {
+            tracks.stream_with_pads(audio_memory.seconds(), sampler::PAD_STARTS_S)
+        } else {
+            tracks.stream(audio_memory.seconds())
+        };
+        if let Some(bytes) = started {
             out.say(&format!(
                 "audio tracks: takes play from their files ({}), through a {} MB cache",
                 if app.settings.stream_audio {
@@ -10967,6 +11002,23 @@ fn player_session(
         }
         app.settings.audio_streams = tracks.streams();
         out.show(gui::ToUi::Settings(app.settings.clone()));
+    }
+    if pads_stream {
+        if tracks.streams() {
+            player.enable_streams();
+            app.settings.pad_streams = true;
+            out.say(&format!(
+                "sampler: pads may play sounds from the stick (Dev, MENU: Pads from the stick), \
+                 {} voices at most, their starts in {} s of the cache",
+                sampler::STREAM_VOICES,
+                sampler::PAD_STARTS_S
+            ));
+            out.show(gui::ToUi::Settings(app.settings.clone()));
+        } else {
+            out.say(
+                "sampler: Pads from the stick waits for Audio tracks from their files (Dev, MENU)",
+            );
+        }
     }
     // Loops play on audio tracks (phase 4e.5: for everyone), their layers
     // as recordings (phase 4c.2).
@@ -12393,6 +12445,12 @@ fn player_session(
                     }
                 }
                 gui::FromUi::SampleGain(db) => rec_gain = 10f32.powf(db / 20.0),
+                // A kit's sound left on the stick, to the audio tracks'
+                // stream thread. Pads stream only while takes do, so it is
+                // never refused (and so never dropped here).
+                gui::FromUi::PadStick(a) => {
+                    tracks.sampler_ask(a);
+                }
                 gui::FromUi::SampleSource(src) => {
                     if src != rec_source {
                         rec_source = src;
@@ -12551,6 +12609,20 @@ fn player_session(
         }
         if let Some(m) = view_back.take() {
             view_back = out.try_show(m).err();
+        }
+        // The stream thread's answers about the kits' sounds left on the
+        // stick, a few a period, to the screen.
+        for _ in 0..8 {
+            let Some(m) = stick_back
+                .take()
+                .or_else(|| tracks.sampler_answer().map(gui::ToUi::PadStick))
+            else {
+                break;
+            };
+            stick_back = out.try_show(m).err();
+            if stick_back.is_some() {
+                break;
+            }
         }
         for b in project_back.iter_mut() {
             if let Some(m) = b.take() {
@@ -17132,6 +17204,16 @@ fn player_session(
                         peak_grains: c.peak_grains,
                         window_waits: c.window_waits,
                         track_files: tracks.stream_numbers(),
+                        pad_stick: app
+                            .settings
+                            .pad_streams
+                            .then(|| debug_page::PadStickNumbers {
+                                voices: c.stream_voices,
+                                silent_s: c.stream_missed as f64 / f64::from(RATE),
+                                steals: c.stream_steals,
+                                not_loaded_hits: c.not_loaded_hits,
+                                past_promise: c.past_promise,
+                            }),
                         faded_grains: c.faded_grains,
                         held_back_clouds: c.held_back_clouds,
                         crowded_s: c.crowded_ms as f32 / 1000.0,

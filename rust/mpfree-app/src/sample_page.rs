@@ -125,6 +125,7 @@ use crate::mixing::Captured;
 use crate::modpanels::PadFx;
 use crate::sampler::{Cloud, PadParam, Playheads, RecFeed, RecSource, ViewSwap};
 use crate::sampler_commands::{self, Change, Command, Landing, SceneSlot};
+use crate::stick_sounds::{OnStick, StickSounds};
 use crate::views::Summary;
 use mpfree_fx::{CapturePoint, StripId};
 use mpfree_sampler_ui::command::{Lands, Recorded};
@@ -229,6 +230,10 @@ const KIT: &str = "kit";
 
 /// The browser's Load, on the file lane (one at a time).
 const LOAD: &str = "load";
+
+/// A sound left on the stick loading whole, on the file lane (sampler plan
+/// step 22c).
+const WHOLE: &str = "whole";
 
 /// A job's id from what it is for (a Put on audio track's sound and span,
 /// a Normalize's layer), so the same asked for again while it waits takes
@@ -874,9 +879,17 @@ type KitLoading = (Receiver<Read>, usize, String);
 type Read = Result<(Opened, Vec<String>), String>;
 /// A project's kits as opened: [`Read`]'s, and the views read from the
 /// sounds' cache files ([`cached_views`]).
-type ProjectRead = Result<(Opened, Vec<String>, Vec<Arc<SourceView>>), String>;
+type ProjectRead = Result<(Opened, Vec<String>, Vec<Arc<SourceView>>, Vec<OnStick>), String>;
 
 pub type ReadSample = Box<dyn Fn(&str) -> Result<Vec<u8>, String> + Send>;
+
+/// Where a project's sound file is on the drive, by its name in the
+/// project's `samples/`, for a sound that may stay on the stick (sampler
+/// plan step 22c).
+pub type LocateSample = Box<dyn Fn(&str) -> Option<PathBuf> + Send>;
+
+/// A sound left on the stick, loaded whole (or why not).
+type Whole = (OnStick, Result<Source, String>);
 
 pub struct SamplePage {
     projects: Vec<Project>,
@@ -1151,6 +1164,12 @@ pub struct SamplePage {
     gear_out: Option<GearOut>,
     /// A project's kits being read and decoded ([`SamplePage::open_part`]).
     opening: Option<Receiver<ProjectRead>>,
+    /// Dev's "Pads from the stick" in this start, the kits' sounds left on
+    /// the stick, and those loading whole as they come in (sampler plan
+    /// step 22c, [`crate::stick_sounds`]).
+    stick_on: bool,
+    stick: StickSounds,
+    wholes: (mpsc::Sender<Whole>, Receiver<Whole>),
     /// What the project's kits left out, a few words each, for the app
     /// ([`SamplePage::take_left_out`]).
     left_out: Vec<String>,
@@ -1386,6 +1405,9 @@ impl SamplePage {
             auto_last: String::new(),
             gear_out: None,
             opening: None,
+            stick_on: false,
+            stick: StickSounds::new(),
+            wholes: mpsc::channel(),
             left_out: Vec::new(),
             kit_loading: None,
             loading: None,
@@ -2650,6 +2672,17 @@ impl SamplePage {
             None => p.pad(self.pad)?,
         };
         let source = p.source(sound.layers.get(layer)?.region.source)?;
+        // A sound left on the stick is edited in memory: it loads whole,
+        // and the page shows it once it has (sampler plan step 22c).
+        if !source.loaded() {
+            let id = source.id();
+            if self.stick.load(id) {
+                self.told
+                    .push(format!("Loading {} from the stick", source.name));
+            }
+            self.start_wholes();
+            return None;
+        }
         let view = self.sources.get(source);
         let mut st = match take {
             Some(i) => WaveState::of_take(p, i, layer, view),
@@ -6148,6 +6181,7 @@ impl SamplePage {
             _ if i.pads_play && i.pads > 0 => format!("Keys on {}", pads(i.pads)),
             _ if i.pads_play => "What the pads play".to_string(),
             _ if i.keys_play => "What keys play".to_string(),
+            _ if i.memory => "Memory".to_string(),
             _ if i.sources > 0 && i.pads > 0 => format!("New sample on {}", pads(i.pads)),
             _ if i.sources > 0 => "New sample".to_string(),
             _ if i.chop => "New chop".to_string(),
@@ -6579,23 +6613,76 @@ impl SamplePage {
     /// An open while another is under way replaces it.
     #[allow(dead_code)] // the app's browser wiring calls it
     pub fn open_part(&mut self, text: String, read: ReadSample) {
+        self.open_part_at(text, read, None);
+    }
+
+    /// [`SamplePage::open_part`], with `locate` giving where each sound's
+    /// file is: while Dev's "Pads from the stick" is on, a sound set to
+    /// Prefer streaming, or one that doesn't fit in memory under
+    /// Automatic, stays on the stick if its file can play from there
+    /// ([`crate::stick_sounds::candidate`]), with none of its samples read
+    /// (sampler plan step 22c).
+    pub fn open_part_at(&mut self, text: String, read: ReadSample, locate: Option<LocateSample>) {
         self.left_out.clear();
         let (tx, rx) = mpsc::channel();
         let (free, rate) = (self.mem_free, self.rate);
+        let locate = locate.filter(|_| self.stick_on);
         self.jobs.submit(mpfree_sampler::jobs::Job::new(
             Lane::File,
             Key::new(OPEN, 0),
             move |_| {
+                let mut stick = Vec::new();
                 // Each sound only while it leaves the memory MPFree keeps
-                // free; one that doesn't is left out and the log says why.
-                // The promise holds while it is decoded.
-                let r = save::from_text(&text, &mut |f| {
+                // free; one that doesn't is left out and the log says why,
+                // unless it can stay on the stick. The promise holds while
+                // it is decoded.
+                let r = save::from_text_with(&text, &mut |f, rule| {
+                    let on = locate
+                        .as_ref()
+                        .filter(|_| rule != model::MemoryRule::Keep)
+                        .and_then(|l| l(f))
+                        .and_then(|path| {
+                            let (id, channels, frames) =
+                                crate::stick_sounds::candidate(f, &path, rate)?;
+                            Some(OnStick {
+                                id,
+                                path,
+                                rate,
+                                channels,
+                                frames,
+                            })
+                        });
+                    // Prefer streaming stays on the stick; Automatic does
+                    // when it doesn't fit whole, read from its header.
+                    let leave = on.as_ref().filter(|on| {
+                        rule == model::MemoryRule::Stream || {
+                            let len = std::fs::metadata(&on.path).map_or(0, |m| m.len());
+                            let need = crate::memory::decode_peak_at(&on.path, len);
+                            crate::memory::room_in(free(), need).is_err()
+                        }
+                    });
+                    if let Some(on) = leave {
+                        let s = Source::not_loaded(f, on.id, on.rate, on.channels, on.frames)
+                            .map_err(|e| e.to_string())?;
+                        stick.push(on.clone());
+                        return Ok(s);
+                    }
                     let bytes = read(f)?;
                     let need = crate::memory::decode_peak(
                         &mut std::io::Cursor::new(&bytes),
                         bytes.len() as u64,
                     );
-                    let _promise = crate::memory::reserve(free, need)?;
+                    let _promise = match (crate::memory::reserve(free, need), &on) {
+                        (Ok(p), _) => p,
+                        // The room went meanwhile: it stays on the stick.
+                        (Err(_), Some(on)) => {
+                            let s = Source::not_loaded(f, on.id, on.rate, on.channels, on.frames)
+                                .map_err(|e| e.to_string())?;
+                            stick.push(on.clone());
+                            return Ok(s);
+                        }
+                        (Err(why), None) => return Err(why),
+                    };
                     let s = wav::read(f, &bytes)?;
                     // A sound an older build saved under its 64-bit id
                     // keeps that file, so saving the project again writes
@@ -6606,7 +6693,7 @@ impl SamplePage {
                 let _ = tx.send(r.map(|o| {
                     let (o, said) = opened_at_rate(o, rate, free);
                     let views = cached_views(&o, &read);
-                    (o, said, views)
+                    (o, said, views, stick)
                 }));
             },
         ));
@@ -6797,8 +6884,21 @@ impl SamplePage {
         };
         self.opening = None;
         match r {
-            Ok((o, converted, views)) => {
+            Ok((o, converted, views, stick)) => {
                 self.apply_opened(ui, o);
+                // The sounds left on the stick: the last project's that no
+                // kit uses now close there.
+                self.prune_stick();
+                let n = stick.len();
+                for on in stick {
+                    self.stick.add(on);
+                }
+                if n > 0 {
+                    self.lines.push(format!(
+                        "sample: {n} sound{} left on the stick (Dev, MENU: Pads from the stick)",
+                        if n == 1 { "" } else { "s" }
+                    ));
+                }
                 for n in converted {
                     self.lines.push(format!("sample: {n}"));
                 }
@@ -6926,6 +7026,9 @@ impl SamplePage {
         }
         self.lines
             .push("sample: the kits are back as they started (new project)".to_string());
+        // The factory kits are in memory: every sound left on the stick
+        // closes there.
+        self.prune_stick();
         true
     }
 
@@ -7667,6 +7770,7 @@ impl SamplePage {
         self.poll_auto(ui, showing);
         self.poll_process(ui, showing);
         self.poll_open(ui);
+        self.poll_wholes();
         self.poll_kit(ui);
         self.poll_load(ui);
         // A sound's view came in from the worker: the page shows it (now,
@@ -8482,13 +8586,23 @@ impl SamplePage {
         if here.is_some() || self.plain_sent.is_some_and(|p| p.0 == kit) {
             self.plain_sent = here;
         }
-        let view = EngineView::build_with_take_plain(
+        let mut view = EngineView::build_with_take_plain(
             &self.projects[kit],
             self.rate,
             &mut self.warps,
             take,
             here.map(|p| (p.1, p.2)),
         );
+        // Its layers of sounds left on the stick play from there once their
+        // starts are held; what it needs that isn't is asked for, or loads
+        // whole (sampler plan step 22c).
+        if self.stick_on {
+            view.set_streams(|id| self.stick.stream_of(id));
+            if self.stick.plan(&view) {
+                self.stick_moved();
+            }
+            self.start_wholes();
+        }
         self.ask_for_copies(kit);
         // The new view clears the crossfader's values: they follow it.
         if let Some((k, x)) = self.morph.filter(|m| m.0 == kit) {
@@ -8511,6 +8625,150 @@ impl SamplePage {
     pub fn view_back(&mut self, swap: Box<ViewSwap>) {
         self.in_flight = false;
         drop(swap);
+    }
+
+    /// Dev's "Pads from the stick" in this start (the app's settings say
+    /// so once streams have started): sounds may stay on the stick when a
+    /// project opens from then on. Off, every sound left there loads
+    /// whole.
+    pub fn set_stick(&mut self, on: bool) {
+        if on == self.stick_on {
+            return;
+        }
+        self.stick_on = on;
+        if !on {
+            self.load_stick_sounds();
+        }
+    }
+
+    /// Every kit's sound left on the stick loads whole (an export renders
+    /// faster than the song plays, which the stick may not keep up with).
+    /// How many are left there, if any.
+    pub fn load_stick_sounds(&mut self) -> Option<usize> {
+        let left: HashSet<SourceId> = self
+            .projects
+            .iter()
+            .flat_map(|p| p.sources())
+            .filter(|s| !s.loaded())
+            .map(|s| s.id())
+            .collect();
+        if left.is_empty() {
+            return None;
+        }
+        for &id in &left {
+            self.stick.load(id);
+        }
+        self.start_wholes();
+        Some(left.len())
+    }
+
+    /// What the kits' sounds left on the stick ask the stream thread, for
+    /// the sound loop (sampler plan step 22c).
+    pub fn take_stick_asks(&mut self) -> Vec<FromUi> {
+        self.stick
+            .take_asks()
+            .into_iter()
+            .map(FromUi::PadStick)
+            .collect()
+    }
+
+    /// The stream thread's answer about a sound left on the stick: the
+    /// kits get new views if its place changed.
+    pub fn stick_answer(&mut self, a: mpfree_audiotracks::streaming::SamplerAnswer) {
+        if self.stick.answer(a) {
+            self.stick_moved();
+        }
+        self.start_wholes();
+    }
+
+    /// Where a sound left on the stick has its file, for a save into
+    /// another folder to copy (it has no samples in memory to write).
+    pub fn stick_path(&self, id: SourceId) -> Option<PathBuf> {
+        self.stick.path(id).map(Path::to_path_buf)
+    }
+
+    /// A sound left on the stick started or stopped playing from there, or
+    /// loads whole: every kit with a sound left there gets a new view.
+    fn stick_moved(&mut self) {
+        for (k, p) in self.projects.iter().enumerate() {
+            if p.sources().iter().any(|s| !s.loaded()) {
+                if let Some(d) = self.dirty.get_mut(k) {
+                    *d = true;
+                }
+            }
+        }
+    }
+
+    /// The sounds the kits no longer use close on the stick.
+    fn prune_stick(&mut self) {
+        let here: HashSet<SourceId> = self
+            .projects
+            .iter()
+            .flat_map(|p| p.sources())
+            .filter(|s| !s.loaded())
+            .map(|s| s.id())
+            .collect();
+        self.stick.keep_only(|id| here.contains(&id));
+    }
+
+    /// Sounds left on the stick that must be in memory load whole, on the
+    /// file lane, each while it fits; the log says what happens.
+    fn start_wholes(&mut self) {
+        self.lines.append(&mut self.stick.lines);
+        for on in self.stick.take_loads() {
+            let tx = self.wholes.0.clone();
+            let free = self.mem_free;
+            self.jobs.submit(mpfree_sampler::jobs::Job::new(
+                Lane::File,
+                Key::new(WHOLE, on.id.0),
+                move |_| {
+                    let r = (|| {
+                        let len = std::fs::metadata(&on.path)
+                            .map_err(|e| e.to_string())?
+                            .len();
+                        let need = crate::memory::decode_peak_at(&on.path, len);
+                        let _promise = crate::memory::reserve(free, need)?;
+                        let bytes = std::fs::read(&on.path).map_err(|e| e.to_string())?;
+                        let name = on.path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        wav::read(name, &bytes)
+                    })();
+                    let _ = tx.send((on, r));
+                },
+            ));
+        }
+    }
+
+    /// Sounds left on the stick that came in whole take their place in
+    /// every kit (and its undo), which gets a new view.
+    fn poll_wholes(&mut self) {
+        while let Ok((on, r)) = self.wholes.1.try_recv() {
+            match r {
+                Ok(whole) if whole.id() == on.id => {
+                    let mut name = None;
+                    for (k, p) in self.projects.iter_mut().enumerate() {
+                        name = name.or_else(|| p.source(on.id).map(|s| s.name.clone()));
+                        if p.load_whole(whole.clone()) {
+                            if let Some(d) = self.dirty.get_mut(k) {
+                                *d = true;
+                            }
+                        }
+                    }
+                    self.stick.loaded(on.id);
+                    self.stale = true;
+                    if let Some(name) = name {
+                        self.lines
+                            .push(format!("sample: {name} is in memory now, from the stick"));
+                    }
+                }
+                Ok(_) => self.lines.push(format!(
+                    "sample: {} isn't the sound its name says, so its pads stay silent; open the project again",
+                    on.path.display()
+                )),
+                Err(why) => self.lines.push(format!(
+                    "sample: a sound left on the stick couldn't load whole ({why}), so its pads stay silent"
+                )),
+            }
+        }
     }
 
     /// Kit `kit`'s view found no room on its way: build it again next time.

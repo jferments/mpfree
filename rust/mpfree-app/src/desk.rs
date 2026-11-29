@@ -876,6 +876,7 @@ impl Desk<'_> {
             | gui::FromUi::ClearCopies { .. }
             | gui::FromUi::PluginsChanged
             | gui::FromUi::SampleView(_)
+            | gui::FromUi::PadStick(_)
             | gui::FromUi::SampleInput(_)
             | gui::FromUi::SampleSource(_)
             | gui::FromUi::SampleGain(_)
