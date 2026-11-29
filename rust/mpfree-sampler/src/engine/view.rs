@@ -100,6 +100,20 @@ pub struct StreamLayer {
     pub top: f64,
 }
 
+/// What a sound needs to play from the stick (sampler plan step 22c,
+/// [`EngineView::stream_plans`]): its source on the stream layer opened
+/// with `top` as its promise, and its start held in memory from each of
+/// `starts`, long enough to play through the stick's refill at that speed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamPlan {
+    pub source: SourceId,
+    /// The fastest its layers read it, file frames an output frame.
+    pub top: f64,
+    /// Where its hits start (each layer's region start) and where its
+    /// loops go back to, in its own frames: sorted, each once.
+    pub starts: Vec<u64>,
+}
+
 /// A slice's own settings as a voice uses them ([`SliceSet`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ViewSlice {
@@ -479,40 +493,58 @@ impl EngineView {
 
     /// Whether pad `p`'s layer `l` can play from the stick, as it plays
     /// from memory: read straight ([`ViewLayer::streamable`]), at the
-    /// pads' read (a Vintage pad's isn't one the stick's reads have), and
+    /// pads' read (a Vintage pad's isn't one the stick's reads have),
     /// never past twice its sound's speed ([`EngineView::layer_top`]),
     /// where memory reads an octave copy and the stick's band-limited read
-    /// stops widening (`mpfree_stream::cursor::MAX_STRETCH`).
+    /// stops widening (`mpfree_stream::cursor::MAX_STRETCH`), and always
+    /// starting where its start is held ([`StreamPlan::starts`]): not
+    /// sliced, and not moved in by velocity.
     fn plays_from_stick(&self, p: &ViewPad, l: &ViewLayer) -> bool {
         l.streamable()
             && !p.vintage
+            && l.cuts.is_empty()
+            && p.vel_to_start == 0.0
             && Self::layer_top(p, l, self.pads_play) <= mpfree_stream::cursor::MAX_STRETCH
     }
 
-    /// The fastest each sound is read by the layers that can play it from
-    /// the stick, file frames an output frame (sampler plan step 22c): the
-    /// promise its source on the stream layer is opened with, so its start
-    /// held in memory lasts through the stick's refill at that speed. A
-    /// sound once, at its fastest layer's [`EngineView::layer_top`]; one
-    /// with no such layer isn't there.
-    pub fn stream_tops(&self) -> Vec<(SourceId, f64)> {
-        let mut tops: Vec<(SourceId, f64)> = Vec::new();
+    /// What each sound needs to play from the stick, for the layers that
+    /// can (sampler plan step 22c): the fastest they read it and where
+    /// their hits and loops start ([`StreamPlan`]). A sound once; one with
+    /// no such layer isn't there.
+    pub fn stream_plans(&self) -> Vec<StreamPlan> {
+        let mut plans: Vec<StreamPlan> = Vec::new();
         for (p, l) in self.all_layers() {
             if !self.plays_from_stick(p, l) {
                 continue;
             }
             let top = Self::layer_top(p, l, self.pads_play);
-            match tops.iter_mut().find(|(s, _)| *s == l.source) {
-                Some((_, t)) => *t = t.max(top),
-                None => tops.push((l.source, top)),
+            let i = match plans.iter().position(|x| x.source == l.source) {
+                Some(i) => i,
+                None => {
+                    plans.push(StreamPlan {
+                        source: l.source,
+                        top,
+                        starts: Vec::new(),
+                    });
+                    plans.len() - 1
+                }
+            };
+            let plan = &mut plans[i];
+            plan.top = plan.top.max(top);
+            let lp = l.sustain_loop.as_ref().map(|lp| lp.start);
+            for at in std::iter::once(l.start).chain(lp) {
+                let at = at.max(0) as u64;
+                if let Err(k) = plan.starts.binary_search(&at) {
+                    plan.starts.insert(k, at);
+                }
             }
         }
-        tops
+        plans
     }
 
     /// Every layer of the pads and the take whose sound `ids` gives a
     /// source on the stream layer plays from there, at its sound's top
-    /// (the most [`EngineView::stream_tops`] gives it), and every other
+    /// ([`EngineView::stream_plans`]), and every other
     /// layer from memory (sampler plan step 22c). A layer that can't play
     /// from the stick (read some other way, or on a Vintage pad) stays in
     /// memory whatever `ids` says, and so does one that may be read past
@@ -520,7 +552,11 @@ impl EngineView {
     /// stick. A layer whose sound isn't in memory and doesn't play from
     /// the stick plays nothing: [`EngineView::needs_loading`] names them.
     pub fn set_streams(&mut self, ids: impl Fn(SourceId) -> Option<u16>) -> usize {
-        let tops = self.stream_tops();
+        let tops: Vec<(SourceId, f64)> = self
+            .stream_plans()
+            .into_iter()
+            .map(|p| (p.source, p.top))
+            .collect();
         let fits: Vec<bool> = self
             .all_layers()
             .map(|(p, l)| self.plays_from_stick(p, l))

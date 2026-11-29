@@ -674,7 +674,12 @@ fn a_sound_left_on_the_stick_plays_from_there_as_it_does_loaded() {
         let mut view = EngineView::build(p, RATE);
         // Every pad's layer can play from the stick, at the sound's
         // fastest: pad 4's octave up.
-        assert_eq!(view.stream_tops(), vec![(id, 2.0)]);
+        // Hits start at the sound's start, pad 5's at frame 1,000, and
+        // pad 2 loops back to frame 3,000.
+        let plans = view.stream_plans();
+        assert_eq!(plans.len(), 1);
+        assert_eq!((plans[0].source, plans[0].top), (id, 2.0));
+        assert_eq!(plans[0].starts, vec![0, 1_000, 3_000]);
         let n = view.set_streams(|s| (s == id).then_some(source(0)));
         assert_eq!(n, 6);
         assert!(view.needs_loading().is_empty());
@@ -810,13 +815,13 @@ fn a_layers_top_takes_in_everything_that_raises_its_pitch() {
     keys.lfo.target = LfoTarget::Pitch;
     keys.lfo.depth = -0.25;
     p.set_pad(0, Some(keys), None).unwrap();
-    let tops = EngineView::build(&p, RATE).stream_tops();
-    assert_eq!(tops.len(), 1);
+    let plans = EngineView::build(&p, RATE).stream_plans();
+    assert_eq!(plans.len(), 1);
     let want = (10.0f64 / 12.0).exp2();
     assert!(
-        (tops[0].1 - want).abs() < 1e-9,
+        (plans[0].top - want).abs() < 1e-9,
         "{} against {want}",
-        tops[0].1
+        plans[0].top
     );
     // One that can reach past twice its sound's speed (an octave and a
     // fifth up, here) stays in memory: there memory reads an octave copy,
@@ -829,8 +834,22 @@ fn a_layers_top_takes_in_everything_that_raises_its_pitch() {
     });
     p.set_pad(0, Some(far), None).unwrap();
     let mut view = EngineView::build(&p, RATE);
-    assert!(view.stream_tops().is_empty());
+    assert!(view.stream_plans().is_empty());
     assert_eq!(view.set_streams(|_| Some(source(0))), 0);
+    // So do a sliced layer and a pad whose velocity moves its start: a
+    // hit could start anywhere its start isn't held.
+    let mut p = Project::new();
+    p.add_source(s.clone());
+    let chop = ChopSet::grid("long", &s, 4).unwrap();
+    let sliced = Pad::new("sliced", Layer::new(chop.sliced(&s).unwrap()));
+    p.set_pad(0, Some(sliced), None).unwrap();
+    let mut moved = Pad::new("moved", Layer::new(Region::whole(&s)));
+    moved.vel_to_start = 0.5;
+    p.set_pad(1, Some(moved), None).unwrap();
+    let mut view = EngineView::build(&p, RATE);
+    assert!(view.stream_plans().is_empty());
+    assert_eq!(view.set_streams(|_| Some(source(0))), 0);
+    assert!(view.needs_loading().is_empty(), "in memory");
 }
 
 #[test]

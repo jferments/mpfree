@@ -486,7 +486,9 @@ pub fn convert_sounds(
     convert: &mut Convert<'_>,
 ) -> Vec<Rescale> {
     let mut moved = Vec::new();
-    for s in sources.iter_mut() {
+    // A sound left on the stick has no samples to convert: the app leaves
+    // only a sound at the engine's rate there.
+    for s in sources.iter_mut().filter(|s| s.loaded()) {
         let Some((to, r)) = convert(s) else {
             continue;
         };
