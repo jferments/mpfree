@@ -754,6 +754,7 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
                     last: Some(1_794_431_160),
                     version: "1794429660-1".into(),
                     saved: 1_794_429_660,
+                    from_stick: false,
                 },
             );
         },

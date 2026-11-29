@@ -115,6 +115,10 @@ const CHECK_KEY: &str = "check";
 /// even when it doesn't check (screen 5b's Earlier saves lists it). No
 /// earlier save has it: theirs never start with a dot.
 pub const LAST_SAVE: &str = ".last";
+/// The stick's work folder holding a copy of each SD card project's
+/// last save, its `project.txt` and parts (not its sounds), by its id
+/// (B3c): `.work/card-projects/<id>/`.
+pub const CARD_COPIES: &str = "card-projects";
 /// What a check's hash starts with, so a later way of checking can't be
 /// mistaken for this one.
 const CHECK_FORMAT: &[u8] = b"mpfree-check 1\n";
@@ -422,6 +426,9 @@ pub struct Saved {
     /// be opened (on the SD card, which is out), so this save hasn't got
     /// them yet.
     pub waiting: Vec<String>,
+    /// A save on the SD card whose copy on the stick (its `project.txt`
+    /// and parts, B3c) couldn't be made: why. The save itself landed.
+    pub no_stick_copy: Option<String>,
 }
 
 /// A whole project as text: its meta and its parts by owner.
@@ -489,10 +496,13 @@ pub struct Opened {
 pub struct FellBack {
     /// When the last save was made, if its project.txt still says.
     pub last: Option<u64>,
-    /// The earlier save that opened: its id in `versions/` and when it
-    /// was made.
+    /// The earlier save that opened: its id in `versions/` (empty for
+    /// the stick's copy) and when it was made.
     pub version: String,
     pub saved: u64,
+    /// What opened is the stick's copy of an SD card project's last good
+    /// save (B3c), newer than any earlier save on the card that checks.
+    pub from_stick: bool,
 }
 
 /// Whether a save's project.txt and parts are the ones it wrote.
@@ -971,7 +981,90 @@ impl Library {
             saved.cleared = self.clear_takes(project, &dir, let_go);
         }
         saved.waiting = waiting;
+        if on_card && !meta.is_autosave() {
+            // B3c: the save's small files kept on the stick too, for an
+            // open whose save on the card doesn't check. The save stands
+            // either way; the browser says when the copy wasn't made.
+            saved.no_stick_copy = self
+                .keep_card_copy(&dir, &saved.id)
+                .err()
+                .map(|e| e.to_string());
+        }
         Ok(saved)
+    }
+
+    /// A copy of the card project in `dir`'s last save (its project.txt
+    /// and parts) on the stick, in [`CARD_COPIES`] under its id: made whole
+    /// beside, synced, then put in place of the one before.
+    fn keep_card_copy(&self, dir: &Path, id: &str) -> io::Result<()> {
+        if !valid_id(id) {
+            return Ok(());
+        }
+        let top = self.work_dir(CARD_COPIES)?;
+        let (tmp, old, at) = (
+            top.join(format!(".{id}.part")),
+            top.join(format!(".{id}.old")),
+            top.join(id),
+        );
+        for p in [&tmp, &old] {
+            if real_dir(p) {
+                crate::remove_tree(p, 0)?;
+            }
+        }
+        fs::create_dir(&tmp)?;
+        write_synced(&tmp.join(PROJECT_FILE), &fs::read(dir.join(PROJECT_FILE))?)?;
+        crate::copy_tree(&dir.join(PARTS), &tmp.join(PARTS), 0)?;
+        sync_dir(&tmp)?;
+        if real_dir(&at) {
+            fs::rename(&at, &old)?;
+        }
+        fs::rename(&tmp, &at)?;
+        sync_dir(&top)?;
+        if real_dir(&old) {
+            crate::remove_tree(&old, 0)?;
+        }
+        Ok(())
+    }
+
+    /// Removes a card project's copy on the stick (B3c): the project
+    /// was deleted for good. A copy that can't be removed stays, unused.
+    pub(crate) fn drop_card_copy(&self, id: &str) {
+        let top = self.root().join(crate::WORK).join(CARD_COPIES);
+        if valid_id(id) && real_dir(&top.join(id)) {
+            let _ = crate::remove_tree(&top.join(id), 0);
+            let _ = sync_dir(&top);
+        }
+    }
+
+    /// The stick's copy of a card project's last save (B3c), if it
+    /// checks: found by the project's id when its project.txt still says
+    /// it, else by the folder it was saved in. With when it was made.
+    fn card_copy(&self, id: Option<&str>, folder: &str) -> Option<(Snapshot, u64)> {
+        let top = self.root().join(crate::WORK).join(CARD_COPIES);
+        let dirs: Vec<PathBuf> = match id.filter(|i| valid_id(i)) {
+            Some(id) => vec![top.join(id)],
+            None => fs::read_dir(&top)
+                .ok()?
+                .filter_map(Result::ok)
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .map(|e| e.path())
+                .collect(),
+        };
+        dirs.into_iter()
+            .filter(|d| real_dir(d))
+            .filter_map(|d| {
+                let t = fs::read(d.join(PROJECT_FILE)).ok()?;
+                if save_checks(&t, &d.join(PARTS)) != SaveCheck::Checks {
+                    return None;
+                }
+                let snap = snapshot_of(t, &d.join(PARTS)).ok()?;
+                (id.is_some() || snap.meta.folder == folder).then_some(snap)
+            })
+            .max_by_key(|s| s.meta.saved)
+            .map(|s| {
+                let saved = s.meta.saved;
+                (s, saved)
+            })
     }
 
     /// Moves to the Trash each of `takes` (take files an earlier save let
@@ -1060,8 +1153,7 @@ impl Library {
         Saved {
             id,
             copy_of,
-            cleared: 0,
-            waiting: Vec::new(),
+            ..Saved::default()
         }
     }
 
@@ -1258,29 +1350,46 @@ impl Library {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        let last = text
+        let last_meta = text
             .and_then(|t| String::from_utf8(t).ok())
-            .and_then(|t| Meta::parse(&t).ok())
-            .map(|m| m.saved)
-            .filter(|&s| s > 0);
-        for v in self.read_versions(&dir) {
+            .and_then(|t| Meta::parse(&t).ok());
+        let last = last_meta.as_ref().map(|m| m.saved).filter(|&s| s > 0);
+        let earlier = self.read_versions(&dir).into_iter().find_map(|v| {
             let at = dir.join(VERSIONS).join(&v.id);
-            let Ok(t) = fs::read(at.join(PROJECT_FILE)) else {
-                continue;
-            };
+            let t = fs::read(at.join(PROJECT_FILE)).ok()?;
             if save_checks(&t, &at.join(PARTS)) == SaveCheck::DoesntCheck {
-                continue;
+                return None;
             }
-            if let Ok(snap) = snapshot_of(t, &at.join(PARTS)) {
-                return Ok(Opened {
-                    snap,
-                    fell_back: Some(FellBack {
-                        last,
-                        version: v.id,
-                        saved: v.saved,
-                    }),
-                });
+            Some((snapshot_of(t, &at.join(PARTS)).ok()?, v))
+        });
+        // A card project: the stick's copy of its last good save (B3c),
+        // if it is newer than the newest earlier save that checks.
+        if project.place == Place::Card {
+            let id = last_meta.as_ref().map(|m| m.id.as_str());
+            if let Some((snap, saved)) = self.card_copy(id, project.name()) {
+                if earlier.as_ref().is_none_or(|(_, v)| saved > v.saved) {
+                    return Ok(Opened {
+                        snap,
+                        fell_back: Some(FellBack {
+                            last,
+                            version: String::new(),
+                            saved,
+                            from_stick: true,
+                        }),
+                    });
+                }
             }
+        }
+        if let Some((snap, v)) = earlier {
+            return Ok(Opened {
+                snap,
+                fell_back: Some(FellBack {
+                    last,
+                    version: v.id,
+                    saved: v.saved,
+                    from_stick: false,
+                }),
+            });
         }
         Err(bad(
             io::ErrorKind::InvalidData,
@@ -2056,7 +2165,8 @@ mod tests {
             Some(FellBack {
                 last: Some(3),
                 version: v[0].id.clone(),
-                saved: 2
+                saved: 2,
+                from_stick: false,
             })
         );
         assert_eq!(lib.open_project(&p).unwrap().meta.saved, 2);
@@ -2742,6 +2852,92 @@ mod tests {
         // While read only, a sound can't be added either.
         lib.set_card_saves(false);
         assert!(lib.add_sample_file(&p, &src, "snare.wav").is_err());
+    }
+
+    /// B3c: each save on the SD card keeps its project.txt and parts (not
+    /// its sounds) on the stick, by its id. When the card's last save
+    /// doesn't check, the stick's copy opens if it is newer than any
+    /// earlier save on the card that checks, even on a card open read
+    /// only; it goes when the project is deleted for good. Projects on the
+    /// stick have none.
+    #[test]
+    fn a_card_projects_small_files_are_kept_on_the_stick() {
+        let d = temp();
+        let lib = Library::at(&d).unwrap();
+        let card = d.join("card");
+        fs::create_dir_all(card.join(CARD_FOLDER)).unwrap();
+        lib.set_card(Some(card.clone()));
+        lib.set_card_saves(true);
+        let p = Library::card_projects().join("Night drive").unwrap();
+        let s1 = lib.save_project(&p, &song("Night drive", 1), 3).unwrap();
+        assert_eq!(s1.no_stick_copy, None);
+        let s2 = lib.save_project(&p, &song("Night drive", 2), 3).unwrap();
+        assert_eq!(s2.id, s1.id);
+        let top = lib.root().join(crate::WORK).join(CARD_COPIES);
+        let copy = top.join(&s2.id);
+        assert_eq!(
+            fs::read_to_string(copy.join(PARTS).join("transport.txt")).unwrap(),
+            "bpm = 2\n"
+        );
+        let names: Vec<String> = fs::read_dir(&top)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            std::slice::from_ref(&s2.id),
+            "nothing half made left"
+        );
+        // The card's last save cut short: the stick's copy opens, newer
+        // than the earlier save on the card.
+        let dir = card.join("MPFree/Projects/Night drive");
+        let text = fs::read_to_string(dir.join(PROJECT_FILE)).unwrap();
+        fs::write(dir.join(PARTS).join("transport.txt"), "bpm").unwrap();
+        let want = Some(FellBack {
+            last: Some(2),
+            version: String::new(),
+            saved: 2,
+            from_stick: true,
+        });
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(
+            (o.snap.part("transport"), &o.fell_back),
+            (Some("bpm = 2\n"), &want)
+        );
+        lib.set_card_saves(false);
+        let before = crate::tests::tree(&card);
+        assert_eq!(lib.open_project_checked(&p).unwrap().fell_back, want);
+        assert_eq!(crate::tests::tree(&card), before);
+        lib.set_card_saves(true);
+        // project.txt gone too: found by the folder it was saved in.
+        fs::remove_file(dir.join(PROJECT_FILE)).unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(
+            o.fell_back.map(|f| (f.last, f.from_stick)),
+            Some((None, true))
+        );
+        // A copy that doesn't check isn't used: the save before on the
+        // card opens.
+        fs::write(dir.join(PROJECT_FILE), &text).unwrap();
+        fs::write(copy.join(PARTS).join("transport.txt"), "x").unwrap();
+        let o = lib.open_project_checked(&p).unwrap();
+        assert_eq!(
+            o.fell_back.map(|f| (f.saved, f.from_stick)),
+            Some((1, false))
+        );
+        // The next save puts a new copy in place of the old.
+        lib.save_project(&p, &song("Night drive", 3), 3).unwrap();
+        assert_eq!(
+            fs::read_to_string(copy.join(PARTS).join("transport.txt")).unwrap(),
+            "bpm = 3\n"
+        );
+        // Deleted for good: its copy goes too.
+        lib.delete_for_good(&p).unwrap();
+        assert!(!copy.exists());
+        // A project on the stick keeps none.
+        let stick = Loc::top(Place::Projects).join("Song").unwrap();
+        lib.save_project(&stick, &song("Song", 1), 3).unwrap();
+        assert_eq!(fs::read_dir(&top).unwrap().count(), 0);
     }
 
     /// A project saved by a build from before ids gets one at its first

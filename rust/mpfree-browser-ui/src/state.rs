@@ -777,6 +777,9 @@ pub struct EarlierOpened {
     pub last: Option<String>,
     /// When the save that opened was made, as the sheet says it.
     pub saved: String,
+    /// What opened is the stick's copy of the card project's last good
+    /// save (B3c), not an earlier save on the card.
+    pub from_stick: bool,
     /// The wheel's pick: OK (else Earlier saves).
     pub on_ok: bool,
 }
@@ -1778,7 +1781,16 @@ impl Browser {
                     1 => format!("{line}, and moved a take it no longer uses to the Trash"),
                     n => format!("{line}, and moved {n} takes it no longer uses to the Trash"),
                 };
-                self.status = Some((line, false));
+                // A card project's copy on the stick (B3c) not made: said,
+                // as a warning; the save itself is on the card.
+                let (line, warn) = match &saved.no_stick_copy {
+                    None => (line, false),
+                    Some(e) => (
+                        format!("{line}. Its copy on the USB stick wasn\u{2019}t made: {e}"),
+                        true,
+                    ),
+                };
+                self.status = Some((line, warn));
                 // The project saved holds all it has: nothing left out to
                 // keep from it.
                 self.left_out.clear();
@@ -4105,9 +4117,14 @@ impl Browser {
         let saved = when_short(f.saved, now);
         self.unsaved = true;
         self.unchecked_last = Some((loc.clone(), f.last.unwrap_or(0)));
+        let from = if f.from_stick {
+            format!("its copy on the USB stick, saved {saved}")
+        } else {
+            format!("its save of {saved}")
+        };
         self.status = Some((
             format!(
-                "Opened {} from its save of {saved}: its last save doesn\u{2019}t check",
+                "Opened {} from {from}: its last save doesn\u{2019}t check",
                 loc.name()
             ),
             true,
@@ -4118,6 +4135,7 @@ impl Browser {
                 loc,
                 last: f.last.map(|t| when_short(t, now)),
                 saved,
+                from_stick: f.from_stick,
                 on_ok: true,
             }),
         };

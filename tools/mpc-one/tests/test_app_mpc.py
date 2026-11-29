@@ -99,6 +99,14 @@ LIBRARY_NEEDLES = (
     # goes in (the rename above) if its check matches the parts in place, else this removes it. Only a plain
     # file (symlink_metadata), in the project's own folder.
     ("mpfree-library/project.rs", "let _ = fs::remove_file(&part);"),
+    # A card project's copy on the stick (B3c, 29 Nov 2026): after each save on the SD card, its project.txt and
+    # parts (never its sounds) copied whole into the stick's library .work/card-projects/.<id>.part (write_synced,
+    # copy_tree), synced, the copy before renamed aside to .<id>.old in that folder, the new renamed to <id>, the
+    # folder synced, then .<id>.old removed (remove_tree). <id> is the project's 32-hex-digit id (valid_id), so the
+    # names never leave that folder. Nothing on the card is written for it. delete_for_good of a card project
+    # removes its copy there too (remove_tree, only <id> by valid_id).
+    ("mpfree-library/project.rs", "fs::rename(&at, &old)?;"),
+    ("mpfree-library/project.rs", "fs::rename(&tmp, &at)?;"),
     ("mpfree-library/project.rs", "let _ = fs::remove_dir_all(dir.join(VERSIONS).join(&old.id));"),  # versions past 5
     ("mpfree-library/project.rs", "fs::rename(&tmp, &dst)?;"),                          # project samples copied in
     # A project saved on the SD card (the SD card plan's B3, 29 Nov 2026): only in <card>/MPFree/Projects/<name>,

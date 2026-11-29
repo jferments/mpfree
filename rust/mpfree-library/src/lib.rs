@@ -1112,12 +1112,22 @@ impl Library {
         self.check_writable(loc)?;
         Self::check_not_card_folder(loc)?;
         let (p, m) = self.existing(loc)?;
+        // A card project's copy on the stick (B3c) goes with it.
+        let copy = Library::is_project_loc(loc)
+            .then(|| project::read_meta(&p.join(PROJECT_FILE)))
+            .flatten()
+            .map(|m| m.id)
+            .filter(|id| project::valid_id(id));
         if m.is_dir() {
             remove_tree(&p, 0)?;
         } else {
             fs::remove_file(&p)?;
         }
-        sync_dir(p.parent().expect("has parent"))
+        sync_dir(p.parent().expect("has parent"))?;
+        if let Some(id) = copy {
+            self.drop_card_copy(&id);
+        }
+        Ok(())
     }
 
     /// Moves a file or folder to the Trash, with a note of where it was.

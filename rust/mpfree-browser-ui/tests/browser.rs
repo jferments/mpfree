@@ -2919,6 +2919,7 @@ fn a_last_save_that_doesnt_check_opens_the_save_before() {
                     loc: night.clone(),
                     last: Some("2026-11-11 23:58 UTC".into()),
                     saved: "2026-11-11 23:33 UTC".into(),
+                    from_stick: false,
                     on_ok: true,
                 })
             );

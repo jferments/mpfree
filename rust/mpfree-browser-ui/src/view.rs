@@ -528,26 +528,34 @@ fn confirm_body(what: &crate::state::Confirm) -> Vec<(String, bool)> {
                 true,
             ),
         ],
-        // Screen 5b: why, and that nothing went.
-        crate::state::Confirm::OpenedEarlier(a) => vec![
-            (
-                match &a.last {
-                    Some(t) => format!(
-                        "Its last save, {t}, doesn't check: it may have been cut off when the card came out or the power went. So its save from {} opened instead.",
-                        a.saved
+        // Screen 5b: why, and that nothing went. The stick's copy of a
+        // card project's last good save (B3c) is said as such.
+        crate::state::Confirm::OpenedEarlier(a) => {
+            let last = match &a.last {
+                Some(t) => format!("Its last save, {t}, doesn't check"),
+                None => "Its last save doesn't check".to_string(),
+            };
+            let (opened, after) = if a.from_stick {
+                (
+                    format!("its copy on the USB stick, from {}", a.saved),
+                    "Nothing was deleted: Earlier saves has the last save. Your next save puts this one back on the card.",
+                )
+            } else {
+                (
+                    format!("its save from {}", a.saved),
+                    "Nothing was deleted: Earlier saves has both. Your next save carries on from this one.",
+                )
+            };
+            vec![
+                (
+                    format!(
+                        "{last}: it may have been cut off when the card came out or the power went. So {opened} opened instead."
                     ),
-                    None => format!(
-                        "Its last save doesn't check: it may have been cut off when the card came out or the power went. So its save from {} opened instead.",
-                        a.saved
-                    ),
-                },
-                false,
-            ),
-            (
-                "Nothing was deleted: Earlier saves has both. Your next save carries on from this one.".into(),
-                true,
-            ),
-        ],
+                    false,
+                ),
+                (after.to_string(), true),
+            ]
+        }
         crate::state::Confirm::SaveCardOut(a) => vec![(
             if a.read_only {
                 "MPFree can save there again once the card is checked. Or save it whole on the USB stick: the card's copy stays as it was."
