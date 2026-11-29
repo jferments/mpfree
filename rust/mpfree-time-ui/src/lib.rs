@@ -40,6 +40,7 @@ pub mod adding;
 pub mod chord_strip;
 pub mod continuing;
 pub mod editor;
+pub mod fold;
 pub mod inputs;
 pub mod lane;
 pub mod list;

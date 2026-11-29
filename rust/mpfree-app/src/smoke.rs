@@ -450,6 +450,52 @@ mod tests {
         }
     }
 
+    /// Perform's Clips grid (the touch plan's A8), swept on its own with
+    /// the Record column folded and open: every control on the grid and
+    /// the fold does something, the fold among them, and each is in the
+    /// catalogue.
+    #[test]
+    fn performs_clip_grid_and_its_fold_do_something_and_are_in_the_catalogue() {
+        let rows = on_big_stack(|| {
+            let mut rows = Vec::new();
+            for (name, open) in [("clips-perform", false), ("clips-perform-open", true)] {
+                let make = || gui::sample_clips_perform(Fonts::embedded(), open).unwrap();
+                let mut p = make();
+                let mut fresh = make;
+                rows.extend(sweep(name, &mut p, &mut fresh));
+            }
+            rows
+        });
+        let ours: Vec<&Row> = rows
+            .iter()
+            .filter(|r| {
+                r.widget == mpfree_time_ui::view::CLIPS || r.widget == mpfree_time_ui::view::FOLD
+            })
+            .collect();
+        let folds = ours
+            .iter()
+            .filter(|r| {
+                r.widget == mpfree_time_ui::view::FOLD && matches!(r.outcome, Outcome::Acted(_))
+            })
+            .count();
+        assert_eq!(folds, 2, "the tab and the Fold bar");
+        let dead: Vec<String> = ours
+            .iter()
+            .filter(|r| r.outcome == Outcome::Dead)
+            .map(|r| format!("{} #{} on {}", r.key(), r.target.index, r.screen))
+            .collect();
+        assert!(dead.is_empty(), "dead: {dead:?}");
+        let text = std::fs::read_to_string(catalogue::PATH).expect("docs/dev/guides/controls.md");
+        let listed = catalogue::keys(&text);
+        for r in ours {
+            assert!(
+                listed.contains(&r.key()),
+                "{} not in the catalogue",
+                r.key()
+            );
+        }
+    }
+
     /// Move start / Move end's screens, swept on their own: every control
     /// in the loop point view does something, STEP's choices, the arrows
     /// and the windows among them, and each is in the catalogue.

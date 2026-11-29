@@ -33,6 +33,7 @@ abletown clips-loops 10 # AbleTown (22 Nov): faded off-state labels and small ma
 abletown clips-mutes 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
 abletown clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 abletown clips-perform 7 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
+abletown clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 abletown clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 abletown clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
 abletown clips-solo 1 # AbleTown (22 Nov): faded off-state labels and small marks on the mid greys
@@ -102,6 +103,7 @@ console clips-loops 8 # before the theme refactor (phase 0 baseline); 4e.5b: the
 console clips-mutes 1 # before the theme refactor (phase 0 baseline)
 console clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 console clips-perform 16 # before the theme refactor (phase 0 baseline)
+console clips-perform-open 16 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 console clips-perform-capture 18 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
 console clips-perform-song 16 # the Clips grid's runs, as clips-perform; none of the preview's own
 console clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
@@ -273,6 +275,7 @@ default clips-loops 8 # before the theme refactor (phase 0 baseline); 4e.5b: the
 default clips-mutes 1 # before the theme refactor (phase 0 baseline)
 default clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 default clips-perform 16 # before the theme refactor (phase 0 baseline)
+default clips-perform-open 16 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 default clips-perform-capture 18 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
 default clips-perform-song 16 # the Clips grid's runs, as clips-perform; none of the preview's own
 default clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
@@ -426,6 +429,7 @@ light clips-loops 9 # Light (phase 4): faint text, under 3:1 in Default too; 4e.
 light clips-mutes 1 # Light (phase 4): faint text, under 3:1 in Default too
 light clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 light clips-perform 7 # Light (phase 4): faint text, under 3:1 in Default too
+light clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 light clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 light clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
 light clips-solo 1 # Light (phase 4): faint text, under 3:1 in Default too
@@ -478,6 +482,7 @@ slate clips-loops 9 # Slate (22 Nov): faded off-state labels and small marks on 
 slate clips-mutes 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
 slate clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 slate clips-perform 7 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
+slate clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 slate clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 slate clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
 slate clips-solo 1 # Slate (22 Nov): faded off-state labels and small marks on the mid blue-greys
@@ -580,11 +585,12 @@ spaceship clips-card-mutate 68 # before the theme refactor (phase 0 baseline)
 spaceship clips-chord-picker 42 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 spaceship clips-chords 45 # new screen (composing tools S2.6): the faint + of empty cells, the playing rings and the transport's Undo, as clips (spaceship's text_faint on bg); 4e.5b: the loop cells (an audio track's, for everyone) each have their ring, its track faint on the cell as a playing clip's
 spaceship clips-loops 31 # before the theme refactor (phase 0 baseline)
-spaceship clips-mutes 43 # before the theme refactor (phase 0 baseline)
+spaceship clips-mutes 42 # before the theme refactor (phase 0 baseline)
 spaceship clips-pad-window 62 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
-spaceship clips-perform 46 # before the theme refactor (phase 0 baseline)
-spaceship clips-perform-capture 49 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
-spaceship clips-perform-song 47 # the Clips grid's runs, as clips-perform; none of the preview's own
+spaceship clips-perform 41 # before the theme refactor (phase 0 baseline)
+spaceship clips-perform-open 46 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
+spaceship clips-perform-capture 44 # new screen (Arrange 5.3): clips-perform's faint runs with nothing playing (the cells' note counts, Undo and Capture), and Capture scene faint
+spaceship clips-perform-song 42 # the Clips grid's runs, as clips-perform; none of the preview's own
 spaceship clips-scene-card 62 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
 spaceship clips-solo 81 # before the theme refactor (phase 0 baseline)
 spaceship clips-tracks 66 # before the theme refactor (phase 0 baseline)
@@ -775,6 +781,7 @@ synthwave clips-loops 8 # before the theme refactor (phase 0 baseline); 4e.5b: t
 synthwave clips-mutes 1 # before the theme refactor (phase 0 baseline)
 synthwave clips-pad-window 7 # the Clips grid's own runs (row 1's progress rings, faint +), as clips; the pads' window outline is no text (5.5)
 synthwave clips-perform 7 # before the theme refactor (phase 0 baseline)
+synthwave clips-perform-open 7 # new screen (touch A8): Perform with the Record column open, the grid as wide as before A8; clips-perform's runs as they were
 synthwave clips-perform-song 4 # the Clips grid's runs, as clips-perform; none of the preview's own
 synthwave clips-scene-card 7 # the Clips grid's runs under the scene card, the same with it closed; none of the card's own
 synthwave clips-solo 1 # before the theme refactor (phase 0 baseline)

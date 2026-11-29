@@ -50,6 +50,9 @@ case "$1" in
   --stems) [ "$*" = "--stems" ] || { echo "STOP: stems args $*"; exit 1; }
            echo "stems: NEON matches plain (the GEMM kernel over 300 calls, the half-to-float kernel on all 65,536 halves)"
            echo "stems: estimate (two cores): a 10 s sample 9.4 s at 1024 bins" ;;
+  --filter) [ "$*" = "--filter 4 stretch pads --json default-steady-stretch.json" ] || { echo "STOP: filter args $*"; exit 1; }
+            echo "Sampler, 4 Stretch pads at half speed, steady   120.0"
+            echo "{\"schema\": \"mpfree-bench/1\", \"build\": \"$build only\"}" > "$4"; echo "Wrote $4" ;;
   --lanes) [ "$*" = "--lanes --lane-cores 3,2" ] || { echo "STOP: lanes args $*"; exit 1; }
            echo "This thread: pinned to core 3."; echo "Lanes: a worker thread each; worker core: pinned to 2" ;;
 esac
@@ -106,12 +109,14 @@ class BenchTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_helper(self, answers="\n" * 4, before=(), **env):
+    def run_helper(self, answers="\n" * 4, before=(), only=None, **env):
         cmd = [sys.executable, "-I", HELPER, "--ip", "192.0.2.141", "--key", self.key, "--work", self.work,
                "--report", self.report, "--default-program", self.programs["default"],
                "--a17-program", self.programs["a17"]]
         for value in before:
             cmd += ["--before", value]
+        if only:
+            cmd += ["--only", only]
         return subprocess.run(cmd, input=answers, env=dict(self.env, **env), text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=120)
 
@@ -189,6 +194,42 @@ class BenchTests(unittest.TestCase):
         self.assertIn("dynamically linked", res.stdout)
         self.assertEqual(self.lines("bench: "), [])
         self.assertFalse(os.path.exists(f"{self.root}/run/mpfree-bench"))
+
+    def test_only_steady_stretch_runs_the_default_build_alone(self):
+        """--only steady-stretch: the default build alone is checked, copied and run, --calibrate then the fixed
+        --filter run, and its JSON is shown; the a17 build isn't even looked at."""
+        os.remove(self.programs["a17"])
+        res = self.run_helper(answers="\n" * 2, only="steady-stretch")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        for text in ("only steady-stretch", "[4/4]", "Copies one program", "default: copied; its hash on the MPC matches",
+                     "then steady-stretch", "Sampler, 4 Stretch pads at half speed, steady",
+                     "----- default-steady-stretch.json -----", '{"schema": "mpfree-bench/1", "build": "default only"}',
+                     "RESULT: steady-stretch ran"):
+            self.assertIn(text, res.stdout)
+        self.assertNotIn("a17", res.stdout)
+        self.assertEqual(self.lines("bench: "), ["default --calibrate",
+                                                 "default --filter 4 stretch pads --json default-steady-stretch.json"])
+        self.assertEqual(sorted(os.listdir(f"{self.root}/run/mpfree-bench")), ["default", "default-steady-stretch.json"])
+        changes = [c for c in self.lines("systemctl: ") if not c.startswith("is-active ")]
+        self.assertEqual(changes, ["stop mpfree-test-app.service", "start mpfree-test-app.service"])
+        # A second run starts afresh: the last run's JSON went before the copy.
+        res = self.run_helper(answers="\n" + "s\n", only="steady-stretch")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(sorted(os.listdir(f"{self.root}/run/mpfree-bench")), ["default"])
+
+    def test_only_goes_on_by_itself_in_a_round_and_refuses_before(self):
+        res = self.run_helper(answers="", only="steady-stretch", MPFREE_ROUND="1")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("(hands-off round: going on)", res.stdout)
+        self.assertIn("RESULT: steady-stretch ran", res.stdout)
+        path = os.path.join(self.tmp, "old", "mpfree-bench")
+        th.write(path, th.arm_elf(), 0o755)
+        res = self.run_helper(only="steady-stretch", before=[f"11347cb0={path}"])
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("--only runs the default build alone", res.stdout)
+        res = self.run_helper(only="everything")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("invalid choice", res.stdout)
 
     def test_needs_the_opt_in_and_refuses_stock(self):
         res = self.run_helper(MPFREE_ACCEPT_BENCH="")
