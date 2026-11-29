@@ -1139,6 +1139,10 @@ pub struct Lane {
     pub label: Option<String>,
     /// A pad with no sound: its row stays, dashed, with no speaker.
     pub empty: bool,
+    /// Its sound went with the stick (sampler plan step 22c-3c; step 22's
+    /// canvas, board "The line"): the row is faint, its steps as a muted
+    /// lane's, until the stick is back. A hit plays nothing.
+    pub away: bool,
     /// A kit pad's type ("LOOP", "SYNTH", "MIDI") in small letters under
     /// its name; None for a sample.
     pub tag: Option<&'static str>,
@@ -3121,9 +3125,14 @@ impl Widget for StepGrid {
                     );
                 }
             } else {
+                let swatch = if lane.away { t.raised.mix(c, 0.35) } else { c };
                 cx.canvas
-                    .fill_round_rect(Rect::new(nr.x, y + g.rh / 2 - 5, 10, 10), 3, c);
-                let ink = if lane.muted { t.text_faint } else { t.text };
+                    .fill_round_rect(Rect::new(nr.x, y + g.rh / 2 - 5, 10, 10), 3, swatch);
+                let ink = if lane.muted || lane.away {
+                    t.text_faint
+                } else {
+                    t.text
+                };
                 // Play's rows: the pad's name on the MPC before the speaker.
                 let nr = match &lane.label {
                     Some(label) => {
@@ -3175,8 +3184,9 @@ impl Widget for StepGrid {
                 }
                 let v = lane.steps.get(s).copied().unwrap_or(0);
                 let m = lane.marks.get(s).copied().unwrap_or_default();
-                let lit = self.play == Some(s) && !lane.muted;
-                paint_cell(cx, sr, v, &m, c, lane.muted, lit, s % 4 == 0);
+                let quiet = lane.muted || lane.away;
+                let lit = self.play == Some(s) && !quiet;
+                paint_cell(cx, sr, v, &m, c, quiet, lit, s % 4 == 0);
                 let new = self
                     .cont
                     .as_ref()
@@ -5029,6 +5039,7 @@ mod tests {
             root: false,
             label: None,
             empty: false,
+            away: false,
             tag: None,
             lock: None,
         }

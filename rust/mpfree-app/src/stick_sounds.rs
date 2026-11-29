@@ -20,6 +20,12 @@
 //!   ([`EngineView::needs_loading`]), its file failing the stream thread's
 //!   check, its starts not fitting or given back for room. Once loaded
 //!   ([`StickSounds::loaded`]) it is closed on the stream thread.
+//! - A sound whose file isn't there any more (the stick came out: the
+//!   Sample page looks every few seconds, and a whole load can find it
+//!   gone) is away ([`StickSounds::away`]): it closes on the stream
+//!   thread, nothing loads it and its pads are silent, until the page
+//!   finds it back ([`StickSounds::back`]) and it is asked for again (step
+//!   22's canvas, board "The line").
 //!
 //! Nothing here allocates on the sound thread: the asks and answers travel
 //! as the screen's actions and the sound loop's messages.
@@ -82,6 +88,9 @@ enum State {
     },
     /// It can't play from the stick: it loads whole.
     Whole,
+    /// Its file isn't there (the stick came out): it is closed on the
+    /// stream thread and nothing loads it until it is back.
+    Away,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +107,10 @@ pub struct StickSounds {
     sounds: Vec<Sound>,
     asks: Vec<SamplerAsk>,
     loads: Vec<OnStick>,
+    /// Sounds that were to load whole with every sampler source taken
+    /// ([`StickSounds::add`]) whose file wasn't there: they load when it
+    /// is back.
+    gone: Vec<OnStick>,
     next_ask: u32,
     /// Lines for the log.
     pub lines: Vec<String>,
@@ -144,6 +157,7 @@ impl StickSounds {
             }
         }
         self.loads.retain(|l| keep(l.id));
+        self.gone.retain(|l| keep(l.id));
     }
 
     /// Where `id`'s file is, while it is left on the stick: a save into
@@ -153,6 +167,7 @@ impl StickSounds {
             .iter()
             .map(|s| &s.on)
             .chain(&self.loads)
+            .chain(&self.gone)
             .find(|o| o.id == id)
             .map(|o| o.path.as_path())
     }
@@ -240,13 +255,89 @@ impl StickSounds {
     }
 
     /// `id` must be in memory (the Sample page edits it, or the switch
-    /// went off): it loads whole now, whatever stands. True if it wasn't
-    /// loading whole already.
+    /// went off): it loads whole now, whatever stands, unless it is away.
+    /// True if it wasn't loading whole already.
     pub fn load(&mut self, id: SourceId) -> bool {
         match self.sounds.iter().position(|s| s.on.id == id) {
-            Some(i) => self.go_whole(i, None),
+            Some(i) if self.sounds[i].state != State::Away => self.go_whole(i, None),
+            _ => false,
+        }
+    }
+
+    /// Sound `id`'s file isn't there now (the stick came out): it closes
+    /// on the stream thread, and nothing plays or loads it until it is
+    /// [`StickSounds::back`]. True if it wasn't away already; false for a
+    /// sound not kept here (loaded whole meanwhile).
+    pub fn away(&mut self, id: SourceId) -> bool {
+        let Some(s) = self.sounds.iter_mut().find(|s| s.on.id == id) else {
+            return false;
+        };
+        if s.state == State::Away {
+            return false;
+        }
+        if let State::Open { gen, .. } = s.state {
+            self.asks.push(SamplerAsk::Close {
+                source: s.source,
+                gen,
+            });
+        }
+        s.state = State::Away;
+        self.loads.retain(|l| l.id != id);
+        true
+    }
+
+    /// Loading `on` whole found its file gone: it is away, kept here or
+    /// not (one that was to load with every sampler source taken). True if
+    /// it wasn't away already.
+    pub fn gone_whole(&mut self, on: OnStick) -> bool {
+        if self.sounds.iter().any(|s| s.on.id == on.id) {
+            return self.away(on.id);
+        }
+        if self.gone.iter().any(|g| g.id == on.id) {
+            return false;
+        }
+        self.gone.push(on);
+        true
+    }
+
+    /// Sound `id`'s file is there again (the stick is back): it is asked
+    /// for as it was when the project opened, by the next view that plays
+    /// it, or loads whole if it was to. True if it was away.
+    pub fn back(&mut self, id: SourceId) -> bool {
+        if let Some(s) = self
+            .sounds
+            .iter_mut()
+            .find(|s| s.on.id == id && s.state == State::Away)
+        {
+            s.state = State::New;
+            return true;
+        }
+        match self.gone.iter().position(|g| g.id == id) {
+            Some(i) => {
+                let on = self.gone.swap_remove(i);
+                self.loads.push(on);
+                true
+            }
             None => false,
         }
+    }
+
+    /// Whether sound `id`'s file was found gone: its pads are silent.
+    pub fn is_away(&self, id: SourceId) -> bool {
+        self.sounds
+            .iter()
+            .any(|s| s.on.id == id && s.state == State::Away)
+            || self.gone.iter().any(|g| g.id == id)
+    }
+
+    /// Every sound kept here, away or not, and each that waits in `gone`:
+    /// what the Sample page looks for on the stick.
+    pub fn watched(&self) -> Vec<OnStick> {
+        self.sounds
+            .iter()
+            .map(|s| s.on.clone())
+            .chain(self.gone.iter().cloned())
+            .collect()
     }
 
     /// A layer needs `id` in memory: it loads whole, unless it is still
@@ -673,6 +764,72 @@ mod tests {
         st.plan(&view(&fast, &st));
         st.plan(&view(&slow, &st));
         assert!(st.take_asks().is_empty() && st.take_loads().is_empty());
+    }
+
+    #[test]
+    fn a_sound_whose_file_went_is_away_until_it_is_back_then_asked_for_again() {
+        let s = sound();
+        let p = kit(&s, false);
+        let mut st = StickSounds::new();
+        st.add(on_stick(&s));
+        st.plan(&view(&p, &st));
+        let ask = match st.take_asks()[..] {
+            [SamplerAsk::Open { ask, .. }] => ask,
+            ref other => panic!("{other:?}"),
+        };
+        let source = SAMPLER_SOURCES.start as u16;
+        st.answer(SamplerAnswer::Open {
+            ask,
+            source,
+            gen: 5,
+            held: true,
+        });
+        assert_eq!(st.stream_of(s.id()), Some(source));
+        // The stick came out: it closes, and no layer plays it.
+        assert!(st.away(s.id()));
+        assert!(!st.away(s.id()), "once");
+        assert!(st.is_away(s.id()));
+        assert_eq!(st.take_asks(), vec![SamplerAsk::Close { source, gen: 5 }]);
+        assert_eq!(st.stream_of(s.id()), None);
+        // Nothing asks for it or loads it meanwhile, not even an edit.
+        assert!(!st.plan(&view(&p, &st)));
+        assert!(!st.load(s.id()));
+        assert!(st.take_asks().is_empty() && st.take_loads().is_empty());
+        assert_eq!(st.watched(), vec![on_stick(&s)], "still looked for");
+        // Back: the next view asks for it again.
+        assert!(st.back(s.id()));
+        assert!(!st.back(s.id()), "once");
+        assert!(!st.is_away(s.id()));
+        st.plan(&view(&p, &st));
+        assert!(matches!(
+            st.take_asks()[..],
+            [SamplerAsk::Open { source: s2, .. }] if s2 == source
+        ));
+
+        // Loading whole when it went: away, and asked for again once back.
+        let mut st = StickSounds::new();
+        st.add(on_stick(&s));
+        assert!(st.load(s.id()));
+        assert_eq!(st.take_loads(), vec![on_stick(&s)]);
+        assert!(st.gone_whole(on_stick(&s)));
+        assert!(!st.gone_whole(on_stick(&s)), "once");
+        assert!(st.is_away(s.id()) && st.take_asks().is_empty());
+        assert!(st.back(s.id()));
+        assert!(st.load(s.id()), "it can load whole again");
+
+        // One that was to load with every source taken waits, and loads
+        // once back.
+        let mut st = StickSounds::new();
+        let mut other = on_stick(&s);
+        other.id = SourceId(7);
+        assert!(st.gone_whole(other.clone()));
+        assert!(st.is_away(other.id));
+        assert_eq!(st.watched(), vec![other.clone()]);
+        assert!(st.back(other.id));
+        assert_eq!(st.take_loads(), vec![other.clone()]);
+        assert!(!st.is_away(other.id));
+        // A sound loaded whole meanwhile isn't kept: nothing to put away.
+        assert!(!st.away(other.id));
     }
 
     #[test]

@@ -872,6 +872,10 @@ pub struct KitView {
     /// Each pad's type tag on Play's rows ("LOOP", "SYNTH", "MIDI"; none
     /// for a sample), pad 1 first; empty until the Sample page tells it.
     pub tags: Vec<Option<&'static str>>,
+    /// Each pad that plays only sounds whose file went with the stick
+    /// (sampler plan step 22c-3c), pad 1 first: drawn faint on the Play
+    /// page, and a hit says why. Empty until the Sample page tells it.
+    pub away: Vec<bool>,
     /// The kit's pad colour, 0-63 per channel as the controller takes it.
     pub colour: [u8; 3],
     /// The header chip while it plays, if not "Kit N of M · Bank X" (the
@@ -5147,6 +5151,7 @@ impl Player {
                     color: Some(Color::from_pad(kit.colour)),
                     pitch: kit.pitches.get(i).copied().flatten(),
                     tag: kit.tags.get(i).copied().flatten(),
+                    away: kit.away.get(i).copied().unwrap_or(false),
                 })
                 .collect(),
             None => vec![PadInfo::default(); 16],
@@ -12786,6 +12791,14 @@ impl Player {
                 // Load to pad or Send to pad may have put a sound on it.
                 self.sample_names();
                 self.sample_changed();
+                // Its sound went with the stick: the hint line says why it
+                // plays nothing (sampler plan step 22c-3c).
+                if !synth_plays && self.sample.pad_away(base.0, pad) {
+                    self.tell(&format!(
+                        "Pad {}'s sound was on the stick: put it back to play it",
+                        mpfree_sampler_ui::wave_tab::pad_label(pad)
+                    ));
+                }
                 if self.play.last_pad != pad {
                     self.play.last_pad = pad;
                     self.refresh_qlinks();
@@ -14665,11 +14678,18 @@ impl Player {
     /// The Play page's pad names, for kits whose pads the Sample page
     /// changed.
     fn sample_names(&mut self) {
-        while let Some(sample_page::KitPads { kit, names, tags }) = self.sample.take_renamed() {
+        while let Some(sample_page::KitPads {
+            kit,
+            names,
+            tags,
+            away,
+        }) = self.sample.take_renamed()
+        {
             let name = self.sample.kit_name(kit).map(str::to_string);
             if let Some(k) = self.kits.get_mut(kit) {
                 k.pads = names;
                 k.tags = tags;
+                k.away = away;
                 // A kit loaded or opened on it names it.
                 if let Some(n) = name.filter(|n| !n.is_empty() && *n != k.name) {
                     k.name = n;
@@ -22792,6 +22812,7 @@ pub fn sample_kits() -> Vec<KitView> {
         user: false,
         key: None,
         tags: Vec::new(),
+        away: Vec::new(),
     };
     // Kit 2 is the Play mockups' kit (F to I), so the previews show it.
     let mut boom_bap = kit("Boom Bap", [0x00, 0x2A, 0x3F], 16);
@@ -24613,6 +24634,7 @@ pub fn sample_sampler_with_empty_kit(fonts: Fonts) -> (Player, usize) {
         user: true,
         key: None,
         tags: Vec::new(),
+        away: Vec::new(),
     });
     kits.push(synth.kit_view());
     p.apply(ToUi::Kits(kits));
@@ -30621,6 +30643,40 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         memory.take_actions();
     }
     out.push(("sample-memory", memory));
+    // The stick came out under the sound shown (sampler plan step 22c-3c;
+    // step 22's canvas, board "The line"): the bar's line ends in the
+    // warning colour. Then the Play page: its pad faint, and a hit says
+    // why it plays nothing.
+    for (name, view) in [
+        ("sample-stick-away", View::Sample),
+        ("play-stick-away", View::Play),
+    ] {
+        use mpfree_sampler_ui::sample::PAD;
+        let mut away = sample_sampler(fonts());
+        settle_views(&mut away);
+        let id = away
+            .sample
+            .project(0)
+            .and_then(|p| p.pad(PAD))
+            .map(|pd| pd.layers[0].region.source);
+        if let Some(id) = id {
+            away.sample.away_for_screens(id);
+        }
+        settle_views(&mut away);
+        away.tick(0.2);
+        away.apply(ToUi::Show(view));
+        away.tick(0.2);
+        if view == View::Play {
+            away.apply(ToUi::PadDown {
+                pad: PAD,
+                velocity: 100,
+            });
+            away.apply(ToUi::PadUp(PAD));
+        }
+        away.tick(0.2);
+        away.take_actions();
+        out.push((name, away));
+    }
     // Auto-sample on the Synth tab's patch, which the recorder's REC opens
     // with Auto-sample its Source: every 5 semitones, 10 notes onto the
     // empty pads after the break.
@@ -41558,6 +41614,7 @@ mod tests {
                 user: true,
                 key: None,
                 tags: Vec::new(),
+                away: Vec::new(),
             });
         }
         kits.push(synth.kit_view());
@@ -41612,6 +41669,7 @@ mod tests {
                 user: true,
                 key: None,
                 tags: Vec::new(),
+                away: Vec::new(),
             });
         }
         kits.push(synth.kit_view());
@@ -41707,6 +41765,7 @@ mod tests {
             user: true,
             key: None,
             tags: Vec::new(),
+            away: Vec::new(),
         });
         kits.push(synth.kit_view());
         p.apply(ToUi::Kits(kits));
@@ -42630,6 +42689,176 @@ mod tests {
         assert_eq!(rule(&p), MemoryRule::Keep, "unchanged");
     }
 
+    /// Sampler plan step 22c-3c (step 22's canvas, board "The line"): the
+    /// stick comes out under a sound that plays from it. The page finds its
+    /// file gone every few seconds: it closes on the stream thread, the
+    /// Sample page's line ends in the warning colour saying so, an edit
+    /// says to put it back, and on the Play page its pad is faint and a hit
+    /// says why it plays nothing. Back, it is asked for again.
+    #[test]
+    fn a_sound_whose_stick_came_out_is_silent_and_faint_until_it_is_back() {
+        use mpfree_audiotracks::streaming::{SamplerAnswer, SamplerAsk};
+        use mpfree_sampler::model::{Layer, MemoryRule, Pad, Region};
+        use mpfree_sampler::wav;
+        use mpfree_sampler_ui::source::{cache_file, SourceView};
+        use mpfree_sampler_ui::wave_tab;
+        use mpfree_sampler_ui::widgets::PadBar;
+        let dir = std::env::temp_dir().join(format!("mpfree-pad-away-{}", std::process::id()));
+        let out = dir.with_extension("out");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pad = mpfree_sampler_ui::sample::PAD;
+        let mut p = sample_sampler(Fonts::embedded());
+        let id = p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+            .region
+            .source;
+        let whole = Region::whole(p.sample.project(0).unwrap().source(id).unwrap());
+        let kit = p.sample.project_mut(0).unwrap();
+        kit.set_pad(pad, Some(Pad::new("long", Layer::new(whole))), None)
+            .unwrap();
+        kit.set_memory(id, MemoryRule::Stream).unwrap();
+        let (text, sounds) = p.sample.save_part();
+        for (f, s) in &sounds {
+            std::fs::write(dir.join(f), wav::bytes(s)).unwrap();
+            let view = SourceView::analyse(s).to_cache().unwrap();
+            std::fs::write(dir.join(cache_file(s)), view).unwrap();
+        }
+        p.apply(ToUi::Show(View::Play));
+        p.take_actions();
+        p.apply(ToUi::Settings(Settings {
+            pad_streams: true,
+            ..p.settings.clone()
+        }));
+        let (from, at) = (dir.clone(), dir.clone());
+        p.sample.open_part_at(
+            text,
+            Box::new(move |f| std::fs::read(from.join(f)).map_err(|e| e.to_string())),
+            Some(Box::new(move |f| Some(at.join(f)))),
+        );
+        tick_until(&mut p, |p| {
+            events_log(p)
+                .iter()
+                .any(|l| l == "sample: 1 sound left on the stick (Dev, MENU: Pads from the stick)")
+        });
+        // The stream thread opens it (each kit view given back as it comes).
+        let open_asked = |p: &mut Player| {
+            for _ in 0..20 {
+                let (vs, rest) = views(p.take_actions());
+                for v in vs {
+                    p.apply(ToUi::SampleViewBack(v));
+                }
+                for a in rest {
+                    if let FromUi::PadStick(SamplerAsk::Open { ask, source, .. }) = a {
+                        return Some((ask, source));
+                    }
+                }
+                p.tick(0.01);
+            }
+            None
+        };
+        let (ask, source) = open_asked(&mut p).expect("asked to open");
+        p.apply(ToUi::PadStick(SamplerAnswer::Open {
+            ask,
+            source,
+            gen: 1,
+            held: true,
+        }));
+        p.apply(ToUi::Show(View::Sample));
+        for _ in 0..5 {
+            p.tick(0.01);
+        }
+        let bar = |p: &Player| {
+            let b = p.ui.get::<PadBar>(wave_tab::BAR).unwrap();
+            (b.subtitle.clone(), b.warning.clone())
+        };
+        let (line, warning) = bar(&p);
+        assert!(
+            line.ends_with(" · plays from the stick") && warning.is_none(),
+            "{line}"
+        );
+
+        // The stick comes out.
+        std::fs::rename(&dir, &out).unwrap();
+        tick_until(&mut p, |p| {
+            events_log(p).iter().any(|l| {
+                l == "sample: Break 92's file isn't on the stick now, so its pads are silent until it is back"
+            })
+        });
+        let mut closed = false;
+        for _ in 0..20 {
+            let (vs, rest) = views(p.take_actions());
+            for v in vs {
+                p.apply(ToUi::SampleViewBack(v));
+            }
+            closed |= rest.iter().any(|a| {
+                matches!(a, FromUi::PadStick(SamplerAsk::Close { source: s, gen: 1 }) if *s == source)
+            });
+            if closed {
+                break;
+            }
+            p.tick(0.01);
+        }
+        assert!(closed, "it closes on the stream thread");
+        for _ in 0..3 {
+            p.tick(0.01);
+        }
+        let (line, warning) = bar(&p);
+        assert!(!line.contains("plays from the stick"), "{line}");
+        assert_eq!(warning.as_deref(), Some(wave_tab::STICK_AWAY));
+        // An edit says to put it back, and isn't made.
+        let region = |p: &Player| {
+            p.sample.project(0).unwrap().pad(pad).unwrap().layers[0]
+                .region
+                .clone()
+        };
+        let before = region(&p);
+        p.apply(ToUi::SampleQLink(0, 40));
+        p.apply(ToUi::SampleLift);
+        p.tick(0.01);
+        assert_eq!(region(&p), before, "not edited");
+        assert!(
+            p.told
+                .as_ref()
+                .is_some_and(|t| t.0 == "Break 92 was on the stick: put it back to edit it"),
+            "{:?}",
+            p.told
+        );
+        // On the Play page its pad's row is faint, and a hit says why.
+        p.apply(ToUi::Show(View::Play));
+        p.tick(0.01);
+        let faint = |p: &Player| {
+            p.ui.get::<StepGrid>(play_page::STEPS)
+                .unwrap()
+                .lanes
+                .iter()
+                .filter(|l| l.away)
+                .map(|l| l.pad)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(faint(&p), vec![pad]);
+        p.apply(ToUi::PadDown { pad, velocity: 100 });
+        assert!(
+            p.told
+                .as_ref()
+                .is_some_and(|t| t.0 == "Pad A5's sound was on the stick: put it back to play it"),
+            "{:?}",
+            p.told
+        );
+        p.apply(ToUi::PadUp(pad));
+
+        // Back: it is asked for again, and its pad plays.
+        std::fs::rename(&out, &dir).unwrap();
+        tick_until(&mut p, |p| {
+            events_log(p)
+                .iter()
+                .any(|l| l == "sample: Break 92 is back on the stick")
+        });
+        assert!(open_asked(&mut p).is_some(), "asked for again");
+        assert!(faint(&p).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Sampler plan step 7g: a Load runs on the job service's file lane,
     /// so a long piece of work on its sound lane (a long take's waveform, a
     /// stretch) never holds it up.
@@ -43229,6 +43458,7 @@ mod tests {
                 user: true,
                 key: None,
                 tags: Vec::new(),
+                away: Vec::new(),
             },
         );
         p.apply(ToUi::Kits(kits));

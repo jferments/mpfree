@@ -235,6 +235,15 @@ const LOAD: &str = "load";
 /// step 22c).
 const WHOLE: &str = "whole";
 
+/// Looking for the sounds left on the stick, on the file lane (sampler
+/// plan step 22c-3c).
+const ON_STICK: &str = "on-stick";
+
+/// How often the page looks for the sounds left on the stick, in seconds:
+/// a pad goes faint this soon after the stick comes out, and plays again
+/// this soon after it is back.
+const LOOK_ON_STICK: f32 = 2.0;
+
 /// A job's id from what it is for (a Put on audio track's sound and span,
 /// a Normalize's layer), so the same asked for again while it waits takes
 /// its place.
@@ -774,6 +783,21 @@ fn memory_says(r: model::MemoryRule) -> &'static str {
     }
 }
 
+/// Whether the file of `on`, a sound left on the stick, is still there as
+/// the open found it: its header, read from the stick, says the same rate,
+/// channels and length (sampler plan step 22c-3c).
+fn still_there(on: &OnStick) -> bool {
+    std::fs::File::open(&on.path)
+        .ok()
+        .and_then(|mut f| mpfree_stream::format::layout(&mut f).ok())
+        .is_some_and(|l| {
+            l.rate == on.rate
+                && u16::from(on.channels) == l.channels
+                && l.frames == on.frames
+                && !l.cut_short
+        })
+}
+
 /// Whether `a` edits the sound shown or reads its samples (a mark moved,
 /// Normalize, Process, a slice exported or put on an audio track), so a
 /// sound on the stick loads whole first. Hearing it, the Sound section's
@@ -955,7 +979,19 @@ pub type ReadSample = Box<dyn Fn(&str) -> Result<Vec<u8>, String> + Send>;
 pub type LocateSample = Box<dyn Fn(&str) -> Option<PathBuf> + Send>;
 
 /// A sound left on the stick, loaded whole (or why not).
-type Whole = (OnStick, Result<Source, String>);
+type Whole = (OnStick, Result<Source, NotWhole>);
+
+/// Why a sound left on the stick didn't load whole.
+#[derive(Debug)]
+enum NotWhole {
+    /// Its file isn't there (the stick came out).
+    Gone,
+    Failed(String),
+}
+
+/// Each sound left on the stick, and whether its file is still there as
+/// the open found it ([`SamplePage::look_on_stick`]).
+type OnStickNow = Vec<(SourceId, bool)>;
 
 pub struct SamplePage {
     projects: Vec<Project>,
@@ -1236,6 +1272,11 @@ pub struct SamplePage {
     stick_on: bool,
     stick: StickSounds,
     wholes: (mpsc::Sender<Whole>, Receiver<Whole>),
+    /// Whether the sounds left on the stick are still there, as the file
+    /// lane found them, and the seconds until it looks again (sampler
+    /// plan step 22c-3c).
+    on_stick_now: (mpsc::Sender<OnStickNow>, Receiver<OnStickNow>),
+    look_in: f32,
     /// The wheel's row is the Memory stepper on the bar, the page's first
     /// row (sampler plan step 22c-3b), not the panel's.
     memory_row: bool,
@@ -1327,6 +1368,9 @@ pub struct KitPads {
     pub kit: usize,
     pub names: Vec<Option<String>>,
     pub tags: Vec<Option<&'static str>>,
+    /// Each pad that plays only sounds whose file went with the stick
+    /// (sampler plan step 22c-3c): drawn faint, and a hit says why.
+    pub away: Vec<bool>,
 }
 
 /// The config of the sampler's job service ([`mpfree_sampler::jobs`]): its
@@ -1484,6 +1528,8 @@ impl SamplePage {
             stick_on: false,
             stick: StickSounds::new(),
             wholes: mpsc::channel(),
+            on_stick_now: mpsc::channel(),
+            look_in: 0.0,
             memory_row: false,
             memory_stale: false,
             in_files: HashSet::new(),
@@ -2804,10 +2850,13 @@ impl SamplePage {
             return None;
         }
         let view = self.sources.get(source);
+        let away = self.stick.is_away(source.id());
         let mut st = match take {
             Some(i) => WaveState::of_take(p, i, layer, view),
             None => WaveState::from_project(p, self.pad, layer, view),
         }?;
+        // The stick came out under it: the bar's line says so (step 22c-3c).
+        st.stick_away = away;
         // A grain size synced to the tempo is the project's.
         st.bpm = self.warps.tempo();
         // Put on Library and New kit, as the app offers them, and Audio
@@ -4403,6 +4452,9 @@ impl SamplePage {
                 .collect(),
             tags: (0..mpfree_sampler::model::PADS)
                 .map(|i| used(i).and_then(pads_tab::type_tag))
+                .collect(),
+            away: (0..mpfree_sampler::model::PADS)
+                .map(|i| used(i).is_some() && self.pad_away(kit, i))
                 .collect(),
         })
     }
@@ -7937,7 +7989,8 @@ impl SamplePage {
         if showing && std::mem::take(&mut self.memory_stale) {
             self.show_memory(ui);
         }
-        let whole = self.poll_wholes();
+        let whole = self.poll_wholes() | self.poll_on_stick();
+        self.look_on_stick(dt);
         self.poll_kit(ui);
         self.poll_load(ui);
         // A sound's view came in from the worker, or a sound from the stick
@@ -8891,14 +8944,17 @@ impl SamplePage {
                 Key::new(WHOLE, on.id.0),
                 move |_| {
                     let r = (|| {
+                        // Not there: the stick came out (step 22c-3c).
                         let len = std::fs::metadata(&on.path)
-                            .map_err(|e| e.to_string())?
+                            .map_err(|_| NotWhole::Gone)?
                             .len();
                         let need = crate::memory::decode_peak_at(&on.path, len);
-                        let _promise = crate::memory::reserve(free, need)?;
-                        let bytes = std::fs::read(&on.path).map_err(|e| e.to_string())?;
+                        let _promise =
+                            crate::memory::reserve(free, need).map_err(NotWhole::Failed)?;
+                        let bytes =
+                            std::fs::read(&on.path).map_err(|e| NotWhole::Failed(e.to_string()))?;
                         let name = on.path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        wav::read(name, &bytes)
+                        wav::read(name, &bytes).map_err(NotWhole::Failed)
                     })();
                     let _ = tx.send((on, r));
                 },
@@ -8907,12 +8963,19 @@ impl SamplePage {
     }
 
     /// Sounds left on the stick that came in whole take their place in
-    /// every kit (and its undo), which gets a new view. True when one did,
-    /// for the page to show it in memory.
+    /// every kit (and its undo), which gets a new view; one whose file was
+    /// gone is away. True when one did either, for the page to show it.
     fn poll_wholes(&mut self) -> bool {
         let mut came = false;
         while let Ok((on, r)) = self.wholes.1.try_recv() {
             match r {
+                Err(NotWhole::Gone) => {
+                    let id = on.id;
+                    if self.stick.gone_whole(on) {
+                        self.stick_away(&[id], &[]);
+                        came = true;
+                    }
+                }
                 Ok(whole) if whole.id() == on.id => {
                     let mut name = None;
                     for (k, p) in self.projects.iter_mut().enumerate() {
@@ -8925,6 +8988,8 @@ impl SamplePage {
                     }
                     self.stick.loaded(on.id);
                     came = true;
+                    // In memory now: its pads aren't faint, if they were.
+                    self.mark_using(on.id);
                     if let Some(name) = name {
                         self.lines
                             .push(format!("sample: {name} is in memory now, from the stick"));
@@ -8934,12 +8999,151 @@ impl SamplePage {
                     "sample: {} isn't the sound its name says, so its pads stay silent; open the project again",
                     on.path.display()
                 )),
-                Err(why) => self.lines.push(format!(
+                Err(NotWhole::Failed(why)) => self.lines.push(format!(
                     "sample: a sound left on the stick couldn't load whole ({why}), so its pads stay silent"
                 )),
             }
         }
         came
+    }
+
+    /// Every [`LOOK_ON_STICK`] seconds while Dev's Pads from the stick is
+    /// on: whether each sound left on the stick is still there, looked for
+    /// on the file lane (sampler plan step 22c-3c; step 22's canvas, board
+    /// "The line").
+    fn look_on_stick(&mut self, dt: f32) {
+        if !self.stick_on {
+            return;
+        }
+        self.look_in -= dt.max(0.0);
+        if self.look_in > 0.0 {
+            return;
+        }
+        self.look_in = LOOK_ON_STICK;
+        let watched = self.stick.watched();
+        if watched.is_empty() {
+            return;
+        }
+        let tx = self.on_stick_now.0.clone();
+        self.jobs.submit(mpfree_sampler::jobs::Job::new(
+            Lane::File,
+            Key::new(ON_STICK, 0),
+            move |_| {
+                let now = watched.iter().map(|on| (on.id, still_there(on))).collect();
+                let _ = tx.send(now);
+            },
+        ));
+    }
+
+    /// What the file lane found on the stick: a sound whose file went is
+    /// away, its pads silent and faint; one whose file is back is asked
+    /// for again. True if one did either, for the page to show it.
+    fn poll_on_stick(&mut self) -> bool {
+        let (mut away, mut back) = (Vec::new(), Vec::new());
+        while let Ok(now) = self.on_stick_now.1.try_recv() {
+            for (id, there) in now {
+                if there && self.stick.back(id) {
+                    away.retain(|&a| a != id);
+                    back.push(id);
+                } else if !there && self.stick.away(id) {
+                    back.retain(|&b| b != id);
+                    away.push(id);
+                }
+            }
+        }
+        if away.is_empty() && back.is_empty() {
+            return false;
+        }
+        self.stick_away(&away, &back);
+        true
+    }
+
+    /// Sounds left on the stick went (`away`) or came back (`back`): the
+    /// log says so, the kits that play them get new views, their pads on
+    /// the Play page go faint or not, and one kept in memory by its rule
+    /// loads whole once back.
+    fn stick_away(&mut self, away: &[SourceId], back: &[SourceId]) {
+        let name = |id: SourceId| {
+            self.projects
+                .iter()
+                .find_map(|p| p.source(id).map(|s| s.name.clone()))
+                .unwrap_or_else(|| "a sound".to_string())
+        };
+        let mut lines = Vec::new();
+        for &id in away {
+            lines.push(format!(
+                "sample: {}'s file isn't on the stick now, so its pads are silent until it is back",
+                name(id)
+            ));
+        }
+        let mut keep = Vec::new();
+        for &id in back {
+            lines.push(format!("sample: {} is back on the stick", name(id)));
+            let kept = self
+                .projects
+                .iter()
+                .filter_map(|p| p.source(id))
+                .any(|s| s.memory == model::MemoryRule::Keep && !s.loaded());
+            if kept {
+                keep.push(id);
+            }
+        }
+        self.lines.append(&mut lines);
+        for id in keep {
+            self.stick.load(id);
+        }
+        for &id in away.iter().chain(back) {
+            self.mark_using(id);
+        }
+        self.stick_moved();
+        self.start_wholes();
+    }
+
+    /// The screens' sample of a sound whose file went with the stick
+    /// (sampler plan step 22c-3c): sound `id`, in memory here, counts as
+    /// left on the stick and found gone. For the sample screens only
+    /// (`gui::sample_screens`).
+    pub fn away_for_screens(&mut self, id: SourceId) {
+        let Some(s) = self.projects.iter().find_map(|p| p.source(id)) else {
+            return;
+        };
+        self.stick.add(OnStick {
+            id,
+            path: PathBuf::from(format!("/stick/samples/{id}.wav")),
+            rate: s.rate(),
+            channels: s.channels(),
+            frames: s.frames(),
+        });
+        if self.stick.away(id) {
+            self.stick_away(&[id], &[]);
+        }
+        self.stale = true;
+    }
+
+    /// The kits that play sound `id`: the Play page's pads, faint or not,
+    /// follow ([`SamplePage::take_renamed`]).
+    fn mark_using(&mut self, id: SourceId) {
+        let kits: Vec<usize> = (0..self.projects.len())
+            .filter(|&k| self.projects[k].source(id).is_some())
+            .collect();
+        for k in kits {
+            self.mark_renamed(k);
+        }
+    }
+
+    /// Whether pad `pad` of kit `kit` plays only sounds away from the
+    /// stick: a hit plays nothing, and the Play page draws it faint.
+    pub fn pad_away(&self, kit: usize, pad: usize) -> bool {
+        self.projects
+            .get(kit)
+            .and_then(|p| p.pad(pad))
+            .is_some_and(|pd| {
+                !pd.layers.is_empty()
+                    && pd
+                        .layers
+                        .iter()
+                        .all(|l| self.stick.is_away(l.region.source))
+            })
     }
 
     /// Kit `kit`'s view found no room on its way: build it again next time.
@@ -10310,7 +10514,16 @@ impl SamplePage {
 
     /// Loads sound `id` (`name`) whole from the stick, once, saying so with
     /// `why` after it ("Loading Break from the stick to edit it").
+    /// Away from the stick (it came out), it can't: said with `why` the
+    /// same way ("Break was on the stick: put it back to edit it").
     fn load_from_stick(&mut self, id: SourceId, name: &str, why: &str) {
+        if self.stick.is_away(id) {
+            if !why.is_empty() {
+                self.told
+                    .push(format!("{name} was on the stick: put it back{why}"));
+            }
+            return;
+        }
         if self.stick.load(id) {
             self.told
                 .push(format!("Loading {name} from the stick{why}"));
