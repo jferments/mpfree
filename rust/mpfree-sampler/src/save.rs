@@ -190,6 +190,17 @@ pub fn from_text(
     text: &str,
     read: &mut dyn FnMut(&str) -> Result<Source, String>,
 ) -> Result<Opened, String> {
+    from_text_with(text, &mut |f, _| read(f))
+}
+
+/// [`from_text`], with `read` told each sound's rule for memory as the
+/// first kit naming its file saved it (sampler plan step 22c), so it can
+/// leave a sound on the stick ([`Source::not_loaded`]) instead of reading
+/// it. Each source keeps its own kit's rule whatever `read` was told.
+pub fn from_text_with(
+    text: &str,
+    read: &mut dyn FnMut(&str, MemoryRule) -> Result<Source, String>,
+) -> Result<Opened, String> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     if lines.next() != Some(FORMAT) {
         return Err(format!("not an {FORMAT} part"));
@@ -283,7 +294,7 @@ fn read_kit(
     r: &mut Reader,
     kit: &str,
     files: &mut HashMap<String, Result<Source, String>>,
-    read: &mut dyn FnMut(&str) -> Result<Source, String>,
+    read: &mut dyn FnMut(&str, MemoryRule) -> Result<Source, String>,
 ) -> Project {
     let mut p = Project::new();
     let mut ids: Vec<Option<SourceId>> = Vec::new();
@@ -293,19 +304,20 @@ fn read_kit(
             ids.push(None);
             continue;
         };
+        let memory = r
+            .text(&format!("source.{i}.memory"))
+            .and_then(|m| from_word(&m, MEMORY_RULES))
+            .unwrap_or_default();
         let got = files
             .entry(file.clone())
-            .or_insert_with(|| read(&file))
+            .or_insert_with(|| read(&file, memory))
             .clone();
         match got {
             Ok(mut s) => {
                 if let Some(n) = r.text(&format!("source.{i}.name")) {
                     s.name = n;
                 }
-                s.memory = r
-                    .text(&format!("source.{i}.memory"))
-                    .and_then(|m| from_word(&m, MEMORY_RULES))
-                    .unwrap_or_default();
+                s.memory = memory;
                 ids.push(Some(p.add_source(s)));
             }
             Err(e) => {

@@ -523,6 +523,19 @@ fn a_sounds_rule_for_memory_saves_and_opens_and_undoes() {
     assert_eq!(written, 2, "Automatic isn't written");
     let opened = from_text(&text, &mut |f| wav::read("x", &files[f])).unwrap();
     assert_same(&opened.kits[0].1, &p);
+    // The reader is told each sound's rule before it reads (step 22c), so
+    // it can leave one on the stick; each source keeps its kit's rule.
+    let mut told = Vec::new();
+    let opened = mpfree_sampler::save::from_text_with(&text, &mut |f, rule| {
+        told.push(rule);
+        wav::read("x", &files[f])
+    })
+    .unwrap();
+    assert_eq!(
+        told,
+        [MemoryRule::Automatic, MemoryRule::Keep, MemoryRule::Stream]
+    );
+    assert_same(&opened.kits[0].1, &p);
 
     // A kit saved before step 22: every sound Automatic.
     let old: String = text
