@@ -2336,6 +2336,144 @@ fn an_sd_card_open_for_saving_changes_only_inside_its_mpfree_folder() {
     assert_eq!(elsewhere(&card), before, "nothing else on the card changed");
 }
 
+/// Moves the selection to the one row on the SD card (its name may match
+/// a stick project's).
+fn select_card_project(b: &mut Browser) {
+    let s = b.screen();
+    let i = s.rows.iter().position(|r| r.detail == "SD card").unwrap();
+    match s.selected {
+        Some(at) => b.dial(i as i32 - at as i32),
+        None => b.dial(i as i32 + 1),
+    }
+}
+
+/// The SD card plan's screen 5a: while the card is open, Projects lists
+/// its projects (in its MPFree / Projects) beside the stick's, each saying
+/// which drive it is on; a card project opens from there, and Copy to the
+/// stick copies it whole into the stick's Projects.
+#[test]
+fn projects_lists_the_sd_cards_projects_beside_the_sticks() {
+    let (mut b, lib) = browser();
+    let card = card_beside(&lib);
+    std::fs::create_dir_all(card.join("MPFree")).unwrap();
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    let tape = Library::card_projects().join("Tape loops").unwrap();
+    let snap = Snapshot {
+        meta: Meta {
+            name: "Tape loops".into(),
+            tempo: 84.0,
+            saved: 1_794_431_040,
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), "bpm = 84\n".into())],
+    };
+    lib.save_project(&tape, &snap, 10).unwrap();
+    // Before the card is open: the stick's alone, as before.
+    b.go_source(src("Projects"));
+    assert_eq!(names(&b), ["Live set", "Night drive", "Sunday chops"]);
+    assert_eq!(b.screen().list_note, None);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB".into(),
+        dirty: false,
+    });
+    let s = b.screen();
+    assert_eq!(
+        names(&b),
+        ["Live set", "Night drive", "Sunday chops", "Tape loops"]
+    );
+    let wheres: Vec<&str> = s.rows.iter().map(|r| r.detail.as_str()).collect();
+    assert_eq!(wheres, ["USB stick", "USB stick", "USB stick", "SD card"]);
+    assert!(s.list_note.unwrap().contains("MPFree / Projects"));
+    assert_eq!(b.card_hint(), Some(mpfree_browser_ui::CARD_PROJECTS_HINT));
+    select(&mut b, "Tape loops");
+    let d = b.screen().detail;
+    assert_eq!(
+        d.lines[0],
+        (
+            "On".to_string(),
+            "SD card \u{b7} MPFree / Projects".to_string()
+        )
+    );
+    assert!(d.lines.contains(&("Tempo".into(), "84 BPM".into())));
+    assert_eq!(
+        d.buttons,
+        [
+            Button::Versions,
+            Button::Rename,
+            Button::CopyToStick,
+            Button::Delete
+        ]
+    );
+    // Opened from the card: the app gets its parts, and it is the
+    // project now (a save goes back there).
+    b.take_actions();
+    b.push();
+    let a = b.take_actions();
+    assert!(a.iter().any(
+        |x| matches!(x, BrowseAction::ProjectOpened { snap, .. } if snap.part("transport") == Some("bpm = 84\n"))
+    ));
+    assert_eq!(b.project(), Some(&tape));
+    // Copy to the stick: whole, into the stick's Projects.
+    select(&mut b, "Tape loops");
+    b.input(Input::Button(Button::CopyToStick));
+    assert_eq!(
+        b.screen().status.unwrap().0,
+        "Copied \u{201c}Tape loops\u{201d} to the USB stick"
+    );
+    let on_stick = Loc::new(Place::Projects, &["Tape loops"]).unwrap();
+    assert_eq!(
+        lib.open_project(&on_stick).unwrap().part("transport"),
+        Some("bpm = 84\n")
+    );
+    assert_eq!(
+        names(&b),
+        [
+            "Live set",
+            "Night drive",
+            "Sunday chops",
+            "Tape loops",
+            "Tape loops"
+        ]
+    );
+    // Delete on the card's copy is for good (the card has no Trash), and
+    // asks first.
+    select_card_project(&mut b);
+    b.erase();
+    match &b.screen().modal {
+        Modal::Confirm { text, .. } => {
+            assert_eq!(text, "Delete \u{201c}Tape loops\u{201d} for good?")
+        }
+        m => panic!("{m:?}"),
+    }
+    b.input(Input::ConfirmNo);
+    assert!(card
+        .join("MPFree/Projects/Tape loops/project.txt")
+        .is_file());
+    // Read only: it still lists and opens, with Earlier saves and Copy to
+    // the stick, and nothing that changes the card.
+    lib.set_card_saves(false);
+    b.set_card(CardState::Open {
+        about: "exFAT, 63.9 GB · read only".into(),
+        dirty: false,
+    });
+    b.refresh();
+    select_card_project(&mut b);
+    assert_eq!(
+        b.screen().detail.buttons,
+        [Button::Versions, Button::CopyToStick]
+    );
+    // The card goes: its projects go from the list.
+    lib.set_card(None);
+    b.set_card(CardState::Closed);
+    assert_eq!(
+        names(&b),
+        ["Live set", "Night drive", "Sunday chops", "Tape loops"]
+    );
+    assert_eq!(b.screen().list_note, None);
+    assert_eq!(b.screen().rows[3].detail, "Project");
+}
+
 #[test]
 fn a_card_that_doesnt_open_says_why_and_a_tap_tries_again() {
     let (mut b, _lib) = browser();

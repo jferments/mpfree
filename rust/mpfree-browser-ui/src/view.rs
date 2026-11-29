@@ -51,6 +51,8 @@ struct Geo {
     search: Rect,
     sort: Rect,
     status: Rect,
+    /// `Screen::list_note`'s two lines above the filters (empty without).
+    list_note: Rect,
     place_rows: Vec<Rect>,
     /// New project, at the foot of the places column (`Screen::new_project`).
     new_project: Option<Rect>,
@@ -133,6 +135,9 @@ fn map_geo(r: Rect) -> MapGeo {
     }
 }
 
+/// Room for `Screen::list_note`: two lines of small words.
+const LIST_NOTE_H: i32 = 46;
+
 fn card_body(r: Rect) -> Rect {
     draw::card_head(r).1
 }
@@ -183,6 +188,11 @@ impl Geo {
         let (head, body) = inner.take_top(HEAD_H);
         let (status, body) = body.take_bottom(STATUS_H);
         let (foot, rows) = body.take_bottom(FOOT_H);
+        let (list_note, rows) = if s.list_note.is_some() {
+            rows.take_bottom(LIST_NOTE_H)
+        } else {
+            (Rect::new(rows.x, rows.bottom(), rows.w, 0), rows)
+        };
         let (back, head_rest) = head.take_left(if s.can_go_back { 56 } else { 0 });
         let mut list_buttons = Vec::new();
         let mut right = head_rest;
@@ -258,6 +268,7 @@ impl Geo {
             search,
             sort,
             status,
+            list_note,
             place_rows,
             new_project,
             ejected: (s.card_ejected && SOURCES.get(s.source) == Some(&Source::Place(Place::Card)))
@@ -876,6 +887,16 @@ impl BrowserView {
     /// The rows that fit in a browser drawn in `r`.
     pub fn rows_in(r: Rect) -> usize {
         Geo::new(r, &Screen::empty()).visible()
+    }
+
+    /// As [`BrowserView::rows_in`], with the list's foot note shown
+    /// (`Screen::list_note`) when `note` is true.
+    pub fn rows_in_noted(r: Rect, note: bool) -> usize {
+        let mut s = Screen::empty();
+        if note {
+            s.list_note = Some(String::new());
+        }
+        Geo::new(r, &s).visible()
     }
 
     /// The middle of the star of the `k`th row shown, in a browser drawn
@@ -1664,6 +1685,17 @@ fn paint_files(cx: &mut PaintCx, g: &Geo, s: &Screen) {
         t.text,
         &s.path,
     );
+    if let Some(note) = &s.list_note {
+        paint_lines(
+            cx,
+            g.list_note.inset_xy(8, 0),
+            FontId::Sans,
+            t.size_small,
+            20,
+            t.text_dim,
+            note,
+        );
+    }
     if let (Some(note), true) = (&s.path_note, g.list_buttons.is_empty()) {
         cx.text(
             FontId::Sans,

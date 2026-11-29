@@ -350,6 +350,9 @@ pub enum Button {
     EjectCard,
     /// The SD card place's, once ejected: open it again.
     UseCardAgain,
+    /// A project on the SD card: a copy of it, whole, into the stick's
+    /// Projects (the SD card plan's screen 5a).
+    CopyToStick,
 }
 
 impl Button {
@@ -381,6 +384,7 @@ impl Button {
             Button::MakePhrase => "Make a phrase",
             Button::EjectCard => "Eject card",
             Button::UseCardAgain => "Use the card again",
+            Button::CopyToStick => "Copy to the stick",
         }
     }
 }
@@ -860,6 +864,10 @@ pub struct Screen {
     /// buttons: elsewhere on an SD card open for saving, "look, load,
     /// copy" (the SD card plan's screen 3b).
     pub path_note: Option<String>,
+    /// A faint line at the foot of the list, above the filters: in
+    /// Projects while the SD card is open, where its projects are (the SD
+    /// card plan's screen 5a).
+    pub list_note: Option<String>,
     pub can_go_back: bool,
     pub rows: Vec<Row>,
     pub selected: Option<usize>,
@@ -931,6 +939,7 @@ impl Screen {
             source: SAMPLES,
             path: String::new(),
             path_note: None,
+            list_note: None,
             can_go_back: false,
             rows: Vec::new(),
             selected: None,
@@ -1018,6 +1027,9 @@ pub struct Browser {
     source: usize,
     folder: Loc,
     entries: Vec<Entry>,
+    /// The SD card's projects, listed in Projects beside the stick's
+    /// while the card is open (the SD card plan's screen 5a).
+    card_projects: Vec<Entry>,
     trash: Vec<TrashItem>,
     factory: Vec<String>,
     /// The SD card place's state, from the app.
@@ -1053,6 +1065,9 @@ pub struct Browser {
     /// The SD card folder a Paste went to, until it lands: its line says
     /// so in the card's words (screen 3a).
     card_paste: Option<Loc>,
+    /// The SD card project Copy to the stick is copying (its name), until
+    /// it lands.
+    to_stick: Option<String>,
     recent: Vec<Loc>,
     favourites: Vec<Loc>,
     /// Pick this name when the list next arrives.
@@ -1145,6 +1160,7 @@ impl Browser {
             source: SAMPLES,
             folder: Loc::top(Place::Samples),
             entries: Vec::new(),
+            card_projects: Vec::new(),
             trash: Vec::new(),
             factory: Vec::new(),
             card: CardState::Closed,
@@ -1166,6 +1182,7 @@ impl Browser {
             modal: Modal::None,
             clip: None,
             card_paste: None,
+            to_stick: None,
             recent: Vec::new(),
             favourites: Vec::new(),
             select_name: None,
@@ -1355,6 +1372,7 @@ impl Browser {
             Err(e) => {
                 self.sets_failed();
                 self.card_paste = None;
+                self.to_stick = None;
                 if let Some((_, name, _)) = self.saving_preset.take() {
                     self.status = Some((format!("{name} wasn't saved: {e}"), true));
                     return;
@@ -1409,6 +1427,12 @@ impl Browser {
                     if need_sizes {
                         self.send_in(Lane::List, Job::Sizes(loc, mpfree_library::MAX_LIST));
                     }
+                }
+            }
+            Ok(Outcome::CardProjects(entries)) => {
+                self.card_projects = entries;
+                if self.lists_card_projects() {
+                    self.rebuild();
                 }
             }
             Ok(Outcome::Sizes(loc, sizes)) => {
@@ -1527,6 +1551,25 @@ impl Browser {
                 if loc.parent().as_ref() == Some(&self.folder) {
                     self.select_name = Some(loc.name().to_string());
                 }
+                self.refresh();
+            }
+            Ok(Outcome::At(loc))
+                if loc.place == Place::Projects
+                    && loc.names().len() == 1
+                    && self.to_stick.is_some() =>
+            {
+                let from = self.to_stick.take().unwrap_or_default();
+                self.status = Some((
+                    if from == loc.name() {
+                        format!("Copied \u{201c}{from}\u{201d} to the USB stick")
+                    } else {
+                        format!(
+                            "Copied \u{201c}{from}\u{201d} to the USB stick as \u{201c}{}\u{201d}",
+                            loc.name()
+                        )
+                    },
+                    false,
+                ));
                 self.refresh();
             }
             Ok(Outcome::At(loc)) => {
@@ -1741,9 +1784,31 @@ impl Browser {
                 self.entries.clear();
                 self.rebuild();
             }
-            Source::Place(_) => self.send_in(Lane::List, Job::List(self.folder.clone())),
+            Source::Place(_) => {
+                self.send_in(Lane::List, Job::List(self.folder.clone()));
+                if self.lists_card_projects() {
+                    // Not in the list's lane: it would skip the listing.
+                    self.send(Job::CardProjects);
+                }
+            }
             _ => self.rebuild(),
         }
+    }
+
+    /// Whether the list has a note at its foot (`Screen::list_note`), which
+    /// takes a little of the rows' room.
+    pub fn has_list_note(&self) -> bool {
+        self.current() == Source::Place(Place::Projects) && self.lists_card_projects()
+    }
+
+    /// Whether the list shows the SD card's projects beside the stick's:
+    /// Projects, in the full browser, while the card is open (the SD card
+    /// plan's screen 5a). Pickers and set lists keep to the stick's.
+    fn lists_card_projects(&self) -> bool {
+        self.pick.is_none()
+            && self.mode == Mode::Folder
+            && self.folder == Loc::top(Place::Projects)
+            && matches!(self.card, CardState::Open { .. })
     }
 
     /// The SD card's state, from the app (after [`BrowseAction::OpenCard`],
@@ -1754,6 +1819,9 @@ impl Browser {
         }
         let was_open = matches!(self.card, CardState::Open { .. });
         self.card = state;
+        if !matches!(self.card, CardState::Open { .. }) {
+            self.card_projects.clear();
+        }
         match &self.card {
             CardState::Open { dirty: true, .. } => {
                 self.status = Some((
@@ -1778,6 +1846,11 @@ impl Browser {
                 self.folder = Loc::top(Place::Card);
             }
             self.selected = None;
+            self.refresh();
+        } else if self.current() == Source::Place(Place::Projects)
+            && self.folder == Loc::top(Place::Projects)
+        {
+            // The card's projects come and go with it (screen 5a).
             self.refresh();
         }
     }
@@ -1875,24 +1948,54 @@ impl Browser {
                         modified: 0,
                     })
                     .collect(),
-                Source::Place(_) => self
-                    .entries
-                    .iter()
-                    .filter_map(|e| {
-                        let loc = self.folder.join(&e.name).ok()?;
-                        Some(Row {
-                            detail: entry_detail(e),
-                            favourite: fav(&loc),
-                            name: e.name.clone(),
-                            kind: e.kind,
-                            loc: Some(loc),
-                            trash_id: None,
-                            factory: None,
-                            version: None,
-                            modified: e.modified,
+                Source::Place(_) => {
+                    let mut rows: Vec<Row> = self
+                        .entries
+                        .iter()
+                        .filter_map(|e| {
+                            let loc = self.folder.join(&e.name).ok()?;
+                            Some(Row {
+                                detail: entry_detail(e),
+                                favourite: fav(&loc),
+                                name: e.name.clone(),
+                                kind: e.kind,
+                                loc: Some(loc),
+                                trash_id: None,
+                                factory: None,
+                                version: None,
+                                modified: e.modified,
+                            })
                         })
-                    })
-                    .collect(),
+                        .collect();
+                    if self.lists_card_projects() {
+                        // Each project says which drive it is on, and the
+                        // card's join the stick's in name order.
+                        for r in rows.iter_mut().filter(|r| r.kind == Kind::Project) {
+                            r.detail = "USB stick".into();
+                        }
+                        let top = mpfree_library::Library::card_projects();
+                        rows.extend(self.card_projects.iter().filter_map(|e| {
+                            Some(Row {
+                                detail: "SD card".into(),
+                                favourite: false,
+                                name: e.name.clone(),
+                                kind: Kind::Project,
+                                loc: Some(top.join(&e.name).ok()?),
+                                trash_id: None,
+                                factory: None,
+                                version: None,
+                                modified: e.modified,
+                            })
+                        }));
+                        rows.sort_by(|a, b| {
+                            b.kind
+                                .is_folder()
+                                .cmp(&a.kind.is_folder())
+                                .then_with(|| mpfree_library::natural_cmp(&a.name, &b.name))
+                        });
+                    }
+                    rows
+                }
                 Source::Recent | Source::Favourites => {
                     let list = if self.current() == Source::Recent {
                         &self.recent
@@ -2201,11 +2304,16 @@ impl Browser {
     }
 
     /// The hint line for the SD card place, while it shows (no picker
-    /// open): ERASE deletes for good inside the card's MPFree folder open
+    /// open), and for Projects while it lists the card's projects
+    /// ([`crate::CARD_PROJECTS_HINT`]): ERASE deletes for good inside the card's MPFree folder open
     /// for saving ([`crate::CARD_SAVES_HINT`], the SD card plan's screen
     /// 3a), and does nothing anywhere else on the card
     /// ([`crate::CARD_HINT`], screen 3b). None elsewhere.
     pub fn card_hint(&self) -> Option<&'static str> {
+        if self.has_list_note() {
+            // Projects with the card's beside the stick's (screen 5a).
+            return Some(crate::CARD_PROJECTS_HINT);
+        }
         if self.pick.is_some() || self.current() != Source::Place(Place::Card) {
             return None;
         }
@@ -3222,6 +3330,23 @@ impl Browser {
                     };
                 }
             }
+            Button::CopyToStick => {
+                let Some(loc) = loc.filter(|l| l.place == Place::Card) else {
+                    return;
+                };
+                self.status = Some((
+                    format!(
+                        "Copying \u{201c}{}\u{201d} to the USB stick\u{2026}",
+                        loc.name()
+                    ),
+                    false,
+                ));
+                self.to_stick = Some(loc.name().to_string());
+                self.send(Job::Copy {
+                    from: loc,
+                    to: Loc::top(Place::Projects),
+                });
+            }
             Button::Copy | Button::Cut => {
                 let Some(loc) = loc else { return };
                 self.status = Some((
@@ -3893,6 +4018,7 @@ impl Browser {
                 && !self.folder.is_top()
                 && !self.folder_changes())
             .then(|| "look, load, copy".to_string()),
+            list_note: self.has_list_note().then(|| CARD_PROJECTS_NOTE.to_string()),
             can_go_back: self.mode != Mode::Folder
                 || (src != Source::Place(Place::Trash)
                     && self.current_source().is_place()
@@ -4227,12 +4353,27 @@ impl Browser {
                 if self.project.as_ref() == loc {
                     d.lines.push(("".into(), "Open now".into()));
                 }
-                d.buttons = vec![
-                    Button::Versions,
-                    Button::Rename,
-                    Button::Copy,
-                    Button::Delete,
-                ];
+                if loc.is_some_and(|l| l.place == Place::Card) {
+                    // A project on the SD card (screen 5a): where it is,
+                    // in place of the folder it is in, and Copy to the
+                    // stick in place of Copy.
+                    d.lines.retain(|(k, _)| k != "In");
+                    d.lines
+                        .insert(0, ("On".into(), "SD card \u{b7} MPFree / Projects".into()));
+                    d.buttons = vec![
+                        Button::Versions,
+                        Button::Rename,
+                        Button::CopyToStick,
+                        Button::Delete,
+                    ];
+                } else {
+                    d.buttons = vec![
+                        Button::Versions,
+                        Button::Rename,
+                        Button::Copy,
+                        Button::Delete,
+                    ];
+                }
             }
             Kind::Folder => {
                 d.buttons = vec![Button::Rename, Button::Copy, Button::Cut, Button::Delete];
@@ -4318,6 +4459,8 @@ impl Browser {
                         | Button::NewTrack
                         | Button::Copy
                         | Button::MakePhrase
+                        | Button::Versions
+                        | Button::CopyToStick
                 )
             });
             d.lines
@@ -4396,6 +4539,11 @@ pub fn when_short(secs: u64, now: u64) -> String {
         _ => when(secs),
     }
 }
+
+/// The foot of the Projects list while the SD card is open (the SD card
+/// plan's screen 5a).
+pub const CARD_PROJECTS_NOTE: &str =
+    "The SD card's projects show here while the card is in. They're in its MPFree / Projects folder.";
 
 fn entry_detail(e: &Entry) -> String {
     match e.kind {

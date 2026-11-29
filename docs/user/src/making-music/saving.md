@@ -6,7 +6,7 @@ checked: 2026-11-22 f8d9d6fe
 
 # Saving your work
 
-MPFree keeps everything you save on its own USB stick. The MPC's internal storage and its SD card are never written, so the factory software and your MPC projects are exactly as you left them.
+MPFree keeps everything you save on its own USB stick, and can keep projects, sounds and takes on the SD card too, in the card's own **MPFree** folder. The MPC's internal storage is never written, and nothing else on the card changes, so the factory software and your MPC projects are exactly as you left them.
 
 To save the song you're working on, press **SHIFT + BROWSE** on any page. The rest of this chapter says what is kept where, and how to open, name and go back to your projects.
 
@@ -112,7 +112,7 @@ MPFree opens the project you last saved or opened: once the sound is going, it o
 
 **BROWSE** opens the browser over the page you are on, and pressing it again goes back to that page. The folder at the right end of the top bar does the same, and the Pads tab's **Browse for** opens it to find a sound for the pad picked. It is a full file manager for MPFree's stick:
 
-- **Places** on the left: Projects, Sets, Samples, Kits, Instruments, Patterns and Recordings, plus Recent, Favourites, the Trash, Factory (read-only kits) and the **SD card** in the MPC's slot (read only: see [The SD card](#the-sd-card)). **Sets** holds your set lists (see [Set lists](set-lists.md)). **Plugins** finds and installs MPC plugins (see [Getting plugins](plugins.md)).
+- **Places** on the left: Projects, Sets, Samples, Kits, Instruments, Patterns and Recordings, plus Recent, Favourites, the Trash, Factory (read-only kits) and the **SD card** in the MPC's slot (MPFree changes only its own folder there: see [The SD card](#the-sd-card)). **Sets** holds your set lists (see [Set lists](set-lists.md)). **Plugins** finds and installs MPC plugins (see [Getting plugins](plugins.md)).
 - **The list** in the middle, folders first, in natural order (Kick 2 before Kick 10), with filters for audio, projects and kits. Each row has a **star** at its right end: tap it to add the item to Favourites, and again to take it out.
 - **The selected item** on the right: a sound's length and waveform, a project's tempo and when it was saved, and buttons to Load (for a sound, **Load on A5**: the pad picked), Next pad hit, Audition, Rename, Copy, Cut and Delete. Under a sound, the kit's pads show what each pad holds; a finger on one picks it and plays it (see [Finding sounds](pads.md#finding-sounds-browse-for)).
 
@@ -148,6 +148,14 @@ If the card wasn't safely removed last time (the power went off, or it was pulle
 
 With no card in the slot, the place says so: put one in and tap **SD card** again. The card is put away 30 seconds after you close the browser, and opens again when you come back to it.
 
+#### Projects on the card
+
+While the card is in, **Projects** lists the projects on it beside the stick's: they are in the card's **MPFree / Projects** folder, each says **SD card** beside it, and the stick's say **USB stick**. A line under the list says so. Push the data wheel on one and it opens as a project on the stick does; **SHIFT + BROWSE** then saves it back where it came from, whole on the card, with its sounds, its takes and its last ten saves.
+
+{{shot: browser-projects-card | Projects with the SD card in: the stick's projects and Tape loops from the card, with the line under the list saying where the card's projects are.}}
+
+A project on the card has **Earlier saves**, **Rename**, **Copy to the stick** (a copy of it, whole, in the stick's Projects) and **Delete**. The card has no Trash, so Delete asks first and then deletes it for good: copy it to the stick first if you want to keep it. On a card that opened read only, its projects still list and open, with **Earlier saves** and **Copy to the stick**, and nothing on the card changes.
+
 #### Recording on the card
 
 With an exFAT card in the slot that checks clean, audio track takes record on the card instead of on the stick, so a long session has the card's room. MPFree opens the card for this by itself a few seconds after it starts (or when you open **SD card** in the browser), and keeps it open while takes are on it. It writes only inside the card's own **MPFree** folder: each take goes into `MPFree/.work/audiotracks` as you record, and takes left there by a run that was cut off (the power went off) are put in the card's `MPFree/Recordings` the next time. Saving the project still saves to the stick, with every take. A FAT32 card, or one that wasn't safely removed last time, stays read-only, and takes record on the stick as before. **System status** > **Storage** says where takes record now, and how long you can record at the tracks armed.
@@ -175,4 +183,4 @@ Later versions will share MPFree's library over the network cable and by USB, so
 Pictures of the screen go there too: hold all four **PAD BANK** buttons together and MPFree saves what the screen shows in `files/screens/`, named by the date and time. So do reports from **System status**'s **Save a report** button, in `files/reports/` ([When something goes wrong](../reference/when-something-goes-wrong.md#the-system-status-page)).
 
 > [!MPC]
-> On the MPC, projects are saved to the internal drive, an SD card or a USB drive. MPFree saves only to its own stick, keeps every sample inside the project folder, and keeps the last ten versions of each project. MPFree doesn't open MPC projects (`.xpj`): bring your kits and patterns across as [Moving your beats from the MPC](moving-from-the-mpc.md) says.
+> On the MPC, projects are saved to the internal drive, an SD card or a USB drive. MPFree saves to its own stick, or to its own folder on the SD card, keeps every sample inside the project folder, and keeps the last ten versions of each project. MPFree doesn't open MPC projects (`.xpj`): bring your kits and patterns across as [Moving your beats from the MPC](moving-from-the-mpc.md) says.

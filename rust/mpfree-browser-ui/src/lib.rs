@@ -95,6 +95,10 @@ pub const CARD_SAVES_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +
 /// is deleted.
 pub const CARD_HINT: &str = "Dial: move  ·  push: open or load  ·  - / +: up / into a folder  ·  PLAY: hear it  ·  BROWSE closes  ·  SHIFT + BROWSE: save project";
 
+/// The hint line in Projects while it lists the SD card's projects beside
+/// the stick's (screen 5a): a save goes where the project came from.
+pub const CARD_PROJECTS_HINT: &str = "Dial: move  ·  push: open  ·  BROWSE closes  ·  SHIFT + BROWSE: save project (where it came from)";
+
 /// The hint line while the Export panel shows.
 pub const EXPORT_HINT: &str = "Dial: bars  ·  push: Start (when done, Close)  ·  -: close  ·  BROWSE hides it (an export keeps running)";
 
@@ -133,7 +137,7 @@ pub fn step(ui: &mut Ui, browser: &mut Browser) -> Vec<BrowseAction> {
         None => (Vec::new(), 0),
     };
     if let Some(r) = ui.rect_of(BROWSER) {
-        browser.set_visible(BrowserView::rows_in(r));
+        browser.set_visible(BrowserView::rows_in_noted(r, browser.has_list_note()));
         browser.set_plugin_rows(BrowserView::plugin_rows_in(r));
         let (list, songs) = BrowserView::set_rows_in(r);
         browser.set_set_rows(list, songs);

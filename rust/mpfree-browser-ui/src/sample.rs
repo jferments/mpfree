@@ -284,6 +284,10 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
         let (list, songs) = BrowserView::set_rows_in(u.rect_of(BROWSER).unwrap_or_default());
         b.set_set_rows(list, songs);
         setup(&mut b);
+        b.set_visible(BrowserView::rows_in_noted(
+            u.rect_of(BROWSER).unwrap_or_default(),
+            b.has_list_note(),
+        ));
         let _ = b.take_actions();
         if let (Some(h), Some(l)) = (b.card_hint(), u.get_mut::<Label>("hint")) {
             l.text = h.to_string();
@@ -666,9 +670,47 @@ pub fn samples(fonts: impl Fn() -> Fonts, data: &Path) -> Result<Vec<Sample>, St
             b.erase();
         },
     )?;
+    // Projects with the card's beside the stick's (screen 5a): Tape loops
+    // saved on the card.
+    lib.set_card(Some(card.clone()));
+    lib.set_card_saves(true);
+    save_card_project(&lib)?;
+    shot(
+        "32-projects-card",
+        "Projects while the SD card is open: the card's projects beside the stick's, each saying which drive it is on; Tape loops, on the card, has Earlier saves, Rename, Copy to the stick and Delete",
+        Theme::dark(),
+        &|b| {
+            saving(b);
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+        },
+    )?;
     lib.set_card_saves(false);
     lib.set_card(None);
     Ok(out)
+}
+
+/// Saves Tape loops, the samples' project on the SD card (the SD card
+/// plan's screen 5a), in the card's MPFree / Projects. The card must be
+/// set on `lib` and open for saving.
+pub fn save_card_project(lib: &Library) -> Result<Loc, String> {
+    let tape = Library::card_projects()
+        .join("Tape loops")
+        .map_err(|e| e.to_string())?;
+    let snap = Snapshot {
+        meta: Meta {
+            name: "Tape loops".into(),
+            tempo: 84.0,
+            created: 1_794_400_000,
+            saved: 1_794_431_040,
+            app: "preview".into(),
+            ..Meta::default()
+        },
+        parts: vec![("transport".into(), "bpm = 84\n".into())],
+    };
+    lib.save_project(&tape, &snap, 10)
+        .map_err(|e| e.to_string())?;
+    Ok(tape)
 }
 
 /// The rig the set samples know: two keyboards and a footswitch, the Nord

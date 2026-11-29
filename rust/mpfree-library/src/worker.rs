@@ -29,6 +29,10 @@ const LANES: usize = 2;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     List(Loc),
+    /// The projects in the SD card's `MPFree / Projects`, for the Projects
+    /// place to list beside the stick's (the SD card plan's B3, screen
+    /// 5a): none when the card isn't open or has no such folder.
+    CardProjects,
     Info(Loc),
     /// A quick (min, max) picture of a WAV, this many columns wide.
     Overview(Loc, usize),
@@ -153,6 +157,8 @@ pub enum Job {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Listed(Loc, Vec<Entry>),
+    /// The SD card's projects ([`Job::CardProjects`]).
+    CardProjects(Vec<Entry>),
     /// (name, bytes, modified) for each entry of the folder.
     Sizes(Loc, Vec<(String, u64, u64)>),
     /// A kit saved, here.
@@ -307,6 +313,14 @@ impl Worker {
 pub fn run(lib: &Library, job: Job) -> std::io::Result<Outcome> {
     Ok(match job {
         Job::List(l) => Outcome::Listed(l.clone(), lib.list(&l)?),
+        Job::CardProjects => Outcome::CardProjects(
+            lib.card()
+                .and_then(|_| lib.list(&Library::card_projects()).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|e| e.kind == crate::Kind::Project)
+                .collect(),
+        ),
         Job::Info(l) => Outcome::Info(l.clone(), lib.audio_info(&l)?),
         Job::Overview(l, cols) => Outcome::Overview(l.clone(), lib.overview(&l, cols)?),
         Job::NewFolder { parent, name } => Outcome::At(lib.new_folder(&parent, &name)?),

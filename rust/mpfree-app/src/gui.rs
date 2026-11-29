@@ -15270,8 +15270,14 @@ impl Player {
     fn sd_card_tick(&mut self) {
         // The card is in use while takes record on it, and while takes play
         // from their files there (its opening counts them), too.
+        // And while the project open is on it, so its saves find it open
+        // (the SD card plan's B3).
         let using = self.browsing()
             || self.browser.as_ref().is_some_and(|b| b.busy())
+            || self.browser.as_ref().is_some_and(|b| {
+                b.project()
+                    .is_some_and(|l| l.place == mpfree_library::Place::Card)
+            })
             || self.card_takes.holds()
             || self.card_lease.as_ref().is_some_and(|l| l.users() > 0);
         let dos = self.card_takes.tick(std::time::Instant::now());
@@ -25045,8 +25051,22 @@ fn browser_set_soundcheck(fonts: Fonts) -> Result<Player, String> {
 /// a scratch library, open read only as the pad player opens the real one
 /// (nothing is asked of the stick), Rhodes chord picked. Removed again once
 /// the browser has read what it shows. For the manual's Saving chapter.
-fn browser_sd_card(fonts: Fonts, saving: bool) -> Result<Player, String> {
-    use mpfree_browser_ui::sample::{fill, fill_card, fill_card_folder, into, select, source};
+/// Which of the SD card's manual shots [`browser_sd_card`] draws.
+#[derive(Clone, Copy, PartialEq)]
+enum CardShot {
+    /// The card open read only, Rhodes chord.wav picked.
+    ReadOnly,
+    /// Open for saving: a sound pasted in its MPFree folder.
+    Saving,
+    /// Projects with the card's beside the stick's (screen 5a).
+    Projects,
+}
+
+fn browser_sd_card(fonts: Fonts, shot: CardShot) -> Result<Player, String> {
+    use mpfree_browser_ui::sample::{
+        fill, fill_card, fill_card_folder, into, save_card_project, select, source,
+    };
+    let saving = shot != CardShot::ReadOnly;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -25073,7 +25093,12 @@ fn browser_sd_card(fonts: Fonts, saving: bool) -> Result<Player, String> {
             about: "exFAT, 63.9 GB".into(),
             dirty: false,
         });
-        if saving {
+        if shot == CardShot::Projects {
+            // Tape loops saved on the card, then Projects (screen 5a).
+            save_card_project(b.library()).map_err(|e| format!("Tape loops: {e}"))?;
+            b.go_source(source("Projects"));
+            select(b, "Tape loops");
+        } else if saving {
             // Open for saving (the SD card plan's screen 3a): a sound
             // copied from the card's Breaks and pasted in its MPFree
             // folder's Samples.
@@ -29179,14 +29204,19 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         Err(e) => eprintln!("browser: not drawn ({e})"),
     }
     // The browser's SD card place, a stand-in card open read only.
-    match browser_sd_card(fonts(), false) {
+    match browser_sd_card(fonts(), CardShot::ReadOnly) {
         Ok(card) => out.push(("browser-sd-card", card)),
         Err(e) => eprintln!("browser-sd-card: not drawn ({e})"),
     }
     // The card open for saving: a sound pasted in its MPFree folder.
-    match browser_sd_card(fonts(), true) {
+    match browser_sd_card(fonts(), CardShot::Saving) {
         Ok(card) => out.push(("browser-sd-card-saving", card)),
         Err(e) => eprintln!("browser-sd-card-saving: not drawn ({e})"),
+    }
+    // Projects with the card in: Tape loops on the card beside the stick's.
+    match browser_sd_card(fonts(), CardShot::Projects) {
+        Ok(card) => out.push(("browser-projects-card", card)),
+        Err(e) => eprintln!("browser-projects-card: not drawn ({e})"),
     }
     // A MIDI file on the SD card picked (step 3 of the phrases, board F):
     // Make a phrase beside Load and Copy; then its sheet over the Selected
