@@ -790,10 +790,18 @@ enum Mending {
     Say(String),
     /// MPFree still held files on the card: it stays open, and why.
     Held(Box<SdCard>, String),
+    /// What the check or the repair found, with the card's opening after
+    /// it, in one message: [`Slot::tick`] says both in the same tick, so
+    /// screen 8b's sheet never shows while the card is still being opened
+    /// again (train 231: heard a tick apart, Repair chosen on the sheet
+    /// came while the slot was busy and was refused).
+    Done(Option<Found>, Box<Result<SdCard, NotOpened>>),
+}
+
+/// What a check or a repair found ([`Mending::Done`]).
+enum Found {
     Checked(Result<Checked, String>),
     Repaired(Result<(), String>),
-    /// The card's opening after it.
-    Done(Box<Result<SdCard, NotOpened>>),
 }
 
 /// Waits up to `wait` for this process to hold no file under `mount`
@@ -1015,9 +1023,9 @@ impl Slot {
     /// checked by the write window, which changes nothing on it, then
     /// opened again: for saving if the check found nothing to mend, else
     /// read-only. [`Slot::tick`] says [`Heard::Checked`], then
-    /// [`Heard::Open`] or [`Heard::NotOpened`]. Without the write window,
-    /// or while the card is being opened, ejected, checked or repaired,
-    /// nothing happens (false).
+    /// [`Heard::Open`] or [`Heard::NotOpened`], in the same tick. Without
+    /// the write window, or while the card is being opened, ejected,
+    /// checked or repaired, nothing happens (false).
     pub fn check(&mut self) -> bool {
         self.mend_with(
             Mend::Check,
@@ -1031,7 +1039,8 @@ impl Slot {
     /// window repairs it (fsck.exfat -y, which can change files anywhere
     /// on the card), checks it again and opens it for saving. [`Slot::tick`]
     /// says [`Heard::Repaired`], then [`Heard::Open`]; or, not repaired,
-    /// the card opened read-only (or [`Heard::NotOpened`]).
+    /// the card opened read-only (or [`Heard::NotOpened`]); both in the
+    /// same tick.
     pub fn repair(&mut self) -> bool {
         self.mend_with(
             Mend::Repair,
@@ -1144,12 +1153,12 @@ impl Slot {
                             }
                             _ => open_either(&paths, Some(&w), &timing, &mut say),
                         };
-                        (Some(Mending::Checked(r.map_err(|e| e.message()))), next)
+                        (Some(Found::Checked(r.map_err(|e| e.message()))), next)
                     }
                     Mend::Repair => match SdCard::repair(&w, &timing, &mut say) {
-                        Ok(c) => (Some(Mending::Repaired(Ok(()))), Ok(c)),
+                        Ok(c) => (Some(Found::Repaired(Ok(()))), Ok(c)),
                         Err(NotOpened::NoCard(m)) => (
-                            Some(Mending::Repaired(Err(m.clone()))),
+                            Some(Found::Repaired(Err(m.clone()))),
                             Err(NotOpened::NoCard(m)),
                         ),
                         Err(e) => {
@@ -1159,7 +1168,7 @@ impl Slot {
                                 _ => None,
                             };
                             let next = read_only(&paths, &timing, why.clone(), u, &mut say);
-                            (Some(Mending::Repaired(Err(why))), next)
+                            (Some(Found::Repaired(Err(why))), next)
                         }
                     },
                     Mend::Errors => (
@@ -1173,10 +1182,7 @@ impl Slot {
                         ),
                     ),
                 };
-                if let Some(said) = said {
-                    let _ = tx.send(said);
-                }
-                let _ = tx.send(Mending::Done(Box::new(next)));
+                let _ = tx.send(Mending::Done(said, Box::new(next)));
             });
         match spawned {
             Ok(_) => {
@@ -1226,9 +1232,12 @@ impl Slot {
                     self.looked = Instant::now();
                     break;
                 }
-                Ok(Mending::Checked(r)) => self.heard.push(Heard::Checked(r)),
-                Ok(Mending::Repaired(r)) => self.heard.push(Heard::Repaired(r)),
-                Ok(Mending::Done(r)) => {
+                Ok(Mending::Done(found, r)) => {
+                    match found {
+                        Some(Found::Checked(k)) => self.heard.push(Heard::Checked(k)),
+                        Some(Found::Repaired(k)) => self.heard.push(Heard::Repaired(k)),
+                        None => {}
+                    }
                     self.opened(*r);
                     break;
                 }
@@ -2294,6 +2303,33 @@ pub(crate) mod tests {
         Box::new(|_: &Path| Ok(Vec::new()))
     }
 
+    /// Ticks until a check's or a repair's finding is heard, and checks
+    /// the card's opening after it is heard in the same tick (train 231:
+    /// a tick apart, screen 8b's sheet showed while the slot was still
+    /// busy, and Repair chosen on it was refused).
+    fn tick_until_found(slot: &mut Slot) -> Vec<Heard> {
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut all = Vec::new();
+        loop {
+            assert!(Instant::now() < end, "not yet: {all:?}");
+            let now = slot.tick(true);
+            let found = now
+                .iter()
+                .position(|h| matches!(h, Heard::Checked(_) | Heard::Repaired(_)));
+            all.extend(now.iter().cloned());
+            if let Some(i) = found {
+                assert!(
+                    now[i..]
+                        .iter()
+                        .any(|h| matches!(h, Heard::Open(_) | Heard::NotOpened(_))),
+                    "the finding and the opening in one tick: {now:?}"
+                );
+                return all;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     #[test]
     fn a_marked_card_opens_read_only_and_says_a_repair_can_mend_it() {
         let (windows, mut slot) = mend_stand_in("unclean");
@@ -2339,7 +2375,7 @@ pub(crate) mod tests {
             "one at a time"
         );
         slot.open();
-        let heard = tick_until(&mut slot, true, opened);
+        let heard = tick_until_found(&mut slot);
         let checked = heard.iter().find_map(|h| match h {
             Heard::Checked(r) => Some(r.clone()),
             _ => None,
@@ -2363,7 +2399,7 @@ pub(crate) mod tests {
         // Problems found: read-only, for its problems.
         windows.mark(Some("problems"));
         assert!(slot.mend_with(Mend::Check, EJECT_WAIT, nothing_held()));
-        let heard = tick_until(&mut slot, true, opened);
+        let heard = tick_until_found(&mut slot);
         assert!(heard
             .iter()
             .any(|h| matches!(h, Heard::Checked(Ok(k)) if k.problems == 4 && !k.marked)));
@@ -2374,7 +2410,7 @@ pub(crate) mod tests {
         // Nothing to mend any more: it opens for saving.
         windows.mark(None);
         assert!(slot.mend_with(Mend::Check, EJECT_WAIT, nothing_held()));
-        let heard = tick_until(&mut slot, true, opened);
+        let heard = tick_until_found(&mut slot);
         assert!(heard
             .iter()
             .any(|h| matches!(h, Heard::Checked(Ok(k)) if k.clean())));
@@ -2389,7 +2425,7 @@ pub(crate) mod tests {
         slot.open();
         tick_until(&mut slot, true, opened);
         assert!(slot.mend_with(Mend::Repair, EJECT_WAIT, nothing_held()));
-        let heard = tick_until(&mut slot, true, opened);
+        let heard = tick_until_found(&mut slot);
         assert!(
             heard.iter().any(|h| matches!(h, Heard::Repaired(Ok(())))),
             "{heard:?}"

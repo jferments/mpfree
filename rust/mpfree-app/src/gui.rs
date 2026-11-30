@@ -45652,6 +45652,9 @@ mod tests {
         // Check card again, Repair…, Repair the card.
         tap(&mut p, Button::CheckCard);
         until(&mut p, &|p| matches!(modal(p), Modal::Confirm { .. }));
+        // The sheet shows only once the card is open again, so Repair…
+        // chosen at once isn't refused as busy (train 231).
+        assert_eq!(state(&p), read_only_marked);
         p.browser.as_mut().unwrap().input(Input::ConfirmYes);
         assert!(matches!(
             modal(&p),
