@@ -436,7 +436,11 @@ class AppTests(unittest.TestCase):
         write(os.path.join(folder, "known_hosts"), "mpfree-kexec-test ssh-ed25519 AAAAfake\n")
         write(os.path.join(folder, "report.txt"), f"its kernel release: {NEW}\nrunning release: 6.6.95-fake\n")
 
-    def make_root(self, mmc=False, run_opts="rw,nosuid,nodev,mode=755"):
+    def make_root(self, mmc=False, run_opts="rw,nosuid,nodev,mode=755", sd_card=None, card_under="ff0c0000.dwmmc",
+                  emmc_on=False, sd_controller=True):
+        """A stand-in for the test build's root. `sd_card` names a disk linked from /sys/block to under
+        `card_under` (the SD card controller, as when the pad player holds the card open since B2c); the eMMC
+        controller is there with no driver unless `emmc_on`."""
         r = self.root
         shutil.rmtree(r, ignore_errors=True)
         write(f"{r}/proc/sys/kernel/osrelease", NEW + "\n")
@@ -444,6 +448,17 @@ class AppTests(unittest.TestCase):
         write(f"{r}/proc/uptime", "100.00 1.00\n")
         for name in ("sda", "loop0") + (("mmcblk0",) if mmc else ()):
             os.makedirs(f"{r}/sys/block/{name}")
+        for ctl, there in (("ff0c0000.dwmmc", sd_controller), ("ff0f0000.dwmmc", True)):
+            if there:
+                os.makedirs(f"{r}/sys/devices/platform/{ctl}", exist_ok=True)
+                os.makedirs(f"{r}/sys/bus/platform/devices", exist_ok=True)
+                os.symlink(f"../../../devices/platform/{ctl}", f"{r}/sys/bus/platform/devices/{ctl}")
+        if emmc_on:
+            os.makedirs(f"{r}/sys/devices/platform/ff0f0000.dwmmc/driver")
+        if sd_card:
+            disk = f"devices/platform/{card_under}/mmc_host/mmc1/mmc1:aaaa/block/{sd_card}"
+            os.makedirs(f"{r}/sys/{disk}")
+            os.symlink(f"../{disk}", f"{r}/sys/block/{sd_card}")
         write(f"{r}/proc/mounts", "/dev/root / ext4 ro,relatime 0 0\n"
                                   f"tmpfs /run tmpfs {run_opts} 0 0\n"
                                   "tmpfs /data tmpfs rw,size=262144k,mode=755 0 0\n")
@@ -1244,6 +1259,34 @@ class AppTests(unittest.TestCase):
             self.assertIn("the test build is not ready; nothing was changed on it", res.stdout)
             self.assertFalse(os.path.exists(f"{self.root}/run/mpfree-app"))
         self.assertEqual(self.log_lines("program: "), [])
+
+    def test_the_sd_card_held_open_passes_and_any_other_mmc_device_stops(self):
+        # Since B2c the pad player holds the SD card open for its takes: its disk under the SD card controller
+        # passes the checks, and the tool goes on.
+        self.make_root(sd_card="mmcblk1")
+        res = self.run_helper()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("MMC block devices: the SD card's only (mmcblk1 on the SD card controller)", res.stdout)
+        self.assertNotIn("PROBLEM", res.stdout)
+        # Anything else still stops before anything is copied: a disk under the eMMC controller, an eMMC area
+        # (even under the SD card controller), the eMMC controller switched on, no SD card controller to be under.
+        for kwargs, problem in (
+                ({"sd_card": "mmcblk0", "card_under": "ff0f0000.dwmmc"},
+                 "an MMC block device exists that isn't the SD card's: mmcblk0"),
+                ({"sd_card": "mmcblk1boot0"}, "an MMC block device exists that is an eMMC area: mmcblk1boot0"),
+                ({"sd_card": "mmcblk1rpmb"}, "an MMC block device exists that is an eMMC area: mmcblk1rpmb"),
+                ({"sd_card": "mmcblk1", "emmc_on": True}, "the eMMC controller ff0f0000.dwmmc is switched on"),
+                ({"emmc_on": True}, "the eMMC controller ff0f0000.dwmmc is switched on"),
+                ({"sd_card": "mmcblk1", "sd_controller": False},
+                 "an MMC block device exists that isn't the SD card's: mmcblk1")):
+            with self.subTest(**{k: str(v) for k, v in kwargs.items()}):
+                self.make_root(**kwargs)
+                res = self.run_helper()
+                self.assertEqual(res.returncode, 1, res.stdout)
+                self.assertIn(f"PROBLEM: {problem}", res.stdout)
+                self.assertNotIn("MMC block devices: the SD card's only", res.stdout)
+                self.assertIn("the test build is not ready; nothing was changed on it", res.stdout)
+                self.assertFalse(os.path.exists(f"{self.root}/run/mpfree-app"))
 
     def test_bad_programs_stop_before_contacting_the_mpc(self):
         for data, why in ((arm_elf(machine=62), "not an ARM executable"),
