@@ -1,0 +1,139 @@
+title Saves on the SD card: a demo song saved as a project on the card (Save as, Save to SD card) and opened from BROWSE's Projects, saved again with the card ejected (it asks, then saves on the USB stick), the card used again; a project copied into the card's MPFree folder, then deleted there (it asks first: the card has no Trash); the round's project deleted at the end
+covers card-save-as, card-projects, card-save-out, card-paste, card-delete
+needs demo-songs, stream-audio, sd-card
+# The SD card round (the S2b plan's B3/B4 round, docs/dev/hardware/
+# sd-card-and-internal-drive.md): host_streamtest_mpc.py --sd-card plays it
+# with its data folder on the stick's partition 4. Its steps start once the
+# card is open for saving (the write window checks the card first). On the
+# card it writes only in its MPFree folder, and deletes what it made: the
+# project "Card round" in MPFree/Projects and a copy of Night Market in
+# MPFree, each deleted through the Browser's Delete for good. A delete is
+# asked only right after a tap on that row by its name. The card is never
+# pulled: Eject card closes it while it stays in its slot. Each wait has room
+# for the MPC (the card is checked before it opens again, about a minute on a
+# 64 GB card); in the tests a wait over a second plays as one.
+wait 2
+mark open
+button BROWSE
+tap browser place Projects
+tap browser row Night Market
+tap browser row Night Market
+wait 3
+expect project: Night Market is in
+# Save as onto the card, under a name of its own (screen 4a).
+mark save-as
+tap header tab Play
+button BROWSE
+tap browser place Projects
+tap browser button Save as
+wait 0.5
+tap browser save-to SD card
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Backspace
+tap browser key Shift
+tap browser key Char('c')
+tap browser key Char('a')
+tap browser key Char('r')
+tap browser key Char('d')
+tap browser key Space
+tap browser key Char('r')
+tap browser key Char('o')
+tap browser key Char('u')
+tap browser key Char('n')
+tap browser key Char('d')
+tap browser key Done
+wait 10
+expect project: saved Card round
+expect-not project: couldn't save
+# BROWSE's Projects lists the card's project (screen 5a), and it opens from
+# there.
+mark projects
+tap header tab Play
+button BROWSE
+tap browser place Projects
+wait 0.5
+tap browser row Card round
+tap browser row Card round
+wait 10
+expect project: Card round is in
+# Eject card, then Save: the project's card is out, so it asks (it asks only
+# for a project on the card), and saves it on the USB stick (screen 4b).
+mark eject
+tap header tab Play
+button BROWSE
+tap browser place SD card
+wait 1
+tap browser button Eject card
+wait 30
+expect sd card: ejected
+mark save-out
+tap browser place Projects
+tap browser button Save
+wait 1
+tap browser confirm-yes Yes
+wait 10
+expect project: saved Card round
+# Use the card again.
+mark card-again
+tap browser place SD card
+wait 1
+tap browser button Use the card again
+wait 180
+expect sd card: open:
+expect-not until it's checked, and takes record on the stick
+# Inside the card's MPFree folder: a copy pasted, then deleted for good after
+# asking (screens 3a and 3c). Night Market is open first, so nothing plays
+# from the card's project while things on the card go.
+mark paste
+tap header tab Play
+button BROWSE
+tap browser place Projects
+tap browser row Night Market
+tap browser row Night Market
+wait 3
+expect project: Night Market is in
+tap header tab Play
+button BROWSE
+tap browser place Projects
+tap browser row Night Market
+tap browser button Copy
+tap browser place SD card
+wait 1
+tap browser row MPFree
+wait 0.5
+tap browser button Paste
+wait 20
+mark delete
+tap browser row Night Market
+wait 0.5
+tap browser button Delete
+wait 0.5
+tap browser confirm-yes Yes
+wait 10
+# The round's project on the card goes too, so the next round starts as this
+# one did.
+mark tidy
+tap browser row Projects
+wait 0.5
+tap browser row Card round
+wait 0.5
+tap browser button Delete
+wait 0.5
+tap browser confirm-yes Yes
+wait 10
+expect-not until it's checked, and takes record on the stick
+mark end
+tap header tab Play
+wait 2

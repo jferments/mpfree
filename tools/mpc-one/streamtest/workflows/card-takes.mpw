@@ -89,6 +89,8 @@ expect-not couldn't come back from the SD card
 expect-not was cut off while it recorded
 expect-not couldn't be checked
 expect-not Takes from last time were recovered
+# No read or write errors counted for the card after its Eject (B4b).
+expect-not until it's checked, and takes record on the stick
 # The eight takes play back from their files, with the song.
 mark play-back
 tap header tab Arrange

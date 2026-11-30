@@ -80,7 +80,8 @@ import json, os, sys
 name, cmd = sys.argv[1], sys.argv[2:]
 d = os.environ["FAKE_DIR"]
 env = {k: v for k, v in os.environ.items()
-       if k == "MPFREE_ROUND" or (k.startswith("MPFREE_ACCEPT_") and k != "MPFREE_ACCEPT_ROUND") or k == "MPC_PORT"}
+       if k in ("MPFREE_ROUND", "MPFREE_STREAMTEST_ONLY", "MPC_PORT")
+       or (k.startswith("MPFREE_ACCEPT_") and k != "MPFREE_ACCEPT_ROUND")}
 with open(os.environ["FAKE_LOG"], "a") as fh:
     fh.write(json.dumps({"name": name, "cmd": cmd, "env": env}) + "\n")
 def given(ext):
@@ -202,7 +203,10 @@ class RoundTests(unittest.TestCase):
                     "disk-look": LSBLK, "disk-again": LSBLK,
                     "write-stick": "done the stick is ready: put it in the MPC\n", "boot-map": boot_map(),
                     "card-after": "the SD card write window at this start, after 6 s: open\nstate=open\n"
-                                  "message=The SD card is open for saving.\nfs=exfat\n"}
+                                  "message=The SD card is open for saving.\nfs=exfat\n",
+                    "card-repair": "the SD card write window now, after 4 s: open\nstate=open\n"
+                                   "CARD-REPAIR: not needed: the window says open (The SD card is open); a card "
+                                   "that isn't marked has nothing for Repair to mend\n"}
         self.write(self.fake, FAKE % {"defaults": repr(defaults)}, 0o755)
         self.write(os.path.join(self.fakebin, "sudo"), FAKE_SUDO, 0o755)
         self.write(os.path.join(self.fakebin, "ssh"), FAKE_SSH, 0o755)
@@ -516,9 +520,10 @@ class RoundTests(unittest.TestCase):
         self.mpc.back_after = 0.5
         res = self.tool("run")
         self.assertEqual(res.returncode, 0, res.stdout)
-        self.assertEqual(self.names(), ["sd-card", "card-takes", "stream-read", "stream-recorder", "stream-app",
-                                        "heat", "card-pull", "power-off", "card-after", "power-off-again",
-                                        "boot-map-after"])
+        self.assertEqual(self.names(), ["card-repair", "sd-card", "card-takes", "card-saves", "card-test",
+                                        "stream-read", "stream-recorder", "stream-app", "heat", "card-pull",
+                                        "power-off", "card-after", "power-off-again", "boot-map-after"])
+        self.assertEqual(self.step("card-repair")["cmd"][1:], [TOOL, "card-repair"])
         sd = self.step("sd-card")
         self.assertEqual(sd["cmd"], ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card", "--repair-card"])
         self.assertEqual(sd["env"], {"MPFREE_ACCEPT_DISKTEST": "YES", "MPFREE_ROUND": "1",
@@ -526,13 +531,16 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(self.step("stream-read")["env"]["MPFREE_ACCEPT_DISKTEST"], "READ-ONLY")
         self.assertEqual(self.step("stream-app")["cmd"], ["python3", "tools/mpc-one/host_streamtest_mpc.py"])
         self.assertEqual(self.step("stream-app")["env"]["MPFREE_ACCEPT_STREAMTEST"], "YES")
-        self.assertEqual(self.step("card-takes")["cmd"],
-                         ["python3", "tools/mpc-one/host_streamtest_mpc.py", "--sd-card"])
-        self.assertEqual(self.step("card-takes")["env"]["MPFREE_ACCEPT_STREAMTEST"], "YES")
+        # The app's card workflows, each a step of its own.
+        for name in ("card-takes", "card-saves", "card-test"):
+            self.assertEqual(self.step(name)["cmd"], ["python3", "tools/mpc-one/host_streamtest_mpc.py", "--sd-card"])
+            self.assertEqual(self.step(name)["env"], {"MPFREE_ACCEPT_STREAMTEST": "YES", "MPFREE_ROUND": "1",
+                                                      "MPFREE_STREAMTEST_ONLY": name,
+                                                      "MPC_PORT": str(self.mpc.akai)})
         self.assertEqual(self.step("card-pull")["cmd"],
                          ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card-pull"])
         self.assertEqual(self.step("card-pull")["env"]["MPFREE_ACCEPT_DISKTEST"], "READ-ONLY")
-        self.assertTrue(all(s["env"].get("MPFREE_ROUND") == "1" for s in self.steps()[:7]))
+        self.assertTrue(all(s["env"].get("MPFREE_ROUND") == "1" for s in self.steps()[1:10]))
         self.assertEqual(self.step("power-off")["cmd"][1:], [TOOL, "power-off"])
         self.assertEqual(self.step("power-off-again")["cmd"][1:], [TOOL, "power-off"])
         self.assertEqual(self.step("card-after")["cmd"][1:], [TOOL, "card-after"])
@@ -541,7 +549,10 @@ class RoundTests(unittest.TestCase):
                      "YOUR TURN, whenever you're back (no hurry: it waits as long as it takes): take the stick out "
                      "of the MPC (the SD card stays in)", "mmcblk0p1     same",
                      "boot map: every boot-critical hash as before", "sd-card: ran", "heat: ran", "ROUND-OK",
-                     "card-takes: ran", "card pull: ran",
+                     "card-takes: ran", "card-saves: ran", "card-test: ran", "card pull: ran",
+                     "repair in the MPC: not needed: the window says open",
+                     "Stay by the MPC for a minute: if Akai's system marked the card, the round asks you for the "
+                     "Repair test first",
                      "when it says PULL-NOW, pull the SD card out of the MPC's slot; when it says PULL-BACK, put it "
                      "back in.", "YOUR TURN: switch the MPC on again, the stick still in",
                      "card after shut down: checks clean (the in-use mark clear, fsck.exfat -n clean) after the "
@@ -551,7 +562,7 @@ class RoundTests(unittest.TestCase):
         # The card stays in, except for the one pull while it is read-only.
         self.assertNotIn("PUT THE SD CARD IN", res.stdout)
         self.assertEqual(res.stdout.count("pull the SD card out"), 1, res.stdout)
-        self.assertLess(res.stdout.index("== 5. card-pull"), res.stdout.index("pull the SD card out"))
+        self.assertLess(res.stdout.index("== 8. card-pull"), res.stdout.index("pull the SD card out"))
         self.assertLess(res.stdout.index("pull the SD card out"), res.stdout.index("---- card-pull:"))
         # No password in command 2.
         self.assertEqual(self.sudo_calls(), [])
@@ -572,8 +583,8 @@ class RoundTests(unittest.TestCase):
         self.given("sd-card", rc=1)
         res = self.tool("run", "--sd-only")
         self.assertEqual(res.returncode, 1, res.stdout)
-        self.assertEqual(self.names(), ["sd-card", "card-takes", "card-pull", "power-off", "card-after",
-                                        "power-off-again", "boot-map-after"])
+        self.assertEqual(self.names(), ["card-repair", "sd-card", "card-takes", "card-saves", "card-test",
+                                        "card-pull", "power-off", "card-after", "power-off-again", "boot-map-after"])
         for text in ("mmcblk0p2     DIFFERENT", "boot map: CHANGED: mmcblk0p2", "sd-card: exit code 1",
                      "ROUND-NOT-OK", "UPLOAD THIS ONE FILE"):
             self.assertIn(text, res.stdout)
@@ -584,7 +595,8 @@ class RoundTests(unittest.TestCase):
         res = self.tool("run")
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("letting the SD card's windows close by themselves first", res.stdout)
-        self.assertEqual(self.names()[:3], ["sd-card", "card-takes", "stream-read"])
+        self.assertEqual(self.names()[:6], ["card-repair", "sd-card", "card-takes", "card-saves", "card-test",
+                                            "stream-read"])
 
     def test_a_card_not_clean_after_the_shut_down_or_a_failed_card_step_fails_the_round(self):
         for given, said in ((("card-after", "out", "the SD card write window at this start, after 8 s: refused\n"
@@ -593,6 +605,11 @@ class RoundTests(unittest.TestCase):
                              "removed last time)"),
                             (("card-after", "rc", 1), "card after shut down: not checked: exit code 1"),
                             (("card-takes", "rc", 1), "card-takes: exit code 1"),
+                            (("card-saves", "rc", 1), "card-saves: exit code 1"),
+                            (("card-test", "rc", 1), "card-test: exit code 1"),
+                            (("card-repair", "out", "CARD-REPAIR: NOT CLEAN after Repair the card (marked): the "
+                                                    "repair ran, but still: marked; it stays read-only\n"),
+                             "repair in the MPC: NOT CLEAN after Repair the card (marked)"),
                             (("card-pull", "rc", 1), "card pull: exit code 1")):
             for f in os.listdir(self.fake_dir):
                 if f.startswith(("power-off", "card-")):
@@ -752,6 +769,122 @@ class RoundTests(unittest.TestCase):
                              capture_output=True, timeout=30)
         self.assertIn("after 0 s: checking-card", res.stdout)
         self.assertEqual(os.listdir(os.path.join(root, "run")), ["mpfree-setup"])
+
+    # The Repair test (run's card-repair step, its own process).
+
+    def card_repair(self, statuses, answer=None, **env):
+        """card-repair against a fake ssh that answers each call with the next of `statuses` (the last again once
+        they run out); returns (result, the scripts it sent)."""
+        folder = os.path.join(self.work, "creator-stick-20261130T050000Z")
+        os.makedirs(folder, exist_ok=True)
+        self.write(os.path.join(folder, "report.txt"), "report\n")
+        self.write(os.path.join(folder, "known_hosts"), "mpfree-kexec-test ssh-ed25519 AAAA\n")
+        seq, log = os.path.join(self.tmp, "ssh-seq.json"), os.path.join(self.tmp, "ssh-calls.json")
+        if os.path.exists(log):
+            os.remove(log)
+        with open(seq, "w") as fh:
+            json.dump(statuses, fh)
+        self.write(os.path.join(self.fakebin, "ssh"), FAKE_SSH_SEQ, 0o755)
+        res = self.tool("card-repair", answer=answer, FAKE_SSH_SEQ=seq, FAKE_SSH_CALLS=log,
+                        MPFREE_ROUND_REPAIR_POLL="0.05", **env)
+        with open(log) as fh:
+            calls = json.load(fh)
+        return res, calls
+
+    def test_card_repair_with_a_card_that_isnt_marked_asks_for_nothing(self):
+        res, calls = self.card_repair(["the SD card write window now, after 4 s: open\nstate=open\n"
+                                       "message=The SD card is open: MPFree writes inside its MPFree folder only.\n"])
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("CARD-REPAIR: not needed: the window says open", res.stdout)
+        self.assertNotIn("YOUR TURN", res.stdout)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("-ge 300 ]", calls[0])
+        for status, said in (("the SD card write window now, after 300 s: no answer\n",
+                              "CARD-REPAIR: not needed: the window gave no answer"),
+                             ("the SD card write window now, after 0 s: none\nstate=none\n"
+                              "message=There is no card in the SD slot.\n",
+                              "CARD-REPAIR: not needed: the window says none (There is no card in the SD slot.)")):
+            res, _ = self.card_repair([status])
+            self.assertEqual(res.returncode, 0, res.stdout)
+            self.assertIn(said, res.stdout)
+
+    MARKED = ("the SD card write window now, after 0 s: refused\nstate=refused\nreason=marked\n"
+              "message=the card wasn't safely removed last time (its in-use mark is set): check it on a computer "
+              "first, or ask for a repair in the MPC\n")
+
+    def test_card_repair_waits_for_the_owners_repair_with_no_time_limit(self):
+        checked = "the SD card write window now, after 0 s: checked\nstate=checked\nmessage=The card checks clean.\n"
+        repaired = ("the SD card write window now, after 0 s: open\nstate=open\nmessage=The SD card is open: MPFree "
+                    "writes inside its MPFree folder only.\nrepaired=the card wasn't safely removed last time (its "
+                    "in-use mark is set)\nfsck=exfatprogs 1.2.2\n")
+        res, calls = self.card_repair([self.MARKED] * 6 + [checked] * 6 + [repaired], answer=None,
+                                      MPFREE_ROUND_REMIND="0.2")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        for want in ("YOUR TURN (the Repair test; no hurry, it waits as long as it takes): MPFree opened the SD card "
+                     "read-only:", "the card wasn't safely removed last time (its in-use mark is set)",
+                     "On the MPC: press BROWSE and tap SD card", "Tap Check card",
+                     "tap Repair..., then Repair the card", "press Enter here",
+                     "still waiting for the repair",
+                     "CARD-REPAIR: repaired by Repair the card (the card wasn't safely removed last time (its in-use "
+                     "mark is set)); the card is open for saving"):
+            self.assertIn(want, res.stdout)
+        self.assertEqual(len(calls), 13)
+        self.assertIn("-ge 300 ]", calls[0])
+        self.assertTrue(all("-ge 0 ]" in c for c in calls[1:]))
+        # Only reads: no file is written on the stick's system.
+        for c in calls:
+            self.assertNotRegex(c, r"(^|[^2])>[^&]")
+
+    def test_card_repair_that_leaves_the_card_not_clean_fails_and_enter_leaves_it_to_the_next_step(self):
+        still = ("the SD card write window now, after 0 s: refused\nstate=refused\nreason=marked\nmessage=the repair "
+                 "ran (fsck.exfat -y exit code 1, see the notes), but still: its in-use mark is set; it stays "
+                 "read-only\nrepaired=the card wasn't safely removed last time\n")
+        res, _ = self.card_repair([self.MARKED, self.MARKED, still])
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("CARD-REPAIR: NOT CLEAN after Repair the card (the card wasn't safely removed last time): the "
+                      "repair ran", res.stdout)
+        # Enter: the repair is left to the SD card test's, as the recording round did.
+        res, calls = self.card_repair([self.MARKED], answer="\n")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("CARD-REPAIR: left to the next step (Enter)", res.stdout)
+        self.assertEqual(len(calls), 1)
+
+    def test_card_now_reads_the_window_and_never_the_serial(self):
+        _, calls = self.card_repair(["state=open\n"])
+        sh = shutil.which("busybox") or shutil.which("sh")
+        root = os.path.join(self.tmp, "root")
+        os.makedirs(os.path.join(root, "run/mpfree-setup"))
+        status = os.path.join(root, "run/mpfree-setup/sd-card-write-status")
+        self.write(status, "state=open\nmessage=The SD card is open.\nask=0123\nserial=5EC01A2B\ncard=mmcblk1\n"
+                           "fs=exfat\nrepaired=the card wasn't safely removed last time\nfsck=exfatprogs 1.2.2\n")
+        script = calls[0].replace("R=''", f"R='{root}'", 1)
+        cmd = [sh, "sh"] if sh.endswith("busybox") else [sh]
+        res = subprocess.run(cmd, input=script, text=True, capture_output=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), [
+            "the SD card write window now, after 0 s: open", "state=open", "message=The SD card is open.",
+            "repaired=the card wasn't safely removed last time", "fsck=exfatprogs 1.2.2"])
+        self.assertNotIn("5EC01A2B", res.stdout)
+        # Still checking: it waits (here cut to 0 s) and says so; nothing is written anywhere.
+        self.write(status, "state=checking-card\nserial=5EC01A2B\n")
+        res = subprocess.run(cmd, input=script.replace("-ge 300 ]", "-ge 0 ]"), text=True, capture_output=True,
+                             timeout=30)
+        self.assertEqual(res.stdout.splitlines(), ["the SD card write window now, after 0 s: checking-card",
+                                                   "state=checking-card"])
+        self.assertEqual(os.listdir(os.path.join(root, "run")), ["mpfree-setup"])
+        self.assertEqual(os.listdir(os.path.join(root, "run/mpfree-setup")), ["sd-card-write-status"])
+
+
+FAKE_SSH_SEQ = r'''#!/usr/bin/env python3
+import json, os, sys
+script = sys.stdin.read()
+log = os.environ["FAKE_SSH_CALLS"]
+calls = json.load(open(log)) if os.path.exists(log) else []
+calls.append(script)
+json.dump(calls, open(log, "w"))
+seq = json.load(open(os.environ["FAKE_SSH_SEQ"]))
+sys.stdout.write(seq[min(len(calls), len(seq)) - 1])
+'''
 
 
 if __name__ == "__main__":
