@@ -1,0 +1,54 @@
+title The SD card's own checks: Check card from System status's Storage on a card open for saving (it reads the whole card and changes nothing), Test SD card (about 600 MB in the card's MPFree/.work/card-test for about 3 minutes, deleted afterwards), then Test SD card again, stopped part way (what it wrote is deleted too)
+covers card-check, card-test, card-test-stop
+needs stream-audio, sd-card
+# The SD card round (the S2b plan's B3/B4 round, docs/dev/hardware/
+# sd-card-and-internal-drive.md): host_streamtest_mpc.py --sd-card plays it
+# with its data folder on the stick's partition 4. Its steps start once the
+# card is open for saving (the write window checks the card first). Check card
+# reads the whole card through the write window (fsck.exfat -n, the card held
+# read-only) and opens it for saving again; Test SD card writes only in the
+# card's MPFree/.work/card-test and deletes it at the end, also when stopped.
+# Each wait has room for Joshi's 64 GB card: the check takes about a minute,
+# the test about 3 minutes. (In the tests a wait over a second plays as one,
+# and the test is a quick one.)
+wait 2
+mark check
+tap header tab Play
+tap header chip
+wait 0.5
+tap systemstatus system Storage
+wait 0.5
+tap systemstatus foot Check card
+wait 240
+wait 1
+expect sd card: checked: The card checks clean.
+expect sd card: open:
+expect-not until it's checked, and takes record on the stick
+# Test SD card: its four numbers, kept for this card.
+mark test
+tap header tab Play
+tap header chip
+wait 0.5
+tap systemstatus system Storage
+wait 0.5
+tap systemstatus foot Test SD card
+wait 300
+wait 1
+wait 1
+wait 1
+wait 1
+wait 1
+expect sd card: test started in .work/card-test
+expect sd card: tested: kept up with
+expect-not sd card: test didn't finish
+# Test SD card again, stopped part way: what it wrote goes.
+mark stop
+tap systemstatus foot Test SD card again
+wait 1.5
+tap systemstatus foot Stop the test
+wait 10
+expect sd card: test stopped (stopped); what it wrote is deleted
+expect-not until it's checked, and takes record on the stick
+mark end
+tap header tab Play
+wait 2

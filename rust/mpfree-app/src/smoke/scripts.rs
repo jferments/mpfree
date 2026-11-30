@@ -278,6 +278,15 @@ mod tests {
             let card = w.uses_card().then(|| {
                 let c = crate::sd_card::tests::stand_in::StandIn::start(&dir.join("sd"));
                 s.screen.sd_card = c.slot();
+                // Test SD card's quick plan here, with mixes enough to
+                // last about 4 s, so a test is still running when
+                // card-test.mpw stops one: the MPC's plan writes 600 MB
+                // for 3 minutes.
+                s.screen.set_card_test_plan(crate::card_test::Plan {
+                    mixes: vec![2; 12],
+                    mix_for: std::time::Duration::from_millis(300),
+                    ..crate::card_test::Plan::quick()
+                });
                 c
             });
             let streams = w.needs.iter().any(|n| n == STREAM_AUDIO);
@@ -401,6 +410,8 @@ mod tests {
     stream_workflows! {
         stream_eight_tracks => "eight-tracks",
         stream_card_takes => "card-takes",
+        stream_card_saves => "card-saves",
+        stream_card_test => "card-test",
     }
 
     /// The workflows' names in `dir`, sorted.
