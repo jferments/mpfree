@@ -334,11 +334,37 @@ pub struct OpenDisk {
 impl OpenDisk {
     /// Lets the system see the new partitions (best effort).
     pub fn finish(self) -> io::Result<()> {
-        self.file.sync_all()?;
+        sync_disk(&self.file)?;
         let info = self.info.clone();
         drop(self);
         imp::reread(&info);
         Ok(())
+    }
+}
+
+/// Flushes what was written to a disk. On macOS `sync_all` also asks the
+/// drive to empty its own write cache (F_FULLFSYNC), which a device may
+/// refuse: a disk image attached by hdiutil does, with ENOTTY (installer-disks
+/// run, 30 Nov). The writes have already gone to the device through the raw
+/// node by then, so a plain fsync is all that is left to do.
+fn sync_disk(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        #[cfg(target_os = "macos")]
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::ENOTTY | libc::ENOTSUP | libc::EINVAL)
+            ) =>
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor is valid for as long as `file` is.
+            if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        }
+        r => r,
     }
 }
 
@@ -442,7 +468,7 @@ impl crate::stick::Disk for OpenDisk {
     /// itself (Linux reads a disk through its page cache; macOS's raw device
     /// and Windows' physical drive are read directly).
     fn sync(&self) -> io::Result<()> {
-        self.file.sync_all()?;
+        sync_disk(&self.file)?;
         imp::drop_cache(&self.file);
         Ok(())
     }
