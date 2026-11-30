@@ -20,7 +20,7 @@ card's workflows as a step of its own (MPFREE_STREAMTEST_ONLY).
   1. Workstation, read-only: checks that the program
      (rust/target/armv7-unknown-linux-gnueabihf/release/mpfree, built from the same commit as the workflows) is a
      static ARM EABI5 hard-float executable, lists the workflows with their hashes, and finds the test build.
-  2. Test build, read-only: host_app_mpc.py's checks (the test build's release, no MMC device, kexec off, /
+  2. Test build, read-only: host_app_mpc.py's checks (the test build's release, no MMC device but the SD card's, kexec off, /
      read-only, /run has room and allows programs, Akai's app is not running, who holds the sound, MIDI, touch
      and screen devices), the stick's kits (/run/mpfree-kits/kits.bin), and partition 4: mounted at
      /run/mpfree-data, ext4, read-write, partition 4 of a USB disk, with at least 4 GiB free.
