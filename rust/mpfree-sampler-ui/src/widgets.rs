@@ -33,6 +33,10 @@ pub struct PadBar {
     pub color: Paint,
     pub title: String,
     pub subtitle: String,
+    /// A warning that ends the subtitle, after a dot, in the theme's
+    /// warning colour (step 22's canvas, board "The line": the sound was
+    /// on the stick and the stick came out).
+    pub warning: Option<String>,
     pub tabs: Vec<String>,
     pub active: usize,
     /// Tabs that can be opened; the others are drawn faint and ignore taps.
@@ -152,6 +156,7 @@ impl PadBar {
             color: Paint::Content(PAD_COLORS[0]),
             title: String::new(),
             subtitle: String::new(),
+            warning: None,
             tabs: tabs.iter().map(|s| s.to_string()).collect(),
             active: 0,
             enabled: vec![true; tabs.len()],
@@ -314,41 +319,50 @@ impl PadBar {
     }
 
     /// The line under the title: the kit shown first, in the text colour
-    /// (board 4 of step 15e), then the subtitle.
+    /// (board 4 of step 15e), then the subtitle, then the warning in the
+    /// warning colour.
     fn paint_subtitle(&self, cx: &mut PaintCx, bottom: Rect) {
         let t = cx.theme.clone();
-        match &self.kit_note {
-            Some(note) => {
-                let w = cx.text(
-                    FontId::Bold,
-                    t.size_small,
-                    bottom,
-                    Align::Left,
-                    t.text,
-                    note,
-                );
-                let rest = Rect::new(bottom.x + w, bottom.y, (bottom.w - w).max(0), bottom.h);
-                if !self.subtitle.is_empty() {
-                    cx.text(
-                        FontId::Sans,
-                        t.size_small,
-                        rest,
-                        Align::Left,
-                        t.text_dim,
-                        &format!(" · {}", self.subtitle),
-                    );
-                }
-            }
-            None => {
-                cx.text(
-                    FontId::Sans,
-                    t.size_small,
-                    bottom,
-                    Align::Left,
-                    t.text_dim,
-                    &self.subtitle,
-                );
-            }
+        let mut x = bottom.x;
+        let rest = |x: i32| Rect::new(x, bottom.y, (bottom.right() - x).max(0), bottom.h);
+        if let Some(note) = &self.kit_note {
+            x += cx.text(
+                FontId::Bold,
+                t.size_small,
+                rest(x),
+                Align::Left,
+                t.text,
+                note,
+            );
+        }
+        if !self.subtitle.is_empty() {
+            let words = match self.kit_note {
+                Some(_) => format!(" · {}", self.subtitle),
+                None => self.subtitle.clone(),
+            };
+            x += cx.text(
+                FontId::Sans,
+                t.size_small,
+                rest(x),
+                Align::Left,
+                t.text_dim,
+                &words,
+            );
+        }
+        if let Some(warning) = &self.warning {
+            let words = match x > bottom.x {
+                true => format!(" · {warning}"),
+                false => warning.clone(),
+            };
+            let ink = t.readable(t.warn, t.surface);
+            cx.text(
+                FontId::Sans,
+                t.size_small,
+                rest(x),
+                Align::Left,
+                ink,
+                &words,
+            );
         }
     }
 

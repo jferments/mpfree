@@ -1256,6 +1256,7 @@ impl Synth {
             user: false,
             key: self.transpose_key().map(|s| scale_name(&s)),
             tags: Vec::new(),
+            away: Vec::new(),
         }
     }
 

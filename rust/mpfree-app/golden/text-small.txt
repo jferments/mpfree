@@ -81,6 +81,7 @@ sample-memory 31
 sample-recall 14
 sample-recall-from 14
 sample-recording 27
+sample-stick-away 31
 sample-warp 40
 sample-zoomed 30
 synth 35
