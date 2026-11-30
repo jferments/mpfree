@@ -3110,6 +3110,7 @@ impl Session {
             | FromUi::SampleKey { .. }
             | FromUi::SamplePadLive { .. }
             | FromUi::SaveBrowserLists(_)
+            | FromUi::SaveCardTests(_)
             | FromUi::SaveReport(_) => {}
             FromUi::UndoHistory(on) => {
                 let (rows, now) = match on {

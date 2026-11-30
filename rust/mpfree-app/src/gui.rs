@@ -15960,6 +15960,14 @@ impl Player {
         self.start_card_test();
     }
 
+    /// What Test SD card runs from now on: the tests' quick plan, so a
+    /// workflow that tests the card (smoke/scripts.rs) doesn't write
+    /// 600 MB for 3 minutes there.
+    #[cfg(test)]
+    pub(crate) fn set_card_test_plan(&mut self, plan: crate::card_test::Plan) {
+        self.card_test_plan = plan;
+    }
+
     /// Test SD card starts on a thread of its own (card_test.rs): takes
     /// record on the stick until it ends, and the card is in use (it isn't
     /// put away) meanwhile.

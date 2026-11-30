@@ -772,7 +772,7 @@ fn taps_and_drags_on_the_widget() {
     assert!(ty - cy >= 40 + 14 && ny > ty, "{cy} {ty} {ny}");
     tap(&mut ui, cx, cy);
     assert_eq!(step(&mut ui, &mut b), [BrowseAction::OpenCard]);
-    assert_eq!(b.screen().detail.kind, "Opening the SD card, read only…");
+    assert_eq!(b.screen().detail.kind, "Opening the SD card…");
     // Draw it, every sample screen too, without a panic.
     let mut c = SoftCanvas::new(1280, 800);
     ui.paint(&mut c);
@@ -2076,7 +2076,7 @@ fn the_sd_card_opens_when_its_place_shows_and_is_read_like_a_place() {
     assert_eq!(b.card(), &CardState::Opening);
     let s = b.screen();
     assert!(s.rows.is_empty());
-    assert_eq!(s.detail.kind, "Opening the SD card, read only…");
+    assert_eq!(s.detail.kind, "Opening the SD card…");
     assert!(s.list_buttons.is_empty());
     // Open: listed as a place, the computer's own folder left out.
     lib.set_card(Some(card.clone()));
@@ -2189,7 +2189,7 @@ fn an_sd_card_open_for_saving_changes_only_inside_its_mpfree_folder() {
     let before = elsewhere(&card);
     b.go_source(src("SD card"));
     assert_eq!(b.take_actions(), [BrowseAction::OpenCard]);
-    assert_eq!(b.screen().detail.kind, "Opening the SD card, read only…");
+    assert_eq!(b.screen().detail.kind, "Opening the SD card…");
     lib.set_card(Some(card.clone()));
     lib.set_card_saves(true);
     b.set_card(CardState::Open {

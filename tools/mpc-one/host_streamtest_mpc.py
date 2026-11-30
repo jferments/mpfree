@@ -12,9 +12,10 @@ itself.
 
 Without --sd-card it plays the workflows that don't need the SD card, and those leave it alone: their mpfree
 never asks for the card's write window (script.rs, SD_CARD), so their takes go to partition 4. With --sd-card it
-plays only the workflows that say `needs sd-card` (card-takes.mpw, the SD card round's B2 checks): their takes
-record on the card, in its MPFree folder, through the write window the pad player uses (it checks the card
-before it opens it and closes it cleanly). sd-card-round.py runs it both ways.
+plays only the workflows that say `needs sd-card` (card-takes.mpw, card-saves.mpw and card-test.mpw, the SD card
+round's): their takes record on the card, in its MPFree folder, through the write window the pad player uses (it
+checks the card before it opens it and closes it cleanly). sd-card-round.py runs it both ways, and each of the
+card's workflows as a step of its own (MPFREE_STREAMTEST_ONLY).
 
   1. Workstation, read-only: checks that the program
      (rust/target/armv7-unknown-linux-gnueabihf/release/mpfree, built from the same commit as the workflows) is a
@@ -47,7 +48,11 @@ What it changes:
     the write window: each take the workflows record, in MPFree/.work/audiotracks while it records (about 50 MB
     for card-takes), and the card's marker file MPFree/.mpfree-card (made once, if missing). Their takes stay on
     the card: the pad player's next start keeps them in MPFree/Recordings, where the Browser or a computer can
-    delete them. Undo: delete MPFree/.work, MPFree/Recordings and MPFree/.mpfree-card on a computer.
+    delete them. card-saves saves the project "Card round" in MPFree/Projects and pastes a copy of a demo song in
+    MPFree, and deletes both again with the Browser's Delete for good (each right after a tap on its row by
+    name); card-test's Test SD card writes about 600 MB in MPFree/.work/card-test and deletes it at its end, also
+    when stopped. Undo: delete MPFree/.work, MPFree/Recordings, MPFree/Projects/Card round and
+    MPFree/.mpfree-card on a computer.
   - Nothing here writes to the eMMC (the test build cannot see it) or the U-Boot environment.
 
 To go back after a cut (power off or the stick pulled mid-run): run this again (it deletes the folder first), or

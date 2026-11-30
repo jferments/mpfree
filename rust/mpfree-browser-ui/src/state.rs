@@ -4959,7 +4959,7 @@ impl Browser {
                     }
                     Source::Place(Place::Trash) => "The Trash is empty".into(),
                     Source::Place(Place::Card) => match &self.card {
-                        CardState::Opening => "Opening the SD card, read only…".into(),
+                        CardState::Opening => "Opening the SD card…".into(),
                         CardState::NotOpened(why) => {
                             format!("{why} Tap SD card to try again.")
                         }
