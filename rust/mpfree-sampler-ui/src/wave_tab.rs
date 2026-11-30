@@ -65,6 +65,11 @@ use mpfree_sampler::engine::GrainView;
 
 /// Widget names the tab adds. The app's own are `header` and `hint`.
 pub const BAR: &str = "smp-bar";
+
+/// The end of the bar's line, in the warning colour, while the sound shown
+/// was on the stick and the stick came out (step 22's canvas, board "The
+/// line").
+pub const STICK_AWAY: &str = "its sound was on the stick: put it back to play it";
 pub const OVERVIEW: &str = "smp-overview";
 pub const WAVE: &str = "smp-wave";
 pub const REGION: &str = "smp-region";
@@ -294,6 +299,10 @@ pub struct WaveState {
     /// (sampler plan step 22c): shown from its saved waveform, and the bar
     /// says so. An edit loads it whole first (the app does).
     pub from_stick: bool,
+    /// Its file went with the stick (it came out, sampler plan step
+    /// 22c-3c): the bar's line ends in the warning colour, saying so, in
+    /// place of "plays from the stick". The app says.
+    pub stick_away: bool,
     pub source: Arc<SourceView>,
     /// A take kept on the page, not a pad.
     pub take: Option<TakeShown>,
@@ -358,6 +367,7 @@ impl WaveState {
             frames: s.frames(),
             used_by: p.users_of(s.id()).len() + p.takes_using(s.id()),
             from_stick: !s.loaded(),
+            stick_away: false,
             source,
             take: None,
             bpm: 120.0,
@@ -1163,6 +1173,7 @@ impl WaveTab {
             bar.color = Paint::from(Role::Record);
             bar.title = title.to_string();
             bar.subtitle = subtitle.to_string();
+            bar.warning = None;
         }
         // The next sound shown starts zoomed out.
         self.shown = None;
@@ -1260,8 +1271,11 @@ impl WaveTab {
                 None => {}
             }
             // A fact in the line's own grey, not a warning (step 22's
-            // canvas, board "The line").
-            if st.from_stick {
+            // canvas, board "The line"); the stick out is one.
+            bar.warning = None;
+            if st.stick_away {
+                bar.warning = Some(STICK_AWAY.to_string());
+            } else if st.from_stick {
                 about.push("plays from the stick".into());
             }
             bar.subtitle = about.join(" · ");

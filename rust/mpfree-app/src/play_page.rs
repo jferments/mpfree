@@ -833,6 +833,9 @@ pub struct PadInfo {
     /// Its type's tag under its lane's name ("LOOP", "SYNTH", "MIDI");
     /// None for a sample.
     pub tag: Option<&'static str>,
+    /// It plays only sounds whose file went with the stick (sampler plan
+    /// step 22c-3c): its row is faint until the stick is back.
+    pub away: bool,
 }
 
 /// A synth pad's note (a chord pad's root) and whether it is the key's
@@ -2551,6 +2554,7 @@ impl PlayPage {
             root: false,
             label: None,
             empty: false,
+            away: false,
             tag: None,
             lock: Some(crate::play_widgets::LockCells {
                 sub,
@@ -2638,6 +2642,7 @@ impl PlayPage {
             root: false,
             label: None,
             empty: false,
+            away: false,
             tag: None,
             lock: Some(crate::play_widgets::LockCells {
                 sub: self.pad_name(usize::from(row)),
@@ -2922,6 +2927,7 @@ impl PlayPage {
             root: false,
             label: None,
             empty: false,
+            away: false,
             tag: None,
             lock: Some(crate::play_widgets::LockCells {
                 sub,
@@ -3201,6 +3207,7 @@ impl PlayPage {
             root: pitch.is_some_and(|x| x.root),
             label: None,
             empty: false,
+            away: self.pads.get(p).is_some_and(|i| i.away),
             tag: self.pads.get(p).and_then(|i| i.tag),
             lock: None,
         }
@@ -4207,6 +4214,7 @@ mod tests {
                         root: k % 7 == 0,
                     }),
                     tag: None,
+                    away: false,
                 }
             })
             .collect();

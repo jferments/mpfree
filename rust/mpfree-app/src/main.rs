@@ -3965,6 +3965,7 @@ fn kit_views(kits: &[kit::Kit], users: Range<usize>, synth: &synth::Synth) -> Ve
                 user: users.contains(&k),
                 key: None,
                 tags: Vec::new(),
+                away: Vec::new(),
             }
         })
         .collect();
