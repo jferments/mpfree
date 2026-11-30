@@ -196,6 +196,16 @@ pub enum Picture {
     /// The MPC's 16 pads, pad 1 at the bottom left, each in its colour as
     /// it would light (Prefs › Screen and lights).
     Pads(Vec<Color>),
+    /// The theme in use as it was made ([`PrefsPage::own`]) beside it at
+    /// High contrast: a panel of words, a button, a picked button and
+    /// steps in each, with its palest words' contrast under it; `true`
+    /// when High is chosen (Prefs › Touch and text).
+    Contrast(bool),
+    /// Where a finger lands and how far it may move before a tap is a
+    /// drag, drawn to size: a ring at each choice's distance, the one
+    /// chosen (in pixels) in the card's colour, inside a fingertip's print
+    /// (Prefs › Touch and text).
+    Drag(i32),
 }
 
 /// One setting: a row of the menu, in the wheel's order.
@@ -362,6 +372,10 @@ pub struct PrefsPage {
     pub info: Vec<(String, String)>,
     /// The theme files, for their tiles' colours.
     pub files: Vec<(String, Theme)>,
+    /// The theme in use as it was made, before Prefs' contrast (the
+    /// screen sets it as it shows a theme): the Contrast picture's first
+    /// half. None until then: the theme drawing is taken.
+    pub own: Option<Theme>,
     /// A finger turning a knob: its finger, row, where it went down and
     /// the value then.
     drag: Option<(u64, usize, i32, f32)>,
@@ -495,7 +509,7 @@ impl PrefsPage {
                 let subs = options.iter().any(|o| !o.1.is_empty());
                 8 + if subs { SEG_SUB_H } else { SEG_H }
             }
-            Some(Control::Tiles { .. }) => TILE_H + if row.bare { 0 } else { 8 },
+            Some(Control::Tiles { options, .. }) => tiles_h(options) + if row.bare { 0 } else { 8 },
             Some(Control::Steps { .. }) => 6 + SLIDE_H + LABELS_H,
             Some(Control::Slider { .. }) => 6 + SLIDE_H,
             Some(Control::Meter) => 6 + METER_H,
@@ -557,13 +571,21 @@ impl PrefsPage {
         g.cards = vec![Rect::default(); self.view.cards.len()];
         g.info = vec![None; self.view.cards.len()];
         g.split = vec![None; self.view.cards.len()];
-        // Cards across both columns go over them, at their own height.
+        // Cards across both columns go over them, at their own height; one
+        // that fills, with no columns under it, takes the page's height
+        // (Touch and text's Presets).
+        let columns = self.view.cards.iter().any(|c| c.column < 2);
         for k in 0..self.view.cards.len() {
             if self.view.cards[k].column == 2 {
-                let h = self.card_h(&self.view.cards[k]);
+                let natural = self.card_h(&self.view.cards[k]);
+                let h = if self.view.cards[k].fill && !columns {
+                    natural.max(c.h)
+                } else {
+                    natural
+                };
                 let rect = Rect::new(c.x, c.y, c.w, h);
                 g.cards[k] = rect;
-                self.card_rows_geo(g, k, rect, 0);
+                self.card_rows_geo(g, k, rect, h - natural);
                 c = Rect::new(c.x, c.y + h + GAP, c.w, c.h - h - GAP);
             }
         }
@@ -1012,9 +1034,12 @@ impl PrefsPage {
                 sub,
             );
         }
-        // Reset, at the sidebar's foot, under what Prefs are.
+        // Reset, at the sidebar's foot, under what Prefs are (where the
+        // tabs leave room for those words: not under a tab's views).
         if let (Some(r), Some(words)) = (g.reset, &self.view.reset) {
-            for (k, line) in RESET_LINE.iter().enumerate() {
+            let note_top = r.y - 52;
+            let room = g.tabs.last().is_none_or(|l| l.bottom() + 8 <= note_top);
+            for (k, line) in RESET_LINE.iter().enumerate().filter(|_| room) {
                 let at = Rect::new(r.x + 4, r.y - 52 + 20 * k as i32, r.w - 8, 20);
                 cx.text(
                     FontId::Sans,
@@ -1184,6 +1209,11 @@ impl PrefsPage {
         match (geo.picture, &row.picture) {
             (Some(r), Some(Picture::Curve(pts, hit))) => paint_curve(cx, r, pts, *hit, fill),
             (Some(r), Some(Picture::Pads(colours))) => paint_pads(cx, r, colours),
+            (Some(r), Some(Picture::Contrast(high))) => {
+                let own = self.own.clone().unwrap_or_else(|| t.clone());
+                paint_contrast(cx, r, &own, *high, fill)
+            }
+            (Some(r), Some(Picture::Drag(px))) => paint_drag(cx, r, *px, fill),
             _ => {}
         }
         let Some(control) = &row.control else {
@@ -1221,14 +1251,8 @@ impl PrefsPage {
                         } else {
                             ink(t.text_dim)
                         };
-                        cx.text(
-                            FontId::Sans,
-                            t.size_small - 1.0,
-                            bottom,
-                            Align::Center,
-                            dim,
-                            sub,
-                        );
+                        // At the 14 px floor (layout spec 1a).
+                        cx.text(FontId::Sans, t.size_small, bottom, Align::Center, dim, sub);
                     }
                 }
             }
@@ -2067,6 +2091,18 @@ fn head_h(row: &RowView) -> i32 {
 }
 
 /// A card's title and the gap under it (none for a card without one).
+/// Tiles' natural height: [`TILE_H`], or room for every line of tiles
+/// whose words are set out in lines (Touch and text's Presets: what each
+/// is for, then a line for each setting), with one more for a wrap.
+fn tiles_h(options: &[(String, String)]) -> i32 {
+    let lines = options
+        .iter()
+        .filter(|(_, what)| what.contains('\n'))
+        .map(|(_, what)| what.lines().count() as i32 + 1)
+        .max();
+    lines.map_or(TILE_H, |n| TILE_H.max(24 + 19 * n + 40))
+}
+
 fn card_head(card: &CardView) -> i32 {
     if card.title.is_empty() {
         0
@@ -2117,21 +2153,25 @@ fn slider_moved(i: usize, c: Rect, pos0: f32, dx: i32) -> EventKind {
 /// `s` broken into lines no wider than `w`.
 fn wrap(cx: &mut PaintCx, font: FontId, px: f32, s: &str, w: i32) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
-    for word in s.split_whitespace() {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && cx.measure(font, px, &next) > w {
-            out.push(std::mem::replace(&mut line, word.to_string()));
-        } else {
-            line = next;
+    // A line break starts a new line (an empty one leaves a gap).
+    for para in s.split('\n') {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && cx.measure(font, px, &next) > w {
+                out.push(std::mem::replace(&mut line, word.to_string()));
+            } else {
+                line = next;
+            }
         }
-    }
-    if !line.is_empty() {
-        out.push(line);
+        // (One line of words as before: nothing for none.)
+        if !line.is_empty() || s.contains('\n') {
+            out.push(line);
+        }
     }
     out
 }
@@ -2185,6 +2225,183 @@ fn paint_pads(cx: &mut PaintCx, r: Rect, colours: &[Color]) {
         t.text_dim,
         "as they'd light",
     );
+}
+
+/// [`Picture::Contrast`]: the theme as it was made, and at High contrast,
+/// side by side, each a little page in its own colours with its name and
+/// its palest words' contrast under it, the one chosen outlined in `fill`.
+fn paint_contrast(cx: &mut PaintCx, r: Rect, own: &Theme, high: bool, fill: Color) {
+    let t = cx.theme.clone();
+    cx.canvas
+        .fill_round_rect(r, t.round(10), t.panel().mix(t.raised, 0.6));
+    let caption = 44;
+    let inner = r.inset_xy(18, 16);
+    let gap = 22;
+    let w = (inner.w - gap) / 2;
+    let h = (inner.h - caption - 10).clamp(60, 320);
+    let y = inner.y + (inner.h - caption - 10 - h) / 2;
+    let strong = own.high_contrast();
+    for (k, (look, name)) in [(own, "Theme's own"), (&strong, "High")]
+        .into_iter()
+        .enumerate()
+    {
+        let page = Rect::new(inner.x + k as i32 * (w + gap), y, w, h);
+        paint_words_sample(cx, page, look);
+        let chosen = high == (k == 1);
+        if chosen {
+            cx.canvas
+                .stroke_round_rect(page.inset(-5), t.round(10), 2, fill);
+        }
+        let below = page.bottom() + 10;
+        cx.text(
+            FontId::Bold,
+            t.size_small,
+            Rect::new(page.x, below, page.w, 20),
+            Align::Center,
+            t.text,
+            name,
+        );
+        let palest = contrast(look.text_faint, look.panel());
+        cx.text(
+            FontId::Sans,
+            t.size_small,
+            Rect::new(page.x, below + 20, page.w, 20),
+            Align::Center,
+            t.text_dim,
+            &format!("palest words {palest:.1}:1"),
+        );
+    }
+}
+
+/// A little page in `look`'s colours: a panel with a name, a line and a
+/// note in its three text colours, a button, a picked button, and four
+/// steps (two empty, with the control edge), for [`paint_contrast`].
+fn paint_words_sample(cx: &mut PaintCx, r: Rect, look: &Theme) {
+    let (body, small) = (cx.theme.size_body, cx.theme.size_small);
+    cx.canvas.fill_round_rect(r, look.round(10), look.bg);
+    let card = r.inset(10);
+    cx.canvas.fill_round_rect(card, look.round(8), look.panel());
+    let x = card.x + 14;
+    let line = |y: i32, h: i32| Rect::new(x, y, card.w - 28, h);
+    let words = [
+        (FontId::Bold, body, look.text, "Kick"),
+        (FontId::Sans, small, look.text_dim, "Track 1, armed"),
+        (FontId::Sans, small, look.text_faint, "4 bars, 1/16"),
+    ];
+    let mut y = card.y + 12;
+    let steps_h = 44;
+    let foot = card.bottom() - 12 - 2 * steps_h - 10;
+    for (face, size, ink, text) in words {
+        if y + 24 > foot {
+            break;
+        }
+        cx.text(face, size, line(y, 24), Align::Left, ink, text);
+        y += 26;
+    }
+    if foot < card.y + 20 {
+        return;
+    }
+    // A button and a picked one, then four steps: one on, three empty.
+    let row = Rect::new(x, foot, card.w - 28, steps_h);
+    let half = (row.w - 10) / 2;
+    let mute = Rect::new(row.x, row.y, half, row.h);
+    cx.canvas.fill_round_rect(mute, look.round(6), look.raised);
+    cx.text(FontId::Sans, body, mute, Align::Center, look.text, "Mute");
+    let solo = Rect::new(mute.right() + 10, row.y, half, row.h);
+    cx.canvas
+        .fill_round_rect(solo, look.round(6), look.picked());
+    cx.text(
+        FontId::Sans,
+        body,
+        solo,
+        Align::Center,
+        look.on_picked(),
+        "Solo",
+    );
+    let edge = look.role(mpfree_ui::Role::ControlEdge);
+    let sw = (row.w - 3 * 8) / 4;
+    for k in 0..4 {
+        let step = Rect::new(row.x + k * (sw + 8), row.bottom() + 10, sw, steps_h);
+        if k == 1 {
+            cx.canvas.fill_round_rect(step, look.round(5), look.accent);
+        } else {
+            cx.canvas.fill_round_rect(step, look.round(5), look.raised);
+            cx.canvas.stroke_round_rect(step, look.round(5), 1, edge);
+        }
+    }
+}
+
+/// [`Picture::Drag`]: each choice as a fingertip's print drawn to size,
+/// where the finger lands (a dot) and a ring at the choice's distance
+/// round it, the one chosen in `fill`, its distance under each.
+fn paint_drag(cx: &mut PaintCx, r: Rect, chosen: i32, fill: Color) {
+    let t = cx.theme.clone();
+    cx.canvas
+        .fill_round_rect(r, t.round(10), t.panel().mix(t.raised, 0.6));
+    let caption = 44;
+    let inner = r.inset_xy(18, 16);
+    let area = Rect::new(inner.x, inner.y, inner.w, inner.h - caption);
+    // A fingertip's print on the glass is about 9 mm across.
+    let print = 4.5 * mpfree_ui::touch::PX_PER_MM;
+    let choices = mpfree_ui::touch::DRAG_AFTER;
+    let pitch = inner.w as f32 / choices.len() as f32;
+    let cy = area.y as f32 + area.h as f32 / 2.0 - 12.0;
+    for (k, &px) in choices.iter().enumerate() {
+        let on = px == chosen;
+        let ink = if on { fill } else { t.text_dim };
+        let x = inner.x as f32 + pitch * (k as f32 + 0.5);
+        let mut s = mpfree_ui::Shape::new(area);
+        s.arc(x, cy, print, 0.0, std::f32::consts::TAU, 1.5);
+        cx.canvas
+            .blend_shape(&s, if on { t.text_dim } else { t.text_faint });
+        let mut ring = mpfree_ui::Shape::new(area);
+        ring.arc(
+            x,
+            cy,
+            px as f32,
+            0.0,
+            std::f32::consts::TAU,
+            if on { 3.0 } else { 2.0 },
+        );
+        cx.canvas.blend_shape(&ring, ink);
+        let mut dot = mpfree_ui::Shape::new(area);
+        dot.disc(x, cy, 3.0);
+        cx.canvas.blend_shape(&dot, t.text);
+        cx.text(
+            if on { FontId::Bold } else { FontId::Sans },
+            t.size_small,
+            Rect::new(
+                (x - pitch / 2.0) as i32,
+                (cy + print) as i32 + 10,
+                pitch as i32,
+                20,
+            ),
+            Align::Center,
+            if on { t.text } else { t.text_dim },
+            &format!("{px} px"),
+        );
+    }
+    for (k, words) in [
+        "Drawn to size: rest a finger on one.",
+        "Inside its ring, a tap is still a tap.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.text(
+            FontId::Sans,
+            t.size_small,
+            Rect::new(
+                inner.x,
+                inner.bottom() - caption + k as i32 * 22,
+                inner.w,
+                20,
+            ),
+            Align::Center,
+            t.text_dim,
+            words,
+        );
+    }
 }
 
 fn paint_curve(cx: &mut PaintCx, r: Rect, pts: &[(f32, f32)], hit: Option<(u8, u8)>, fill: Color) {
@@ -2468,7 +2685,7 @@ fn paint_look(cx: &mut PaintCx, r: Rect, look: Look, ink: Color) {
 }
 
 /// Each tab's little drawing, in the sidebar (Playing, Sound, Appearance,
-/// Projects, System).
+/// Touch and text, Projects, System).
 fn paint_tab_icon(cx: &mut PaintCx, tab: usize, r: Rect, c: Color) {
     let mut s = mpfree_ui::Shape::new(r.inset(-2));
     let (x, y) = (r.x as f32, r.y as f32);
@@ -2512,7 +2729,14 @@ fn paint_tab_icon(cx: &mut PaintCx, tab: usize, r: Rect, c: Color) {
                 9.0,
             );
         }
-        3 => s.polyline(
+        // A fingertip's tap, rippling out.
+        3 => {
+            s.disc(x + 12.0, y + 12.0, 3.5);
+            s.arc(x + 12.0, y + 12.0, 7.5, 0.0, std::f32::consts::TAU, 2.0);
+            s.arc(x + 12.0, y + 12.0, 11.0, -2.4, -0.75, 2.0);
+            s.arc(x + 12.0, y + 12.0, 11.0, 0.75, 2.4, 2.0);
+        }
+        4 => s.polyline(
             &[
                 p(3.0, 7.0),
                 p(3.0, 19.0),

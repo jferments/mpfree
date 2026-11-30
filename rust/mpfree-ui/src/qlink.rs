@@ -22,7 +22,7 @@
 use crate::color::Color;
 use crate::draw;
 use crate::geom::Rect;
-use crate::sizes::SIZE_FLOOR;
+use crate::sizes::{TextRole, SIZE_FLOOR};
 use crate::text::{Align, FontId};
 use crate::theme::Theme;
 use crate::touch::{Class, Fingers};
@@ -121,17 +121,19 @@ pub fn card_head(
     number: Color,
     ink: Color,
 ) -> Rect {
-    let (top, rest) = inner.take_top(18);
+    let big = cx.theme.text_size.bigger();
+    let (top, rest) = inner.take_top(if big { 20 } else { 18 });
+    let number_px = cx.theme.sized(TextRole::Annotation, SIZE_FLOOR);
     cx.text(
         FontId::Bold,
-        SIZE_FLOOR,
+        number_px,
         top,
         Align::Center,
         number,
         &format!("Q{}", knob + 1),
     );
-    let (line, rest) = rest.take_top(24);
-    let px = fitting(cx, name, line.w);
+    let (line, rest) = rest.take_top(if big { 28 } else { 24 });
+    let px = fitting_as(cx, TextRole::Name, name, line.w);
     cx.text(FontId::Bold, px, line, Align::Center, ink, name);
     rest
 }
@@ -144,6 +146,22 @@ pub fn fitting(cx: &mut PaintCx, s: &str, w: i32) -> f32 {
     } else {
         16.0
     }
+}
+
+/// [`fitting`] for a `role`: at a bigger Text size the role's size, else
+/// 2 px smaller steps down to its Annotation size ("Loop start" at 20 px
+/// is wider than a card), where it is cut with "…" as before.
+pub fn fitting_as(cx: &mut PaintCx, role: TextRole, s: &str, w: i32) -> f32 {
+    let t = cx.theme.clone();
+    let Some(most) = t.text_size.px(role) else {
+        return fitting(cx, s, w);
+    };
+    let least = t.sized(TextRole::Annotation, SIZE_FLOOR);
+    let mut px = most;
+    while px > least && cx.measure(FontId::Bold, px, s) > w {
+        px -= 2.0;
+    }
+    px.max(least)
 }
 
 impl QLinkColumn {
@@ -248,7 +266,9 @@ impl Widget for QLinkColumn {
             let rad = d as f32 / 2.0 - 5.0;
             draw::ring(cx, ox, oy, rad, card.pos, card.bipolar, col);
             let vr = Rect::new(ox - rad as i32, oy - 12, 2 * rad as i32, 24);
-            let px = fitting(cx, &card.value, vr.w - 6);
+            // At a bigger Text size kept inside the ring's dots.
+            let room = vr.w - if t.text_size.bigger() { 18 } else { 6 };
+            let px = fitting_as(cx, TextRole::Value, &card.value, room);
             cx.text(FontId::Bold, px, vr, Align::Center, t.text, &card.value);
         }
     }
@@ -397,15 +417,13 @@ impl Widget for MasterBar {
         // Across the whole bar: a slim one's inside is narrower than the
         // word.
         let top = Rect::new(r.x, top.y, r.w, top.h);
-        // In capitals it is wider than the slim bar at the size floor.
-        cx.text(
-            FontId::Bold,
-            SIZE_FLOOR,
-            top,
-            Align::Center,
-            t.text_dim,
-            "Master",
-        );
+        // In capitals it is wider than the slim bar at the size floor;
+        // at a bigger Text size as big as fits across the bar.
+        let mut px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+        while px > SIZE_FLOOR && cx.measure(FontId::Bold, px, "Master") > r.w - 2 {
+            px -= 1.0;
+        }
+        cx.text(FontId::Bold, px, top, Align::Center, t.text_dim, "Master");
         let (bottom, _) = inner.take_bottom(46);
         let bars = MasterBar::track(r);
         let beside = r.w >= SCALE_BESIDE_W;
@@ -426,7 +444,7 @@ impl Widget for MasterBar {
                 let txt = format!("{}", db.abs() as i32);
                 cx.text(
                     FontId::Sans,
-                    SIZE_FLOOR,
+                    t.sized(TextRole::Annotation, SIZE_FLOOR),
                     Rect::new(scale.x, y - 7, scale.w, 14),
                     Align::Right,
                     t.text_faint,
@@ -452,29 +470,46 @@ impl Widget for MasterBar {
             for db in marks {
                 let y = MasterBar::y_of(bars, db);
                 let txt = format!("{}", db.abs() as i32);
-                let w = cx.measure(FontId::Bold, SIZE_FLOOR, &txt) + 6;
+                let px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+                let w = cx.measure(FontId::Bold, px, &txt) + 6;
                 cx.canvas
                     .fill_rect(Rect::new(bars.x - 2, y, 5, 1), t.text_dim);
-                let back = Rect::new(bars.right() - w + 2, y - 8, w, 16);
+                let bh = if t.text_size.bigger() { 20 } else { 16 };
+                let back = Rect::new(bars.right() - w + 2, y - bh / 2, w, bh);
                 cx.canvas.fill_round_rect(back, 3, t.bg.with_alpha(210));
-                cx.text(FontId::Bold, SIZE_FLOOR, back, Align::Center, t.text, &txt);
+                cx.text(FontId::Bold, px, back, Align::Center, t.text, &txt);
             }
         }
         let fy = MasterBar::y_of(bars, self.fader_db);
         cx.canvas
             .fill_round_rect(Rect::new(bx - 3, fy - 3, 2 * bw + 8, 6), 3, t.text);
         let (b1, b2) = bottom.take_top(22);
-        cx.text(FontId::Bold, 14.0, b1, Align::Center, t.text, &self.text);
+        // The level: a value's size where it fits across the bar.
+        let mut px = t.sized(TextRole::Value, 14.0);
+        while px > 14.0 && cx.measure(FontId::Bold, px, &self.text) > r.w - 4 {
+            px -= 1.0;
+        }
+        let b1 = if t.text_size.bigger() {
+            Rect::new(r.x, b1.y, r.w, b1.h)
+        } else {
+            b1
+        };
+        cx.text(FontId::Bold, px, b1, Align::Center, t.text, &self.text);
         if self.limit_db > 0.05 {
             // Across the whole bar, as its name: the inside is narrower
             // than the words.
+            let lim = format!("LIM {:.1}", self.limit_db);
+            let mut px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+            while px > SIZE_FLOOR && cx.measure(FontId::Sans, px, &lim) > r.w - 2 {
+                px -= 1.0;
+            }
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                px,
                 Rect::new(r.x, b2.y, r.w, b2.h),
                 Align::Center,
                 t.warn,
-                &format!("LIM {:.1}", self.limit_db),
+                &lim,
             );
         }
     }

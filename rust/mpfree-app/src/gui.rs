@@ -133,6 +133,12 @@ pub const GUARD_HINT: &str = "Hold to delete";
 /// Perform, and after a tap on one (the Arrange refactor's 5.4).
 pub const MAKE_HINT: &str =
     "Perform: hold an empty cell to make a clip there   ·   a tap makes nothing, so a stray finger can't stop what plays";
+/// [`GUARD_HINT`] at Prefs' "Hold or tap twice" (touch A10): after the
+/// first tap, a second within a second deletes.
+pub const GUARD_AGAIN_HINT: &str = "Tap again to delete, or hold";
+/// [`MAKE_HINT`] at "Hold or tap twice".
+pub const MAKE_AGAIN_HINT: &str =
+    "Perform: tap the empty cell again to make a clip there, or hold it   ·   one tap makes nothing";
 /// The longest name the text keyboard takes for a song marker.
 const MARKER_NAME_LEN: usize = 32;
 
@@ -162,6 +168,16 @@ struct GuardPress {
     /// What the hint line says while it is held and after a lift too
     /// soon: [`GUARD_HINT`], or [`MAKE_HINT`] on an empty cell.
     hint: &'static str,
+}
+
+/// A guarded button tapped once at Prefs' "Hold or tap twice" (touch A10):
+/// a second tap on it within [`crate::access::TAP_AGAIN_S`] presses it.
+#[derive(Clone, Debug, PartialEq)]
+struct GuardTap {
+    widget: String,
+    rect: mpfree_ui::Rect,
+    /// Seconds since the first tap's lift.
+    since: f32,
 }
 
 /// Whether target `t` of widget `widget` deletes or clears: in Perform it
@@ -3249,6 +3265,8 @@ pub struct Player {
     /// and a finger whose hold has acted (the rest of its touch is its
     /// own).
     guard_press: Option<GuardPress>,
+    /// The guarded button tapped once, waiting for a second tap.
+    guard_tap: Option<GuardTap>,
     /// A finger resting on a step of the Sequencer's Steps: (finger, the
     /// lane's pad, the step on the page, seconds held), for
     /// [`Self::step_hold_tick`].
@@ -3502,7 +3520,10 @@ impl Player {
         // The hint line starts where the panels do (the mockups).
         ui.add(
             "hint",
-            Label::new("", Tone::Dim, Align::Left).inset(18).on_bg(),
+            Label::new("", Tone::Dim, Align::Left)
+                .inset(18)
+                .on_bg()
+                .role(mpfree_ui::TextRole::Annotation),
         );
         // Play without its line (Prefs' Hints): what it would say, over
         // the page.
@@ -3719,6 +3740,7 @@ impl Player {
             tempo_press: None,
             keep_press: None,
             guard_press: None,
+            guard_tap: None,
             step_hold: None,
             row_hold: None,
             guard_done: None,
@@ -10698,8 +10720,52 @@ impl Player {
         })
     }
 
-    /// Draws everything in `t` from now on.
+    /// Tells Prefs' Contrast picture the theme in use as it was made
+    /// (previews, which set the theme straight on the screen).
+    pub fn set_own_theme(&mut self, t: &Theme) {
+        if let Some(p) = self
+            .ui
+            .get_mut_quiet::<crate::prefs_page::PrefsPage>(crate::prefs_page::WIDGET)
+        {
+            p.own = Some(t.clone());
+        }
+    }
+
+    /// Draws a sample screen in `t` (a preview's --theme), at this
+    /// screen's own Text size where `t` keeps the screens as they are: a
+    /// sample set to Standard stays Standard in every theme.
+    pub fn set_preview_theme(&mut self, mut t: Theme) {
+        if !t.text_size.bigger() {
+            t.text_size = self.settings.text_size;
+        }
+        if !t.control_size.large() {
+            t.control_size = self.settings.control_size;
+        }
+        self.ui.set_theme(t);
+    }
+
+    /// Draws everything in `t` from now on, at Prefs' contrast.
     fn show_theme(&mut self, t: Theme) {
+        let s = &self.settings;
+        let (contrast, size, controls) = (s.contrast, s.text_size, s.control_size);
+        self.show_theme_at(t, contrast, size, controls);
+    }
+
+    /// Draws everything in `t` from now on, at `contrast` and `size`
+    /// (Prefs › Touch and text: High puts every word at 7:1 over any
+    /// theme; Standard draws the screens laid out for it bigger).
+    fn show_theme_at(
+        &mut self,
+        t: Theme,
+        contrast: crate::access::Contrast,
+        size: mpfree_ui::TextSize,
+        controls: mpfree_ui::ControlSize,
+    ) {
+        // Prefs' Contrast picture draws the theme as it was made beside
+        // its High contrast.
+        self.set_own_theme(&t);
+        let t = crate::access::at_size(contrast.apply(t), size);
+        let t = crate::access::at_controls(t, controls);
         // A plugin's skin: MPFree's pop-ups over it follow too.
         let moved = self
             .ui
@@ -10719,13 +10785,35 @@ impl Player {
         // Prefs > Appearance picked a theme: switch to it now. (A theme file
         // from --theme is neither built in nor in the themes folder, and the
         // screen keeps it.)
-        if self.settings.theme != s.theme {
+        // Prefs › Touch and text's Contrast moved: the same theme, its
+        // words and edges as strong as it asks.
+        // Its Text size or Control size moved: the screens laid out for
+        // them redraw at them.
+        let sized =
+            self.settings.text_size != s.text_size || self.settings.control_size != s.control_size;
+        if self.settings.theme != s.theme || self.settings.contrast != s.contrast || sized {
             if let Some(t) = self.theme_named(&s.theme) {
-                self.show_theme(t);
+                self.show_theme_at(t, s.contrast, s.text_size, s.control_size);
                 // The theme asked for shows now: the status board's "Your
                 // theme couldn't be used" ends, if it was going.
                 self.end_problem(&mpfree_status::kinds::THEME_NOT_FOUND);
+            } else if sized {
+                // A theme file from --theme stays; its sizes follow.
+                let t = crate::access::at_size(self.ui.theme.clone(), s.text_size);
+                self.ui
+                    .set_theme(crate::access::at_controls(t, s.control_size));
             }
+            // The clip grid's columns and rows follow the control size
+            // (Perform at Large: six tracks a page, fewer, taller rows):
+            // its page and its "Rows" title catch up now.
+            if self.ready && self.settings.control_size != s.control_size {
+                self.time_page.update(&mut self.ui, &self.time);
+            }
+        }
+        // Prefs › Touch and text's "A drag starts after": every widget
+        // reads it from the next touch.
+        if self.settings.drag_after != s.drag_after {
+            mpfree_ui::Thresholds::set(s.drag_after.thresholds());
         }
         let timing = self.settings.timing_strip != s.timing_strip;
         // Prefs' Hints moved to or from Persistent: Play's line comes or
@@ -19992,9 +20080,24 @@ impl Player {
             match phase {
                 Touch::Move if g.rect.inset(-20).contains(x, y) => {}
                 Touch::Move | Touch::Up | Touch::Cancel => {
-                    // Slid off or let go early: nothing happens.
+                    // Slid off or let go early: nothing happens. At "Hold
+                    // or tap twice" a lift on it waits for a second tap.
                     println!("guard: {}: let go early, nothing done", g.label);
-                    let hint = g.hint;
+                    let again = phase == Touch::Up
+                        && self.settings.holds == crate::access::Holds::TapTwice
+                        && g.rect.inset(-20).contains(x, y);
+                    let hint = match (again, g.hint == MAKE_HINT) {
+                        (false, _) => g.hint,
+                        (true, false) => GUARD_AGAIN_HINT,
+                        (true, true) => MAKE_AGAIN_HINT,
+                    };
+                    if again {
+                        self.guard_tap = Some(GuardTap {
+                            widget: g.widget.clone(),
+                            rect: g.rect,
+                            since: 0.0,
+                        });
+                    }
                     self.guard_press = None;
                     self.ui.set_hold_fill(None);
                     if phase != Touch::Move {
@@ -20019,6 +20122,18 @@ impl Player {
         }) else {
             return false;
         };
+        // The second tap on the button tapped a moment ago: pressed now.
+        if let Some(tap) = self.guard_tap.take() {
+            if tap.widget == pt.widget
+                && tap.rect == pt.target.rect
+                && tap.since < crate::access::TAP_AGAIN_S
+                && self.settings.holds == crate::access::Holds::TapTwice
+            {
+                println!("guard: {}: tapped twice", pt.target.label);
+                self.press_guarded(finger, x, y);
+                return true;
+            }
+        }
         let hint = if self.empty_cell(&pt.widget, &pt.target) {
             MAKE_HINT
         } else {
@@ -20153,6 +20268,12 @@ impl Player {
     /// The guard's hold, from `tick`: the fill crosses the button, and
     /// once it is across the button is pressed, as a tap would.
     fn guard_tick(&mut self, dt: f32) {
+        if let Some(tap) = self.guard_tap.as_mut() {
+            tap.since += dt.max(0.0);
+            if tap.since >= crate::access::TAP_AGAIN_S {
+                self.guard_tap = None;
+            }
+        }
         let Some(mut g) = self.guard_press.take() else {
             return;
         };
@@ -20164,11 +20285,19 @@ impl Player {
             return;
         }
         self.ui.set_hold_fill(None);
-        self.guard_done = Some(g.finger);
         println!("guard: {}: held half a second", g.label);
         let (x, y) = g.at;
+        self.press_guarded(g.finger, x, y);
+    }
+
+    /// A guarded button held long enough, or tapped twice: pressed as a
+    /// tap would press it in Make, and the rest of `finger`'s touch is the
+    /// guard's.
+    fn press_guarded(&mut self, finger: u64, x: i32, y: i32) {
+        self.guard_tap = None;
+        self.guard_done = Some(finger);
         for phase in [Touch::Down, Touch::Up] {
-            let ev = self.ui.touch(g.finger, phase, x, y);
+            let ev = self.ui.touch(finger, phase, x, y);
             if let Some(a) = ev.and_then(|ev| self.on_event(ev)) {
                 self.outbox.push(a);
             }
@@ -26146,7 +26275,12 @@ fn add_io_sections(ui: &mut Ui, model: &mpfree_midi_ui::Shared) -> Vec<String> {
 /// cost nothing, and only the commands that draw every sample screen
 /// (`--preview`, `--display-lists`, `--check-theme`, `--contact-sheet`)
 /// and tests run on this stack.
-pub const SCREENS_STACK: usize = 64 << 20;
+///
+/// On 29 Nov (the touch plan's A10 text and control size samples) the
+/// frame was 61,935,888 bytes (measured the same way), and one more
+/// screen put the synth that `sample_phrase` builds under it past
+/// 64 MiB. 128 MiB leaves room again, on the same terms.
+pub const SCREENS_STACK: usize = 128 << 20;
 
 /// Held by each test that builds every sample screen at once, so no two
 /// of them run together: each holds about 0.9 GB in a debug build (the
@@ -26918,18 +27052,33 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     out.push(("sequencer-gear-lanes-list", gear_list));
     // Play's loop row with the loop armed (REC records it) and the chop
     // layer muted from its chip, as mockup H had it.
-    let mut p = sample_play(fonts(), PlayView::All);
-    let mut view = recorded_loop().1.clone();
-    if let Some(l) = view.layers[2].as_mut() {
-        l.muted = true;
-        l.audible = false;
-    }
-    p.apply(ToUi::Looper(Box::new(view)));
-    p.apply(ToUi::Rec(crate::rec_arm::RecArm {
-        target: crate::rec_arm::Target::Loop,
-        ..Default::default()
-    }));
-    out.push(("play-loop", p));
+    let play_loop = || {
+        let mut p = sample_play(fonts(), PlayView::All);
+        let mut view = recorded_loop().1.clone();
+        if let Some(l) = view.layers[2].as_mut() {
+            l.muted = true;
+            l.audible = false;
+        }
+        p.apply(ToUi::Looper(Box::new(view)));
+        p.apply(ToUi::Rec(crate::rec_arm::RecArm {
+            target: crate::rec_arm::Target::Loop,
+            ..Default::default()
+        }));
+        p
+    };
+    out.push(("play-loop", play_loop()));
+    // Prefs › Touch and text's Text size at Standard (touch A10, step 3):
+    // Play as it starts, and with the loop row's group, at 20 px.
+    let standard = |mut p: Player| {
+        let s = p.settings.clone();
+        p.apply(ToUi::Settings(Settings {
+            text_size: mpfree_ui::TextSize::Standard,
+            ..s
+        }));
+        p
+    };
+    out.push(("play-standard", standard(sample_player(fonts()))));
+    out.push(("play-loop-standard", standard(play_loop())));
     // The synth on the pads, A minor, In key: the pads panel's switch.
     let mut synth = sample_player(fonts());
     let mut s = crate::synth::Synth::new(44_100);
@@ -27041,26 +27190,42 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     // The mixer in Perform (touch plan A7): a strip is its pan, its fader
     // and big MUTE and SOLO, which act on the press; a track's M and S are
     // its track's (A7b), and the bass's mute waits for the next bar.
-    let mut perform = sample_player(fonts());
-    let mut pst = perform.time.clone();
-    pst.perform = true;
-    perform.apply(ToUi::Time(Box::new(pst)));
-    perform.apply(ToUi::Show(View::Mixer));
-    let mut pmix = st_sends;
-    for (k, v) in pmix.strips.iter_mut().enumerate() {
-        v.track = matches!(v.id, mpfree_fx::StripId::Track(_)).then_some(k);
-    }
-    perform.apply(ToUi::Mixer(Box::new(pmix)));
-    mpfree_mixer_ui::set_waits(
-        &mut perform.ui,
-        vec![mpfree_mixer_ui::TrackWait {
-            track: 3,
-            mute: true,
-            solo: false,
-            text: "mutes in 3 beats".into(),
-        }],
-    );
-    out.push(("mixer-perform", perform));
+    let perform = || {
+        let mut perform = sample_player(fonts());
+        let mut pst = perform.time.clone();
+        pst.perform = true;
+        perform.apply(ToUi::Time(Box::new(pst)));
+        perform.apply(ToUi::Show(View::Mixer));
+        let mut pmix = st_sends.clone();
+        for (k, v) in pmix.strips.iter_mut().enumerate() {
+            v.track = matches!(v.id, mpfree_fx::StripId::Track(_)).then_some(k);
+        }
+        perform.apply(ToUi::Mixer(Box::new(pmix)));
+        mpfree_mixer_ui::set_waits(
+            &mut perform.ui,
+            vec![mpfree_mixer_ui::TrackWait {
+                track: 3,
+                mute: true,
+                solo: false,
+                text: "mutes in 3 beats".into(),
+            }],
+        );
+        perform
+    };
+    out.push(("mixer-perform", perform()));
+    // The same at Prefs' Standard Text size (touch A10).
+    out.push(("mixer-perform-standard", standard(perform())));
+    // At Prefs' Large Control size too (touch A10): six strips a page,
+    // MUTE and SOLO 104 px tall.
+    let large_controls = |mut p: Player| {
+        let s = p.settings.clone();
+        p.apply(ToUi::Settings(Settings {
+            control_size: mpfree_ui::ControlSize::Large,
+            ..s
+        }));
+        p
+    };
+    out.push(("mixer-perform-large", large_controls(standard(perform()))));
     // The mixer's I/O view (the I/O icon lit), while the tempo follows a
     // clock on MIDI In: the tempo chip with its green dot.
     let mut io = sample_player(fonts());
@@ -27394,9 +27559,11 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     }
     apply_effects(&mut touch, fx);
     out.push(("prefs-touch", touch));
-    // Prefs' Sound and Projects tabs, as a new stick has them.
+    // Prefs' Sound, Touch and text and Projects tabs, as a new stick has
+    // them.
     for (name, item) in [
         ("prefs-sound", crate::app::Item::Buffer),
+        ("prefs-access", crate::app::Item::Contrast),
         ("prefs-projects", crate::app::Item::Export),
     ] {
         let mut p = sample_player(fonts());
@@ -27408,6 +27575,17 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         apply_effects(&mut p, fx);
         out.push((name, p));
     }
+    // Touch and text's Presets (touch A10): Large picked, so its tile is
+    // lit and the five settings are its.
+    let mut presets = sample_player(fonts());
+    let mut t = crate::app::App::new(44_100, false);
+    let mut fx = t.open_tab(View::Prefs);
+    if let Some(i) = t.prefs_go_to(crate::app::Item::Preset) {
+        fx.extend(t.select(i));
+        fx.extend(t.choose(i, 1));
+    }
+    apply_effects(&mut presets, fx);
+    out.push(("prefs-presets", presets));
     // Prefs' System tab (Jay, 17 Nov 18:12Z: Backup and Akai kits), on a
     // stick whose first start made a backup and left Akai's kits out, with
     // them asked for at the next start; System info's rows fixed (the
@@ -27440,6 +27618,14 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         n.typed = "98.5".to_string();
     }
     out.push(("numpad-tempo", typing));
+    // The same at Prefs' Standard Text size (touch A10).
+    let mut typing = standard(sample_player(fonts()));
+    typing.apply(ToUi::Show(View::Play));
+    typing.type_tempo();
+    if let Some(n) = typing.ui.get_mut::<mpfree_ui::numpad::NumPad>(NUMPAD) {
+        n.typed = "98.5".to_string();
+    }
+    out.push(("numpad-tempo-standard", typing));
     // The power card (power.rs): a short press of the power button over
     // Play, then Shut down over unsaved work, and the card as the MPC goes.
     let mut power = sample_player(fonts());
@@ -28132,6 +28318,17 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
             Ok(p) => out.push((name, p)),
             Err(e) => eprintln!("{name} sample: {e}"),
         }
+    }
+    // The same grid at Prefs' Standard Text size (touch A10), folded.
+    match sample_clips_perform(fonts(), false) {
+        Ok(p) => out.push(("clips-perform-standard", standard(p))),
+        Err(e) => eprintln!("clips-perform-standard sample: {e}"),
+    }
+    // At Prefs' Large Control size too (touch A10): six tracks a page,
+    // the cells and scene buttons 104 px tall at least.
+    match sample_clips_perform(fonts(), false) {
+        Ok(p) => out.push(("clips-perform-large", large_controls(standard(p)))),
+        Err(e) => eprintln!("clips-perform-large sample: {e}"),
     }
     // Perform's Capture scene (the Arrange refactor's 5.3) with a set
     // open: Show left of it, and nothing playing, so it is faint.
@@ -30163,6 +30360,17 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
         Ok(browser) => out.push(("browser", browser)),
         Err(e) => eprintln!("browser: not drawn ({e})"),
     }
+    // The same at Prefs' Standard Text size (touch A10).
+    match browser_projects(fonts()) {
+        Ok(browser) => out.push(("browser-standard", standard(browser))),
+        Err(e) => eprintln!("browser-standard: not drawn ({e})"),
+    }
+    // Samples / Drums at Standard: the filter chips, a sound's facts and
+    // the pad map.
+    match browser_samples(fonts()) {
+        Ok(browse) => out.push(("browser-samples-standard", standard(browse))),
+        Err(e) => eprintln!("browser-samples-standard: not drawn ({e})"),
+    }
     // The browser's SD card place, a stand-in card open read only.
     match browser_sd_card(fonts(), CardShot::ReadOnly) {
         Ok(card) => out.push(("browser-sd-card", card)),
@@ -30192,6 +30400,19 @@ pub fn sample_screens(fonts: impl Fn() -> Fonts) -> Vec<(&'static str, Player)> 
     match browser_sd_card(fonts(), CardShot::Checked) {
         Ok(card) => out.push(("browser-sd-card-checked", card)),
         Err(e) => eprintln!("browser-sd-card-checked: not drawn ({e})"),
+    }
+    // The card's notes at Prefs' Standard Text size (touch A10): the head's
+    // note while saving, Projects' line at the list's foot and the card's
+    // mark, and why Check card helps.
+    for (name, shot) in [
+        ("browser-sd-card-saving-standard", CardShot::Saving),
+        ("browser-projects-card-standard", CardShot::Projects),
+        ("browser-sd-card-check-standard", CardShot::Check),
+    ] {
+        match browser_sd_card(fonts(), shot) {
+            Ok(card) => out.push((name, standard(card))),
+            Err(e) => eprintln!("{name}: not drawn ({e})"),
+        }
     }
     // A MIDI file on the SD card picked (step 3 of the phrases, board F):
     // Make a phrase beside Load and Copy; then its sheet over the Selected
@@ -32537,6 +32758,65 @@ mod tests {
             a.into_iter().chain(p.take_actions()).collect::<Vec<_>>(),
             deleted
         );
+    }
+
+    #[test]
+    fn perform_guards_take_two_taps_at_hold_or_tap_twice() {
+        // Prefs › Touch and text › Perform's holds (touch A10, step 2).
+        let hint = |p: &Player| p.ui.get::<Label>("hint").unwrap().text.clone();
+        let mut st = mpfree_time_ui::sample::song_state().unwrap();
+        let sel = st.selected.expect("a block selected");
+        st.perform = true;
+        let mut p = quiet_player(Fonts::embedded());
+        p.apply(ToUi::Settings(Settings {
+            holds: crate::access::Holds::TapTwice,
+            ..Settings::default()
+        }));
+        p.apply(ToUi::Time(Box::new(st.clone())));
+        p.apply(ToUi::Show(View::Arrange));
+        let mut c = SoftCanvas::new(1280, 800);
+        p.ui.paint(&mut c);
+        p.take_actions();
+        let b =
+            p.ui.targets()
+                .into_iter()
+                .find(|t| t.widget == time_view::SONG && t.target.label == "Delete")
+                .expect("the Song view's Delete")
+                .target
+                .rect;
+        let (x, y) = (b.x + b.w / 2, b.y + b.h / 2);
+        let deleted = vec![FromUi::Time(TimeAction::DeletePlacement(sel))];
+        let tap = |p: &mut Player, finger: u64| {
+            let a = p.touch(finger, Touch::Down, x, y);
+            p.tick(0.1);
+            a.into_iter()
+                .chain(p.touch(finger, Touch::Up, x, y))
+                .chain(p.take_actions())
+                .collect::<Vec<_>>()
+        };
+        // One tap: nothing, and the hint says a second deletes.
+        assert!(tap(&mut p, 1).is_empty());
+        assert_eq!(hint(&p), GUARD_AGAIN_HINT);
+        // A second within the second: deleted, once.
+        p.tick(0.4);
+        assert_eq!(tap(&mut p, 2), deleted);
+        assert!(tap(&mut p, 3).is_empty(), "a third tap starts again");
+        // Too slow: nothing.
+        p.tick(1.2);
+        assert!(tap(&mut p, 4).is_empty());
+        // The hold still works.
+        p.tick(1.2);
+        p.touch(5, Touch::Down, x, y);
+        p.tick(0.3);
+        p.tick(0.25);
+        assert_eq!(p.take_actions(), deleted);
+        p.touch(5, Touch::Up, x, y);
+        // At Hold (the default), two taps do nothing.
+        p.apply(ToUi::Settings(Settings::default()));
+        p.tick(1.2);
+        assert!(tap(&mut p, 6).is_empty());
+        assert_eq!(hint(&p), GUARD_HINT);
+        assert!(tap(&mut p, 7).is_empty());
     }
 
     /// Perform's clip grid (the touch usability plan's A8): a clip plays
@@ -55170,6 +55450,74 @@ mod tests {
         assert_eq!(p.ui.theme, Theme::builtin("console").unwrap());
         p.apply(ToUi::Settings(pick("default")));
         assert_eq!(p.ui.theme, Theme::dark());
+    }
+
+    #[test]
+    fn touch_and_text_strengthens_the_theme_and_moves_the_drag_start() {
+        // Touch A10: High contrast over the theme in use, and the next
+        // theme picked comes at it too; the drag start reaches the widgets.
+        use crate::access::{Contrast, DragAfter};
+        let mut p = sample_player(Fonts::embedded());
+        let high = |theme: &str| Settings {
+            theme: theme.to_string(),
+            contrast: Contrast::High,
+            drag_after: DragAfter::Far,
+            ..Settings::default()
+        };
+        p.apply(ToUi::Settings(high("default")));
+        assert_eq!(p.ui.theme, Theme::dark().high_contrast());
+        assert_eq!(mpfree_ui::Thresholds::now().pickup, 28);
+        p.apply(ToUi::Settings(high("light")));
+        assert_eq!(p.ui.theme, Theme::light().high_contrast());
+        // Prefs' Contrast picture has the theme as it was made.
+        let own =
+            p.ui.get::<crate::prefs_page::PrefsPage>(crate::prefs_page::WIDGET)
+                .and_then(|w| w.own.clone());
+        assert_eq!(own, Some(Theme::light()));
+        p.apply(ToUi::Settings(Settings {
+            theme: "light".into(),
+            ..Settings::default()
+        }));
+        assert_eq!(p.ui.theme, Theme::light());
+        assert_eq!(
+            mpfree_ui::Thresholds::now(),
+            mpfree_ui::Thresholds::STANDARD
+        );
+    }
+
+    #[test]
+    fn touch_and_text_draws_the_screens_at_its_text_size() {
+        // Touch A10, step 3: Standard reaches the theme the widgets draw
+        // in and the size the layouts read, through a change of theme;
+        // Compact puts the theme back as it was made.
+        use mpfree_ui::TextSize;
+        let mut p = sample_player(Fonts::embedded());
+        let at = |theme: &str, text_size: TextSize| Settings {
+            theme: theme.to_string(),
+            text_size,
+            ..Settings::default()
+        };
+        p.apply(ToUi::Settings(at("default", TextSize::Standard)));
+        assert_eq!(p.ui.theme.text_size, TextSize::Standard);
+        assert_eq!(TextSize::now(), TextSize::Standard);
+        p.apply(ToUi::Settings(at("console", TextSize::Standard)));
+        let mut console = Theme::builtin("console").unwrap();
+        console.text_size = TextSize::Standard;
+        assert_eq!(p.ui.theme, console);
+        // A theme file from --theme stays, at the size asked for.
+        p.apply(ToUi::Settings(at(
+            "/run/mpfree-data/mine.theme",
+            TextSize::Compact,
+        )));
+        assert_eq!(p.ui.theme, Theme::builtin("console").unwrap());
+        assert_eq!(TextSize::now(), TextSize::Compact);
+        // A preview's theme keeps a sample's own size.
+        p.apply(ToUi::Settings(at("default", TextSize::Standard)));
+        p.set_preview_theme(Theme::light());
+        assert_eq!(p.ui.theme.text_size, TextSize::Standard);
+        p.apply(ToUi::Settings(at("default", TextSize::Compact)));
+        assert_eq!(p.ui.theme, Theme::dark());
+        assert_eq!(TextSize::now(), TextSize::Compact);
     }
 
     #[test]

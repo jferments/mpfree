@@ -7,7 +7,7 @@ use crate::layout;
 use crate::style::{Styled, GLOW_REACH};
 use crate::text::{Align, FontId, Fonts};
 use crate::theme::{Backdrop, Theme};
-use crate::touch::{Class, Commit, Consequence, Context, Movement, Timing};
+use crate::touch::{Class, Commit, Consequence, Context, Movement, Thresholds, Timing};
 use crate::Color;
 use std::any::Any;
 
@@ -36,6 +36,41 @@ impl PaintCx<'_> {
 
     pub fn measure(&mut self, font: FontId, px: f32, s: &str) -> i32 {
         self.fonts.measure(font, px, s)
+    }
+
+    /// The size a line of `role` draws `s` at to fit `w`: `today` at
+    /// Compact; at a bigger Text size the role's size, a pixel at a time
+    /// smaller while `s` is wider than `w`, down to the Annotation size or
+    /// today's if that is smaller (an annotation down to the 14 px floor),
+    /// where it is cut with "…" as before. For a word with a fixed space
+    /// (a button, a cell).
+    pub fn fit_size(
+        &mut self,
+        font: FontId,
+        role: crate::sizes::TextRole,
+        today: f32,
+        s: &str,
+        w: i32,
+    ) -> f32 {
+        use crate::sizes::{TextRole, SIZE_FLOOR};
+        let size = self.theme.text_size;
+        let Some(most) = size.px(role) else {
+            return today;
+        };
+        // Never smaller than Compact draws it, or the floor.
+        let least = match role {
+            TextRole::Annotation => SIZE_FLOOR,
+            _ => size
+                .px(TextRole::Annotation)
+                .unwrap_or(SIZE_FLOOR)
+                .min(today.max(SIZE_FLOOR))
+                .min(most),
+        };
+        let mut px = most;
+        while px > least && self.measure(font, px, s) > w {
+            px -= 1.0;
+        }
+        px
     }
 
     /// `s` in lines no wider than `w` ([`Fonts::wrap`]).
@@ -617,15 +652,19 @@ struct Held {
     widget: usize,
     target: Target,
     /// Where the finger went down: a list row's hold ends when the finger
-    /// moves off as a scroll ([`HOLD_SLOP`]).
+    /// moves off as a scroll ([`Thresholds::hold_slop`]).
     at: (i32, i32),
     /// The wheel has turned it: the lift is no tap.
     turned: bool,
 }
 
 /// How far a finger on a control that is not a value of its own (a list's
-/// row) may move before it is a scroll and the wheel lets the row go.
-const HOLD_SLOP: i32 = 12;
+/// row) may move before it is a scroll and the wheel lets the row go:
+/// [`Thresholds::hold_slop`], 12 px unless Prefs' "A drag starts after"
+/// raised it.
+fn hold_slop() -> i32 {
+    Thresholds::now().hold_slop
+}
 
 /// The finger the app's wheel push touches with: its touches never hold.
 pub const WHEEL_FINGER: u64 = u64::MAX - 1;
@@ -687,6 +726,8 @@ fn reading_order(ts: Vec<Target>) -> Vec<Target> {
 impl Ui {
     pub fn new(theme: Theme, mut fonts: Fonts, width: i32, height: i32) -> Ui {
         fonts.set_roles(theme.face_body, theme.face_title);
+        crate::sizes::TextSize::set(theme.text_size);
+        crate::sizes::ControlSize::set(theme.control_size);
         Ui {
             theme,
             fonts,
@@ -916,9 +957,12 @@ impl Ui {
 
     /// Switch theme: colours, corners and effects change at once; sizes
     /// and spacing are the same in every theme ([`crate::sizes`]), so pages
-    /// keep their layout. Redraws everything.
+    /// keep their layout. Prefs' Text size comes with it
+    /// ([`crate::TextSize::now`] follows). Redraws everything.
     pub fn set_theme(&mut self, theme: Theme) {
         self.fonts.set_roles(theme.face_body, theme.face_title);
+        crate::sizes::TextSize::set(theme.text_size);
+        crate::sizes::ControlSize::set(theme.control_size);
         self.theme = theme;
         let pages: Vec<(String, String)> = self
             .pages
@@ -1394,7 +1438,7 @@ impl Ui {
                     }
                 } else if let Some(k) = self.held.iter().position(|h| h.finger == finger) {
                     let h = &self.held[k];
-                    let far = (x - h.at.0).abs().max((y - h.at.1).abs()) > HOLD_SLOP;
+                    let far = (x - h.at.0).abs().max((y - h.at.1).abs()) > hold_slop();
                     // A value dragged keeps the wheel; a row dragged is a
                     // scroll, and the wheel lets it go.
                     if far && h.target.gesture != Gesture::Drag {
@@ -1581,6 +1625,51 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_fits_its_space_at_a_bigger_text_size() {
+        use crate::sizes::{TextRole, TextSize};
+        let mut canvas = SoftCanvas::new(10, 10);
+        let mut fonts = Fonts::embedded();
+        let compact = Theme::dark();
+        let mut standard = Theme::dark();
+        standard.text_size = TextSize::Standard;
+        let mut cx = PaintCx {
+            canvas: &mut canvas,
+            theme: &compact,
+            fonts: &mut fonts,
+        };
+        // Compact: today's size, whatever the room.
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Arp chords", 10),
+            15.0
+        );
+        cx.theme = &standard;
+        // Room enough: the role's size.
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Kick", 200),
+            20.0
+        );
+        // Less: smaller, as big as fits.
+        let w = cx.measure(FontId::Bold, 18.0, "Arp chords");
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Arp chords", w),
+            18.0
+        );
+        // None: no smaller than Compact draws it, or an annotation's floor.
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Name, 15.0, "Arp chords", 10),
+            15.0
+        );
+        assert_eq!(
+            cx.fit_size(FontId::Bold, TextRole::Label, 17.0, "Reload clip", 10),
+            16.0
+        );
+        assert_eq!(
+            cx.fit_size(FontId::Sans, TextRole::Annotation, 14.0, "2 bars", 1),
+            14.0
+        );
+    }
     use crate::canvas::SoftCanvas;
 
     struct Probe {

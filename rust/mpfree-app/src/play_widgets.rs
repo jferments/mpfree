@@ -18,8 +18,8 @@
 use crate::play_page::{SynthPads, LAYOUT_SWITCH, LOCKED};
 use mpfree_arp::scale::pads::PadLayout;
 use mpfree_seq::Cond;
-use mpfree_ui::draw::{self, card, card_head, dot, pill, speaker_on};
-use mpfree_ui::sizes::SIZE_FLOOR;
+use mpfree_ui::draw::{self, card, card_head, dot, speaker_on};
+use mpfree_ui::sizes::{TextRole, SIZE_FLOOR};
 use mpfree_ui::touch::{Class, Commit, Consequence, Context, Movement, Timing};
 use mpfree_ui::widgets::{Pad, PadGrid};
 use mpfree_ui::{
@@ -227,8 +227,15 @@ impl ArmPill {
     }
 }
 
-/// The Arm pill's width, and the room the heading's title moves right by.
-pub const ARM_PILL_W: i32 = 92;
+/// The Arm pill's width, and the room the heading's title moves right by:
+/// wider at a bigger Text size, for "Armed" at 20 px.
+pub fn arm_pill_w() -> i32 {
+    if mpfree_ui::TextSize::now().bigger() {
+        108
+    } else {
+        92
+    }
+}
 const ARM_PILL_H: i32 = 28;
 
 /// Where the Arm pill sits in a card `r`.
@@ -237,7 +244,7 @@ pub fn arm_pill_rect(r: Rect) -> Rect {
     Rect::new(
         h.x - 2,
         h.y + h.h / 2 - ARM_PILL_H / 2,
-        ARM_PILL_W,
+        arm_pill_w(),
         ARM_PILL_H,
     )
 }
@@ -317,7 +324,7 @@ pub fn paint_pill(cx: &mut PaintCx, p: Rect, pill: ArmPill) {
     }
     cx.text(
         FontId::Bold,
-        SIZE_FLOOR,
+        t.sized(TextRole::Label, SIZE_FLOOR),
         Rect::new(p.x + 28, p.y, p.w - 32, p.h),
         Align::Left,
         ink,
@@ -359,20 +366,25 @@ pub fn paint_rec_chip(cx: &mut PaintCx, r: Rect, c: &RecChip) {
         _ => ink,
     };
     let mut x = r.x + 12;
+    let half = r.h / 2;
     if c.state == RecState::Armed {
         let dot = if c.alert == RecAlert::Warn {
             t.warn
         } else {
             t.bad
         };
-        cx.canvas
-            .fill_round_rect(Rect::new(x, r.y + 13, 8, 8), 4, dot);
+        // On the head's line, at any text size.
+        let dy = if t.text_size.bigger() {
+            r.y + 4 + (half - 2) / 2 - 4
+        } else {
+            r.y + 13
+        };
+        cx.canvas.fill_round_rect(Rect::new(x, dy, 8, 8), 4, dot);
         x += 14;
     }
-    let half = r.h / 2;
     cx.text(
         FontId::Bold,
-        SIZE_FLOOR,
+        t.sized(TextRole::Label, SIZE_FLOOR),
         Rect::new(x, r.y + 4, r.right() - 10 - x, half - 2),
         Align::Left,
         head_ink,
@@ -380,7 +392,7 @@ pub fn paint_rec_chip(cx: &mut PaintCx, r: Rect, c: &RecChip) {
     );
     cx.text(
         FontId::Bold,
-        14.0,
+        t.sized(TextRole::Name, 14.0),
         Rect::new(r.x + 12, r.y + half - 2, r.w - 20, half),
         Align::Left,
         ink,
@@ -397,9 +409,10 @@ fn paint_pads_play(cx: &mut PaintCx, r: Rect, p: &PadsPlay) {
     let t = cx.theme.clone();
     cx.canvas.fill_round_rect(r, t.round(10), t.raised);
     let half = r.h / 2;
+    let px = t.sized(TextRole::Name, 14.0);
     cx.text(
         FontId::Bold,
-        SIZE_FLOOR,
+        t.sized(TextRole::Label, SIZE_FLOOR),
         Rect::new(r.x + 12, r.y + 4, r.w - 22, half - 2),
         Align::Left,
         t.text_dim,
@@ -415,17 +428,17 @@ fn paint_pads_play(cx: &mut PaintCx, r: Rect, p: &PadsPlay) {
     // Too long: the track goes first (Play's rows name it), then the
     // kit's name is cut, but the bank at its end stays.
     let mut s = p.text();
-    if cx.measure(FontId::Bold, 14.0, &s) > text.w {
+    if cx.measure(FontId::Bold, px, &s) > text.w {
         s.clone_from(&p.what);
     }
-    if cx.measure(FontId::Bold, 14.0, &s) > text.w {
+    if cx.measure(FontId::Bold, px, &s) > text.w {
         if let Some((kit, bank)) = s.rsplit_once(" · ") {
             let tail = format!(" · {bank}");
-            let room = text.w - cx.measure(FontId::Bold, 14.0, &tail);
+            let room = text.w - cx.measure(FontId::Bold, px, &tail);
             let mut cut = String::new();
             for c in kit.chars() {
                 let next = format!("{cut}{c}…");
-                if cx.measure(FontId::Bold, 14.0, &next) > room {
+                if cx.measure(FontId::Bold, px, &next) > room {
                     break;
                 }
                 cut.push(c);
@@ -433,7 +446,7 @@ fn paint_pads_play(cx: &mut PaintCx, r: Rect, p: &PadsPlay) {
             s = format!("{}…{tail}", cut.trim_end());
         }
     }
-    cx.text(FontId::Bold, 14.0, text, Align::Left, t.text, &s);
+    cx.text(FontId::Bold, px, text, Align::Left, t.text, &s);
 }
 
 impl Default for TransportLook {
@@ -495,6 +508,8 @@ const SWITCH_SEG_W: i32 = 70;
 /// What the pads play: as wide as its text, within these.
 const PADS_MIN_W: i32 = 132;
 const PADS_MAX_W: i32 = 224;
+/// The widest at a bigger Text size (the dots' room is free there).
+const PADS_MAX_W_BIG: i32 = 280;
 const SWITCH_SEG_H: i32 = 44;
 
 impl PlayTransport {
@@ -581,7 +596,8 @@ impl PlayTransport {
     fn paint_pos(&self, cx: &mut PaintCx, a: Rect) {
         let t = cx.theme.clone();
         cx.canvas.fill_rect(a, t.surface);
-        cx.text(FontId::Mono, 34.0, a, Align::Left, t.text, &self.look.pos);
+        let px = t.sized(TextRole::Critical, 34.0);
+        cx.text(FontId::Mono, px, a, Align::Left, t.text, &self.look.pos);
     }
 }
 
@@ -619,15 +635,22 @@ impl Widget for PlayTransport {
         cx.panel(r);
         let inner = PlayTransport::inner(r);
         let tone = self.tone(cx);
-        let ph = 34;
+        // A bigger Text size (Prefs › Touch and text): the state at Live,
+        // the position and tempo at Critical, their unit at Annotation;
+        // the bar's dots make way (the steps show the playhead).
+        let big = t.text_size.bigger();
+        let state_px = t.sized(TextRole::Live, 14.0);
+        let pos_px = t.sized(TextRole::Critical, 34.0);
+        let bpm_px = t.sized(TextRole::Critical, 30.0);
+        let ph = if big { 44 } else { 34 };
         let py = inner.y + (inner.h - ph) / 2;
         let pw = if matches!(self.look.tone, Tone::Dim | Tone::Normal) {
-            let w = draw::pill_width(cx, &self.look.state, true);
+            let w = draw::pill_width_at(cx, &self.look.state, true, state_px);
             let pr = Rect::new(inner.x, py, w, ph);
             cx.canvas.fill_round_rect(pr, ph / 2, t.raised);
             cx.text(
                 FontId::Bold,
-                14.0,
+                state_px,
                 pr,
                 Align::Center,
                 t.text_dim,
@@ -635,7 +658,8 @@ impl Widget for PlayTransport {
             );
             w
         } else {
-            pill(cx, inner.x, py, ph, &self.look.state, tone, true)
+            let pr = Rect::new(inner.x, py, 0, ph);
+            draw::pill_at(cx, pr, &self.look.state, tone, true, state_px)
         };
         let mut x = inner.x + pw + 18;
         // A box as wide as the position's digits (all the same width), so
@@ -646,22 +670,22 @@ impl Widget for PlayTransport {
             .chars()
             .map(|c| if c.is_ascii_digit() { '8' } else { c })
             .collect();
-        let posw = cx.measure(FontId::Mono, 34.0, &digits);
+        let posw = cx.measure(FontId::Mono, pos_px, &digits);
         let pos = Rect::new(x, inner.y, posw + 4, inner.h);
         self.paint_pos(cx, pos);
         x += posw + 26;
         let bw = cx.text(
             FontId::Bold,
-            30.0,
-            Rect::new(x, inner.y - 2, 110, inner.h),
+            bpm_px,
+            Rect::new(x, inner.y - 2, if big { 140 } else { 110 }, inner.h),
             Align::Left,
             t.text,
             &self.look.bpm,
         );
         let bpm_word = cx.text(
             FontId::Bold,
-            SIZE_FLOOR,
-            Rect::new(x + bw + 6, inner.y + 6, 40, inner.h),
+            t.sized(TextRole::Annotation, SIZE_FLOOR),
+            Rect::new(x + bw + 6, inner.y + 6, if big { 48 } else { 40 }, inner.h),
             Align::Left,
             t.text_dim,
             "BPM",
@@ -677,10 +701,18 @@ impl Widget for PlayTransport {
         // What the pads play, before the switch or at the right end (Play's
         // card only).
         let mut pads = Rect::default();
+        // The chips' height: two lines of 20 px words take the card's.
+        let chip_h = if big {
+            inner.h
+        } else {
+            REC_CHIP_H.min(inner.h)
+        };
         if let Some(p) = &self.look.pads {
-            let tw = cx.measure(FontId::Bold, 14.0, &p.text()) + 12 + 14 + 12;
-            let w = tw.clamp(PADS_MIN_W, PADS_MAX_W);
-            let h = REC_CHIP_H.min(inner.h);
+            let px = t.sized(TextRole::Name, 14.0);
+            let tw = cx.measure(FontId::Bold, px, &p.text()) + 12 + 14 + 12;
+            let most = if big { PADS_MAX_W_BIG } else { PADS_MAX_W };
+            let w = tw.clamp(PADS_MIN_W, most);
+            let h = chip_h;
             pads = Rect::new(stop - w, inner.y + (inner.h - h) / 2, w, h);
             paint_pads_play(cx, pads, p);
             end = pads.x - 12;
@@ -688,9 +720,15 @@ impl Widget for PlayTransport {
         // What the keys play, before PADS PLAY, in the dots' place.
         let mut keys = Rect::default();
         if let Some(k) = &self.look.keys {
-            let tw = cx.measure(FontId::Bold, 14.0, k.text()) + 12 + 14 + 12;
-            let w = tw.clamp(crate::patch_page::KEYS_MIN_W, crate::patch_page::KEYS_MAX_W);
-            let h = REC_CHIP_H.min(inner.h);
+            let px = t.sized(TextRole::Name, 14.0);
+            let tw = cx.measure(FontId::Bold, px, k.text()) + 12 + 14 + 12;
+            let most = if big {
+                PADS_MAX_W_BIG
+            } else {
+                crate::patch_page::KEYS_MAX_W
+            };
+            let w = tw.clamp(crate::patch_page::KEYS_MIN_W, most);
+            let h = chip_h;
             keys = Rect::new(end - w, inner.y + (inner.h - h) / 2, w, h);
             crate::patch_page::paint_keys_play(cx, keys, k);
             end = keys.x - 12;
@@ -700,16 +738,17 @@ impl Widget for PlayTransport {
         // card has the dots beside PADS PLAY, board 1 of the looper
         // redesign's step 5).
         let left = x + bw + 6 + bpm_word + 14;
-        let gw = if (self.look.pads.is_some() && !segs.is_empty()) || self.look.keys.is_some() {
-            0
-        } else {
-            16 * DOT_CELL + 3 * 6
-        };
+        let gw =
+            if (self.look.pads.is_some() && !segs.is_empty()) || self.look.keys.is_some() || big {
+                0
+            } else {
+                16 * DOT_CELL + 3 * 6
+            };
         let mut rec = Rect::default();
         if let Some(c) = &self.look.rec {
             let right = if gw == 0 { end } else { end - gw - 14 };
             if right - left >= 96 {
-                let h = REC_CHIP_H.min(inner.h);
+                let h = chip_h;
                 let cr = Rect::new(left, inner.y + (inner.h - h) / 2, right - left, h);
                 paint_rec_chip(cx, cr, c);
                 rec = cr;
@@ -726,7 +765,7 @@ impl Widget for PlayTransport {
             }
             cx.text(
                 FontId::Bold,
-                15.0,
+                t.sized(TextRole::Label, 15.0),
                 *sr,
                 Align::Center,
                 if on { t.ink_on(t.picked()) } else { t.text_dim },
@@ -1705,9 +1744,15 @@ impl BankLayout {
     fn of(r: Rect) -> BankLayout {
         let (h, body) = card_head(r);
         let band = Rect::new(h.x, r.y, h.w, body.y - 2 - r.y);
-        let mut x = h.x + ARM_PILL_W + 8;
+        let mut x = h.x + arm_pill_w() + 8;
+        // "1–16 of 16" at a bigger Text size's 20 px.
+        let page_w = if mpfree_ui::TextSize::now().bigger() {
+            116
+        } else {
+            92
+        };
         // The narrowest each can be, and the room left beside them.
-        let least = 196 + 10 + 8 * BANK_BTN_W + 7 * 4 + 10 + 40 + 92 + 40 + 8 + 76;
+        let least = 196 + 10 + 8 * BANK_BTN_W + 7 * 4 + 10 + 40 + page_w + 40 + 8 + 76;
         let mut slack = (h.right() - x - least).max(0);
         let mut grow = |want: i32| {
             let g = want.min(slack);
@@ -1728,7 +1773,7 @@ impl BankLayout {
             *b = take(bank_w, if i == 7 { 10 } else { 4 });
         }
         let prev = take(arrow, 0);
-        let page = take(92, 0);
+        let page = take(page_w, 0);
         let next = take(arrow, 8);
         let follow = take(follow_w, 8);
         BankLayout {
@@ -2168,7 +2213,7 @@ impl StepGrid {
         let name = self.chip.as_ref().filter(|_| self.bank.is_none())?;
         let (h, _) = card_head(r);
         let x = if self.arm.is_some() {
-            h.x + ARM_PILL_W + 10
+            h.x + arm_pill_w() + 10
         } else {
             h.x
         };
@@ -2245,7 +2290,7 @@ impl StepGrid {
         let (h, _) = card_head(r);
         let title_w = cx.measure(FontId::Bold, draw::HEAD_PX, &self.title.to_uppercase())
             + if self.arm.is_some() {
-                ARM_PILL_W + 10
+                arm_pill_w() + 10
             } else {
                 0
             }
@@ -2398,9 +2443,10 @@ impl StepGrid {
         let tr = face(l.track);
         cx.canvas.fill_round_rect(tr, t.round(8), t.raised);
         let ink = t.button_ink(b.switch);
+        let arrow_px = t.sized(TextRole::Label, 16.0);
         cx.text(
             FontId::Bold,
-            16.0,
+            arrow_px,
             tr.take_left(22).0,
             Align::Center,
             ink,
@@ -2408,7 +2454,7 @@ impl StepGrid {
         );
         cx.text(
             FontId::Bold,
-            16.0,
+            arrow_px,
             tr.take_right(22).0,
             Align::Center,
             ink,
@@ -2417,7 +2463,16 @@ impl StepGrid {
         cx.canvas
             .fill_round_rect(Rect::new(tr.x + 26, mid - 4, 8, 8), 4, b.color);
         let text_r = Rect::new(tr.x + 40, tr.y, tr.w - 64, tr.h);
-        if b.sub.is_empty() {
+        let name_px = t.sized(TextRole::Name, 14.0);
+        if t.text_size.bigger() {
+            // One line: the name, then what it is, smaller, if it fits.
+            let w = cx.text(FontId::Bold, name_px, text_r, Align::Left, t.text, &b.track);
+            let rest = text_r.take_left(w + 8).1;
+            let sub_px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+            if !b.sub.is_empty() && cx.measure(FontId::Sans, sub_px, &b.sub) <= rest.w {
+                cx.text(FontId::Sans, sub_px, rest, Align::Left, t.text_dim, &b.sub);
+            }
+        } else if b.sub.is_empty() {
             cx.text(FontId::Bold, 14.0, text_r, Align::Left, t.text, &b.track);
         } else {
             let (name_r, sub_r) = text_r.take_top(16);
@@ -2442,7 +2497,8 @@ impl StepGrid {
             };
             cx.canvas.fill_round_rect(f, t.round(8), fill);
             let letter = ((b'A' + i as u8) as char).to_string();
-            cx.text(FontId::Bold, 14.0, f, Align::Center, ink, &letter);
+            let px = t.sized(TextRole::Label, 14.0);
+            cx.text(FontId::Bold, px, f, Align::Center, ink, &letter);
         }
         // The page: the steps shown, of how many.
         let (prev, next, _, _) = self.usable();
@@ -2451,7 +2507,7 @@ impl StepGrid {
             cx.canvas.fill_round_rect(f, t.round(8), t.raised);
             cx.text(
                 FontId::Bold,
-                16.0,
+                arrow_px,
                 f,
                 Align::Center,
                 t.button_ink(usable),
@@ -2467,7 +2523,7 @@ impl StepGrid {
         let to = (self.page * 16 + self.steps.max(1)).min(total);
         cx.text(
             FontId::Bold,
-            draw::HEAD_PX,
+            t.sized(TextRole::Value, draw::HEAD_PX),
             Rect::new(l.page.x, h.y, l.page.w, h.h),
             Align::Center,
             t.text_dim,
@@ -2481,7 +2537,8 @@ impl StepGrid {
             (t.raised, t.text)
         };
         cx.canvas.fill_round_rect(f, t.round(8), fill);
-        cx.text(FontId::Bold, SIZE_FLOOR, f, Align::Center, ink, "Follow");
+        let px = t.sized(TextRole::Label, SIZE_FLOOR);
+        cx.text(FontId::Bold, px, f, Align::Center, ink, "Follow");
     }
 
     /// The lanes shown on a page this tall (for the app's tests).
@@ -3015,7 +3072,7 @@ impl Widget for StepGrid {
             Some(pill) => {
                 card(cx, r, "", "");
                 let (h, _) = card_head(r);
-                let x = h.x + ARM_PILL_W + 10;
+                let x = h.x + arm_pill_w() + 10;
                 cx.text(
                     FontId::Bold,
                     draw::HEAD_PX,
@@ -3086,7 +3143,7 @@ impl Widget for StepGrid {
                 };
                 cx.text(
                     FontId::Sans,
-                    15.0,
+                    t.sized(TextRole::Name, 15.0),
                     name_r,
                     Align::Left,
                     t.readable(t.text, fill),
@@ -3095,7 +3152,7 @@ impl Widget for StepGrid {
                 if lane.root {
                     cx.text(
                         FontId::Sans,
-                        SIZE_FLOOR,
+                        t.sized(TextRole::Annotation, SIZE_FLOOR),
                         tag,
                         Align::Right,
                         t.readable(t.text_dim, fill),
@@ -3108,7 +3165,7 @@ impl Widget for StepGrid {
                 dashed_outline(cx, box_r, t.outline);
                 cx.text(
                     FontId::Sans,
-                    14.0,
+                    t.sized(TextRole::Name, 14.0),
                     box_r.inset_xy(12, 0),
                     Align::Left,
                     t.text_faint,
@@ -3117,7 +3174,7 @@ impl Widget for StepGrid {
                 if let Some(label) = &lane.label {
                     cx.text(
                         FontId::Bold,
-                        SIZE_FLOOR,
+                        t.sized(TextRole::Annotation, SIZE_FLOOR),
                         box_r.inset_xy(12, 0),
                         Align::Right,
                         t.text_faint,
@@ -3139,7 +3196,7 @@ impl Widget for StepGrid {
                         let (tag, rest) = nr.take_right(40);
                         cx.text(
                             FontId::Bold,
-                            SIZE_FLOOR,
+                            t.sized(TextRole::Annotation, SIZE_FLOOR),
                             tag,
                             Align::Right,
                             t.text_dim,
@@ -3159,12 +3216,14 @@ impl Widget for StepGrid {
                 let name_r = match caption {
                     Some((caption, ink)) => {
                         let (top, bottom) = nr.take_left(18).1.take_top(g.rh * 3 / 5);
-                        cx.text(FontId::Bold, SIZE_FLOOR, bottom, Align::Left, ink, caption);
+                        let px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+                        cx.text(FontId::Bold, px, bottom, Align::Left, ink, caption);
                         top
                     }
                     None => nr.take_left(18).1,
                 };
-                cx.text(FontId::Sans, 14.0, name_r, Align::Left, ink, &lane.name);
+                let px = t.sized(TextRole::Name, 14.0);
+                cx.text(FontId::Sans, px, name_r, Align::Left, ink, &lane.name);
                 // The mute button: a box round the speaker, red-tinted while
                 // muted.
                 let mute_fill = if lane.muted {
@@ -4316,7 +4375,24 @@ impl Widget for Throws {
                 t.text_dim
             };
             let inner = cr.inset_xy(10, 0);
-            if h >= 50 {
+            if t.text_size.bigger() && h >= 50 {
+                // A bigger Text size: the name at 20 px under the colour
+                // bar, on two lines where it needs them, and what it does
+                // under it where it took one (a throw's name says enough).
+                let px = t.sized(TextRole::Label, 14.0);
+                let lines = cx.wrap(FontId::Bold, px, &th.name, inner.w);
+                let lh = 23;
+                let top = cr.y + 16;
+                for (k, line) in lines.iter().take(2).enumerate() {
+                    let lr = Rect::new(inner.x, top + k as i32 * lh, inner.w, lh);
+                    cx.text(FontId::Bold, px, lr, Align::Left, ink, line);
+                }
+                let sub_px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+                if lines.len() == 1 && cx.measure(FontId::Sans, sub_px, &th.sub) <= inner.w {
+                    let sr = Rect::new(inner.x, top + lh + 4, inner.w, 22);
+                    cx.text(FontId::Sans, sub_px, sr, Align::Left, sub_ink, &th.sub);
+                }
+            } else if h >= 50 {
                 let (a, b) = inner.take_top(h / 2 + 4);
                 cx.text(
                     FontId::Bold,
@@ -4500,6 +4576,10 @@ impl Widget for XyPad {
         let t = cx.theme.clone();
         cx.canvas.fill_rect(r, t.bg);
         let side = XyPad::side(r);
+        // A bigger Text size: the words at 20 px, the axes at 16, each line
+        // a little taller.
+        let big = t.text_size.bigger();
+        let axis_h = if big { 20 } else { 18 };
         let (axis, pad) = if side {
             // The chip's column: XY over a ▾.
             let col = XyPad::head(r);
@@ -4507,7 +4587,7 @@ impl Widget for XyPad {
             let mid = col.y + col.h / 2;
             cx.text(
                 FontId::Bold,
-                draw::HEAD_PX,
+                t.sized(TextRole::Label, draw::HEAD_PX),
                 Rect::new(col.x, mid - 20, col.w, 20),
                 Align::Center,
                 t.text,
@@ -4519,7 +4599,7 @@ impl Widget for XyPad {
                     .fill_rect(Rect::new(cx0 - 4 + k, cy0 + k, 9 - 2 * k, 1), t.text_dim);
             }
             let pad = XyPad::pad(r);
-            (pad.inset_xy(10, 4).take_bottom(18).0, pad)
+            (pad.inset_xy(10, 4).take_bottom(axis_h).0, pad)
         } else {
             let body = card(cx, r, "", &self.right);
             // The chip: what the pad plays, and a ▾ for the list.
@@ -4540,18 +4620,34 @@ impl Widget for XyPad {
             }
             body.take_bottom(18)
         };
-        cx.canvas
-            .fill_round_rect(pad, t.round(10), t.bg.mix(t.surface, 0.4));
-        if side {
-            // What it plays, written in the corner: not a control.
+        let pad_fill = t.bg.mix(t.surface, 0.4);
+        cx.canvas.fill_round_rect(pad, t.round(10), pad_fill);
+        // At a bigger Text size the words cross the grid, the trail and
+        // the crosshair: each sits on a plate of the pad's own colour.
+        let plate = |cx: &mut PaintCx, r: Rect| {
+            if big {
+                cx.canvas.fill_round_rect(r, t.round(6), pad_fill);
+            }
+        };
+        // What it plays, written in the corner: not a control. At a
+        // bigger Text size an annotation, over the grid's lines.
+        let corner = |cx: &mut PaintCx| {
+            let (px, h) = if big {
+                (t.sized(TextRole::Annotation, SIZE_FLOOR), 22)
+            } else {
+                (SIZE_FLOOR, 18)
+            };
             cx.text(
                 FontId::Bold,
-                SIZE_FLOOR,
-                Rect::new(pad.x + 10, pad.y + 4, pad.w - 20, 18),
+                px,
+                Rect::new(pad.x + 10, pad.y + 4, pad.w - 20, h),
                 Align::Left,
                 t.text_faint,
                 &self.chip,
             );
+        };
+        if side && !big {
+            corner(cx);
         }
         for k in 1..4 {
             let x = pad.x + pad.w * k / 4;
@@ -4560,6 +4656,9 @@ impl Widget for XyPad {
                 .fill_rect(Rect::new(x, pad.y + 6, 1, pad.h - 12), t.raised);
             cx.canvas
                 .fill_rect(Rect::new(pad.x + 6, y, pad.w - 12, 1), t.raised);
+        }
+        if side && big {
+            corner(cx);
         }
         let at = |fx: f32, fy: f32| {
             (
@@ -4596,9 +4695,19 @@ impl Widget for XyPad {
         let ring = 20 * k;
         dot(cx, px, py, ring, ring_a);
         dot(cx, px, py, 12 * k, body_c);
+        let axis_px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+        for (words, left) in [(&self.x_axis, true), (&self.y_axis, false)] {
+            let w = cx.measure(FontId::Sans, axis_px, words) + 8;
+            let x = if left {
+                axis.x - 4
+            } else {
+                axis.right() + 4 - w
+            };
+            plate(cx, Rect::new(x, axis.y, w, axis.h));
+        }
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
+            axis_px,
             axis,
             Align::Left,
             t.text_faint,
@@ -4606,34 +4715,42 @@ impl Widget for XyPad {
         );
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
+            axis_px,
             axis,
             Align::Right,
             t.text_faint,
             &self.y_axis,
         );
         if !self.label.is_empty() {
-            let lw = cx.measure(FontId::Bold, SIZE_FLOOR, &self.label) + 4;
+            let label_px = t.sized(TextRole::Value, SIZE_FLOOR);
+            let lw = cx.measure(FontId::Bold, label_px, &self.label) + 4;
             // Beside the knob on the side with more room (the mockups: on
             // its left once past the middle).
             let gap = ring + 4;
-            let lx = if px < pad.x + pad.w / 2 || px - gap - lw < pad.x + 6 {
+            let mut lx = if px < pad.x + pad.w / 2 || px - gap - lw < pad.x + 6 {
                 px + gap
             } else {
                 px - gap - lw
             };
+            if big {
+                // Bigger words: kept inside the pad, over the knob if
+                // they must.
+                lx = lx.min(pad.right() - 6 - lw).max(pad.x + 6);
+            }
             // In a short slot the name and the axes are inside the pad:
             // the label stays between them.
-            let (lo, hi) = if side {
-                (pad.y + 22, pad.bottom() - 40)
-            } else {
-                (pad.y + 4, pad.bottom() - 22)
+            let lh = if big { 24 } else { 18 };
+            let (lo, hi) = match (side, big) {
+                (true, true) => (pad.y + 25, pad.bottom() - 4 - axis_h - lh),
+                (true, false) => (pad.y + 22, pad.bottom() - 40),
+                (false, _) => (pad.y + 4, pad.bottom() - 4 - lh),
             };
-            let ly = (py - 9).clamp(lo, hi.max(lo));
+            let ly = (py - lh / 2).clamp(lo, hi.max(lo));
+            plate(cx, Rect::new(lx - 4, ly, lw + 6, lh));
             cx.text(
                 FontId::Bold,
-                SIZE_FLOOR,
-                Rect::new(lx, ly, lw, 18),
+                label_px,
+                Rect::new(lx, ly, lw, lh),
                 Align::Left,
                 if self.on { t.text } else { t.text_dim },
                 &self.label,

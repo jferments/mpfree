@@ -52,8 +52,11 @@ const CLOSE_H: i32 = 44;
 const TILE_H: i32 = 52;
 const GROUP_H: i32 = 26;
 const FOOT_H: i32 = 48;
-/// A drag this far scrolls instead of picking.
-const SLOP: i32 = 12;
+/// A drag this far scrolls instead of picking: the tap's threshold (12 px
+/// unless Prefs' "A drag starts after" raised it).
+fn slop() -> i32 {
+    mpfree_ui::Thresholds::now().tap
+}
 
 /// A tile: a ready-made choice, a layout of yours, + New layout or From
 /// the browser.
@@ -302,7 +305,7 @@ impl Widget for XyList {
             Touch::Down => {}
             Touch::Move => {
                 let (f, y0, from) = self.drag?;
-                if f == finger && (y - y0).abs() > SLOP {
+                if f == finger && (y - y0).abs() > slop() {
                     let max = (self.content_h() - XyList::body(r).h).max(0);
                     self.scroll = (from - (y - y0)).clamp(0, max);
                     return Some(EventKind::Select(1));
