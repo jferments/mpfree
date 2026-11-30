@@ -110,8 +110,11 @@ const BARS_X: i32 = 456;
 const STARTS_X: i32 = 540;
 const PASS_X: i32 = 650;
 /// How far a finger moves before it scrolls (or moves its step, from the
-/// grip) instead of picking.
-const DRAG_PX: i32 = 12;
+/// grip) instead of picking: the tap's threshold (12 px unless Prefs' "A
+/// drag starts after" raised it).
+fn drag_px() -> i32 {
+    mpfree_ui::Thresholds::now().tap
+}
 /// A row's grip: where a drag moves its step, from the row's left edge
 /// over its number (the bars are drawn at its left).
 const GRIP_W: i32 = 44;
@@ -764,7 +767,7 @@ impl Widget for SongListView {
                 let visible = SongListView::visible(r);
                 let g = self.grab.as_mut().filter(|g| g.finger == finger)?;
                 g.at = y;
-                if !g.dragging && (y - g.y).abs() < DRAG_PX {
+                if !g.dragging && (y - g.y).abs() < drag_px() {
                     return None;
                 }
                 g.dragging = true;

@@ -8,7 +8,7 @@ use crate::chord_strip::{
     chip_rects, paint_picker, paint_strip, picker_geo, picker_hit, strip_hit, ChordStrip,
     PickerGeo, PickerView, StripHit, PICKS, PICK_DISMISS,
 };
-use mpfree_ui::sizes::SIZE_FLOOR;
+use mpfree_ui::sizes::{ControlSize, TextRole, LARGE_CONTROL, SIZE_FLOOR};
 use mpfree_ui::widgets::Chip;
 use mpfree_ui::{
     Align, Canvas, Class, Color, Commit, Consequence, Context, EventKind, Fingers, FontId,
@@ -200,6 +200,8 @@ pub struct TransportBar {
     /// nothing to undo.
     pub undo: Option<String>,
     pub chips: Vec<Chip>,
+    /// Perform's: at a bigger Text size its words grow (touch A10).
+    pub big: bool,
     /// Where the buttons and chips were drawn last, for touches.
     hits: RefCell<Vec<(Rect, EventKind)>>,
 }
@@ -224,6 +226,7 @@ impl TransportBar {
             overdub: false,
             undo: None,
             chips: Vec::new(),
+            big: false,
             hits: RefCell::new(Vec::new()),
         }
     }
@@ -300,9 +303,29 @@ impl Widget for TransportBar {
             dot,
         );
         let word = if self.overdub { "Overdub" } else { "Replace" };
+        // Perform's at a bigger Text size (touch A10): its words labels
+        // and annotations, the position and NEXT live, as big as the bar
+        // fits.
+        let big = self.big && t.text_size.bigger();
+        let small_px = if big {
+            t.sized(TextRole::Annotation, t.size_small)
+        } else {
+            t.size_small
+        };
+        let mode_px = if big {
+            cx.fit_size(
+                FontId::Bold,
+                TextRole::Label,
+                t.size_small + 1.0,
+                "Overdub",
+                mode.w - 36,
+            )
+        } else {
+            t.size_small + 1.0
+        };
         cx.text(
             FontId::Bold,
-            t.size_small + 1.0,
+            mode_px,
             Rect::new(mode.x + 30, mode.y, mode.w - 36, mode.h),
             Align::Left,
             t.text,
@@ -313,7 +336,7 @@ impl Widget for TransportBar {
         // Chips from the right edge leftwards, then Undo.
         let mut right = inner.right();
         for (i, chip) in self.chips.iter().enumerate() {
-            let tw = cx.measure(FontId::Sans, t.size_small, &chip.text);
+            let tw = cx.measure(FontId::Sans, small_px, &chip.text);
             let w = tw + 40;
             if right - w < x + UNDO_W + 200 {
                 break;
@@ -327,7 +350,7 @@ impl Widget for TransportBar {
             );
             cx.text(
                 FontId::Sans,
-                t.size_small,
+                small_px,
                 Rect::new(cr.x + 28, cr.y, tw + 4, cr.h),
                 Align::Left,
                 t.text,
@@ -337,16 +360,31 @@ impl Widget for TransportBar {
             right -= w + 8;
         }
         let undo = Rect::new(right - UNDO_W, inner.y, UNDO_W, inner.h);
+        let undo_word = match &self.undo {
+            Some(what) => format!("Undo {what}"),
+            None => "Undo".to_string(),
+        };
+        let undo_px = if big {
+            cx.fit_size(
+                FontId::Bold,
+                TextRole::Label,
+                t.size_small + 1.0,
+                &undo_word,
+                undo.w - 8,
+            )
+        } else {
+            t.size_small + 1.0
+        };
         match &self.undo {
-            Some(what) => {
+            Some(_) => {
                 cx.canvas.fill_round_rect(undo, t.round(10), t.raised);
                 cx.text(
                     FontId::Bold,
-                    t.size_small + 1.0,
+                    undo_px,
                     undo,
                     Align::Center,
                     t.text,
-                    &format!("Undo {what}"),
+                    &undo_word,
                 );
                 hits.push((undo, EventKind::Tab(BarButton::Undo.index())));
             }
@@ -354,7 +392,7 @@ impl Widget for TransportBar {
                 cx.canvas.stroke_round_rect(undo, t.round(10), 1, t.outline);
                 cx.text(
                     FontId::Sans,
-                    t.size_small + 1.0,
+                    undo_px,
                     undo,
                     Align::Center,
                     t.text_faint,
@@ -370,13 +408,20 @@ impl Widget for TransportBar {
             Run::Recording => t.bad,
             Run::CountIn => t.warn,
         };
+        // Live rather than critical: the bar keeps its height, and NEXT
+        // its room.
+        let position_px = if big {
+            t.sized(TextRole::Live, POSITION_PX)
+        } else {
+            POSITION_PX
+        };
         let pw = cx
-            .measure(FontId::Mono, POSITION_PX, &self.position)
-            .max(cx.measure(FontId::Mono, POSITION_PX, "88.8.888"));
+            .measure(FontId::Mono, position_px, &self.position)
+            .max(cx.measure(FontId::Mono, position_px, "88.8.888"));
         if x + pw <= limit {
             cx.text(
                 FontId::Mono,
-                POSITION_PX,
+                position_px,
                 Rect::new(x, inner.y, pw + 4, inner.h),
                 Align::Left,
                 pc,
@@ -389,15 +434,29 @@ impl Widget for TransportBar {
             let lw = if item.label.is_empty() {
                 0
             } else {
-                cx.measure(FontId::Sans, t.size_small, &item.label) + 6
+                cx.measure(FontId::Sans, small_px, &item.label) + 6
             };
-            let mut vw = cx.measure(FontId::Bold, t.size_body, &item.value);
+            let first = std::ptr::eq(item, &self.items[0]);
+            // NEXT or WAITING (the first reading) live, the others values,
+            // the first as big as the room left.
+            let value_px = match (big, first) {
+                (false, _) => t.size_body,
+                (true, true) => cx.fit_size(
+                    FontId::Bold,
+                    TextRole::Live,
+                    t.size_body,
+                    &item.value,
+                    limit - x - 32 - lw,
+                ),
+                (true, false) => t.sized(TextRole::Value, t.size_body),
+            };
+            let mut vw = cx.measure(FontId::Bold, value_px, &item.value);
             let mut w = 32 + lw + vw;
             if x + w > limit {
                 // The first reading (WAITING or NEXT, when there is one)
                 // is cut to fit rather than left out.
                 let room = limit - x - 32 - lw;
-                if room >= 80 && std::ptr::eq(item, &self.items[0]) {
+                if room >= 80 && first {
                     vw = room;
                     w = limit - x;
                 } else {
@@ -410,7 +469,7 @@ impl Widget for TransportBar {
             if lw > 0 {
                 cx.text(
                     FontId::Sans,
-                    t.size_small,
+                    small_px,
                     Rect::new(tx, inner.y, lw, inner.h),
                     Align::Left,
                     t.text_dim,
@@ -420,7 +479,7 @@ impl Widget for TransportBar {
             }
             cx.text(
                 FontId::Bold,
-                t.size_body,
+                value_px,
                 Rect::new(tx, inner.y, vw + 2, inner.h),
                 Align::Left,
                 t.tone(item.tone),
@@ -761,7 +820,7 @@ enum Held {
 }
 
 /// A finger on a clip or a row's number (Jay, 14 Nov: drag and drop).
-/// Lifted once it has moved more than a fingertip ([`LIFT_PX`]): it
+/// Lifted once it has moved more than a fingertip ([`lift_px`]): it
 /// follows the finger and drops where the finger lifts. Not lifted, the
 /// lift is a tap.
 #[derive(Clone, Copy, Debug)]
@@ -774,8 +833,11 @@ struct Grip {
     edge: Option<(usize, Instant)>,
 }
 
-/// A finger moves this far before what it holds lifts (Make only).
-const LIFT_PX: i32 = 12;
+/// A finger moves this far before what it holds lifts (Make only): the
+/// structural pickup, 12 px unless Prefs' "A drag starts after" raised it.
+fn lift_px() -> i32 {
+    mpfree_ui::Thresholds::now().pickup
+}
 /// Held this close to the grid's edge, a dragged clip pages the tracks or
 /// scrolls the rows, again every [`EDGE_REPEAT`] while it stays there.
 const EDGE_PX: i32 = 28;
@@ -871,6 +933,19 @@ const PAGER_LABEL_W: i32 = 104;
 
 /// Tracks shown at once.
 pub const GRID_COLS: usize = 8;
+/// Perform's tracks shown at once at Prefs' Large control size (touch
+/// A10; the touch design set's tab 6: six, not eight).
+pub const LARGE_COLS: usize = 6;
+
+/// The tracks the grid shows at once: [`GRID_COLS`], or in Perform
+/// (`perform`) at Prefs' Large control size [`LARGE_COLS`].
+pub fn grid_cols(perform: bool) -> usize {
+    if perform && ControlSize::now().large() {
+        LARGE_COLS
+    } else {
+        GRID_COLS
+    }
+}
 /// The Rec song button's width (on the grid and the Song view).
 pub const REC_SONG_W: i32 = 112;
 
@@ -944,6 +1019,12 @@ pub fn view_part_at(chip: Rect, x: i32, y: i32) -> Option<ArrangeView> {
 /// The view chip: Clips, List and Song side by side, the view showing
 /// filled in the accent colour.
 pub fn paint_view_chip(cx: &mut PaintCx, chip: Rect, on: ArrangeView) {
+    paint_view_chip_as(cx, chip, on, false);
+}
+
+/// [`paint_view_chip`]; `big`: Perform's, its words labels at a bigger
+/// Text size (touch A10).
+fn paint_view_chip_as(cx: &mut PaintCx, chip: Rect, on: ArrangeView, big: bool) {
     let t = cx.theme.clone();
     cx.canvas.fill_round_rect(chip, t.round(10), t.raised);
     for v in ArrangeView::ALL {
@@ -955,7 +1036,18 @@ pub fn paint_view_chip(cx: &mut PaintCx, chip: Rect, on: ArrangeView) {
         } else {
             t.text
         };
-        cx.text(FontId::Bold, t.size_small, b, Align::Center, ink, v.word());
+        let px = if big {
+            cx.fit_size(
+                FontId::Bold,
+                TextRole::Label,
+                t.size_small,
+                v.word(),
+                b.w - 6,
+            )
+        } else {
+            t.size_small
+        };
+        cx.text(FontId::Bold, px, b, Align::Center, ink, v.word());
     }
 }
 
@@ -969,13 +1061,26 @@ pub fn view_title(cx: &mut PaintCx, r: Rect, on: ArrangeView, title: &str, end: 
 /// An Arrange view's title line as [`view_title`] draws it, with the
 /// title's words from `x` (right of a chip of the view's own).
 pub fn view_title_at(cx: &mut PaintCx, r: Rect, on: ArrangeView, title: &str, x: i32, end: i32) {
+    view_title_as(cx, r, on, title, x, end, false);
+}
+
+/// [`view_title_at`]; `big`: Perform's at a bigger Text size.
+fn view_title_as(
+    cx: &mut PaintCx,
+    r: Rect,
+    on: ArrangeView,
+    title: &str,
+    x: i32,
+    end: i32,
+    big: bool,
+) {
     let t = cx.theme.clone();
     cx.titled_panel(r, "", "");
-    paint_view_chip(cx, view_chip_rect(r), on);
+    paint_view_chip_as(cx, view_chip_rect(r), on, big);
     let head = r.inset(14).take_top(26).0;
     cx.text(
         FontId::Bold,
-        t.size_small,
+        title_px(&t, big),
         Rect::new(x, head.y, (end - x).max(0), head.h),
         Align::Left,
         t.text_dim,
@@ -985,6 +1090,21 @@ pub fn view_title_at(cx: &mut PaintCx, r: Rect, on: ArrangeView, title: &str, x:
 
 /// The Rec song button: live to song, red while armed.
 pub fn rec_song_pill(cx: &mut PaintCx, r: Rect, on: bool) {
+    rec_song_pill_as(cx, r, on, false);
+}
+
+/// The size of an Arrange view's title: an annotation in Perform at a
+/// bigger Text size.
+fn title_px(t: &mpfree_ui::Theme, big: bool) -> f32 {
+    if big {
+        t.sized(TextRole::Annotation, t.size_small)
+    } else {
+        t.size_small
+    }
+}
+
+/// [`rec_song_pill`]; `big`: Perform's at a bigger Text size.
+fn rec_song_pill_as(cx: &mut PaintCx, r: Rect, on: bool, big: bool) {
     let t = cx.theme.clone();
     cx.canvas
         .fill_round_rect(r, t.round(10), if on { t.bad } else { t.raised });
@@ -994,9 +1114,20 @@ pub fn rec_song_pill(cx: &mut PaintCx, r: Rect, on: bool) {
         5,
         if on { ink } else { t.bad },
     );
+    let px = if big {
+        cx.fit_size(
+            FontId::Bold,
+            TextRole::Label,
+            t.size_small,
+            "Rec song",
+            r.w - 34,
+        )
+    } else {
+        t.size_small
+    };
     cx.text(
         FontId::Bold,
-        t.size_small,
+        px,
         Rect::new(r.x + 28, r.y, r.w - 34, r.h),
         Align::Left,
         ink,
@@ -1165,7 +1296,7 @@ impl ClipGrid {
         let c = ((x - g.x0 + g.gap / 2) / (g.col_w + g.gap)) as usize;
         let row = g.row_at(y)?;
         let (track, slot) = (self.first_track + c, self.first_row + row);
-        (c < GRID_COLS && track < self.tracks.len() && row < g.rows && slot < self.slots)
+        (c < self.cols() && track < self.tracks.len() && row < g.rows && slot < self.slots)
             .then_some((track, slot))
     }
 
@@ -1208,7 +1339,7 @@ impl ClipGrid {
         let n = self.tracks.len();
         if clip && x < g.x0 + EDGE_PX && self.first_track > 0 {
             Some(PAGE_BACK)
-        } else if clip && x > g.body.right() - EDGE_PX && self.first_track + GRID_COLS < n {
+        } else if clip && x > g.body.right() - EDGE_PX && self.first_track + self.cols() < n {
             Some(PAGE_ON)
         } else if y < g.cells_y + EDGE_PX && y >= g.cells_y - 40 && self.first_row > 0 {
             Some(ROWS_BACK)
@@ -1270,7 +1401,9 @@ impl ClipGrid {
                     ),
                 };
                 if let Some(cell) = self.tracks.get(track).and_then(|tr| tr.cells.get(slot)) {
-                    paint_cell(cx, card, cell, self.base(cx, track));
+                    let base = self.base(cx, track);
+                    // A lifted clip: Make's, so today's sizes.
+                    paint_cell(cx, card, cell, base, false);
                 }
                 cx.canvas.stroke_round_rect(card, t.round(8), 2, t.accent);
             }
@@ -1317,14 +1450,15 @@ impl ClipGrid {
                     &format!("{}", row + 1),
                 );
                 let tracks =
-                    self.first_track..(self.first_track + GRID_COLS).min(self.tracks.len());
+                    self.first_track..(self.first_track + self.cols()).min(self.tracks.len());
                 for track in tracks {
                     let Some(c) = self.head_rect(r, track) else {
                         continue;
                     };
                     if let Some(cell) = self.tracks[track].cells.get(row) {
                         let cr = Rect::new(c.x + 8, y0, c.w, g.row_h);
-                        paint_cell(cx, cr, cell, self.base(cx, track));
+                        let base = self.base(cx, track);
+                        paint_cell(cx, cr, cell, base, false);
                     }
                 }
                 cx.canvas
@@ -1335,7 +1469,7 @@ impl ClipGrid {
 
     /// More tracks than fit across: the pager shows.
     pub fn paged(&self) -> bool {
-        self.tracks.len() > GRID_COLS
+        self.tracks.len() > self.cols()
     }
 
     /// Where row `slot`'s scene button is, if it is in view.
@@ -1559,11 +1693,16 @@ impl ClipGrid {
         }
     }
 
+    /// The tracks shown at once ([`grid_cols`]).
+    pub fn cols(&self) -> usize {
+        grid_cols(self.big)
+    }
+
     fn geo(&self, r: Rect) -> Geo {
         // Matches PaintCx::titled_panel with the default theme's padding.
         let body = r.inset(14).take_top(34).1;
         let label_w = if self.big { LABEL_W_PERFORM } else { LABEL_W };
-        let cols = GRID_COLS as i32;
+        let cols = self.cols() as i32;
         let width = |gap: i32| {
             let x0 = body.x + label_w + gap;
             (x0, ((body.right() - x0 - gap * (cols - 1)) / cols).max(1))
@@ -1577,7 +1716,13 @@ impl ClipGrid {
         };
         let cells_y = body.y + self.head_h() + CELL_GAP;
         let avail = body.bottom() - cells_y;
-        let min_h = if self.big { ROW_MIN_H } else { ROW_MIN_H_MAKE };
+        // At Prefs' Large control size Perform's cells and scene buttons
+        // are the Large profile's 104 px at least (layout spec 1a).
+        let min_h = match (self.big, ControlSize::now().large()) {
+            (true, true) => LARGE_CONTROL,
+            (true, false) => ROW_MIN_H,
+            _ => ROW_MIN_H_MAKE,
+        };
         let fit = |avail: i32| ((avail + CELL_GAP) / (min_h + CELL_GAP)).max(1) as usize;
         let height = |avail: i32, n: usize| ((avail - CELL_GAP * (n as i32 - 1)) / n as i32).max(1);
         let slots = self.slots.max(1);
@@ -1668,7 +1813,7 @@ impl ClipGrid {
 
     fn col(&self, track: usize) -> Option<i32> {
         (track >= self.first_track
-            && track < self.first_track + GRID_COLS
+            && track < self.first_track + self.cols()
             && track < self.tracks.len())
         .then(|| (track - self.first_track) as i32)
     }
@@ -1820,6 +1965,18 @@ impl Widget for ClipGrid {
             can_capture: self.can_capture,
             scene_names: self.scene_names.clone(),
         });
+        // Perform's at a bigger Text size (touch A10): the head's words
+        // labels, the scenes' and tracks' names names, a clip's lines
+        // annotations, each as big as fits its space.
+        let big = self.big && t.text_size.bigger();
+        let small_px = title_px(&t, big);
+        let label_px = |cx: &mut PaintCx, word: &str, w: i32| {
+            if big {
+                cx.fit_size(FontId::Bold, TextRole::Label, t.size_small, word, w - 12)
+            } else {
+                t.size_small
+            }
+        };
         // The view chip, then the title, shortened to what comes before
         // " · " where the buttons on its line leave it no room.
         let head = r.inset(14).take_top(26).0;
@@ -1837,7 +1994,7 @@ impl Widget for ClipGrid {
             || self.add_part_rect(r).is_some()
         {
             let x = self.left_end(r);
-            let mut wide = |s: &str| cx.measure(FontId::Bold, t.size_small, &s.to_uppercase());
+            let mut wide = |s: &str| cx.measure(FontId::Bold, small_px, &s.to_uppercase());
             if title_x + wide(title) > x {
                 title = title.split(" · ").next().unwrap_or(title);
             }
@@ -1851,7 +2008,7 @@ impl Widget for ClipGrid {
             .or(back)
             .map_or(self.adds_left(r).x, |b| b.x)
             - 12;
-        view_title_at(cx, r, ArrangeView::Clips, title, title_x, end);
+        view_title_as(cx, r, ArrangeView::Clips, title, title_x, end, big);
         if let Some(chip) = self.bank_chip_rect(r) {
             // The bank chip: A to D, the bank shown filled in the accent,
             // a bank with nothing in it dim.
@@ -1871,7 +2028,8 @@ impl Widget for ClipGrid {
                     t.text_dim
                 };
                 let letter = BANK_LETTERS.get(k).copied().unwrap_or("?");
-                cx.text(FontId::Bold, t.size_small, b, Align::Center, ink, letter);
+                let px = label_px(cx, letter, b.w + 8);
+                cx.text(FontId::Bold, px, b, Align::Center, ink, letter);
             }
         }
         // The legend (or the pager), "+ Track", Edit and Rec song.
@@ -1880,7 +2038,8 @@ impl Widget for ClipGrid {
         let add = self.add_rect(r);
         if let Some(b) = show {
             cx.canvas.fill_round_rect(b, t.round(10), t.raised);
-            cx.text(FontId::Bold, t.size_small, b, Align::Center, t.text, "Show");
+            let px = label_px(cx, "Show", b.w);
+            cx.text(FontId::Bold, px, b, Align::Center, t.text, "Show");
         }
         if let Some(b) = capture {
             cx.canvas.fill_round_rect(b, t.round(10), t.raised);
@@ -1889,32 +2048,20 @@ impl Widget for ClipGrid {
             } else {
                 t.text_faint
             };
-            cx.text(
-                FontId::Bold,
-                t.size_small,
-                b,
-                Align::Center,
-                ink,
-                "Capture scene",
-            );
+            let px = label_px(cx, "Capture scene", b.w);
+            cx.text(FontId::Bold, px, b, Align::Center, ink, "Capture scene");
         }
         if let Some(b) = back {
             cx.canvas
                 .fill_round_rect(b, t.round(10), t.raised.mix(t.good, 0.35));
-            cx.text(
-                FontId::Bold,
-                t.size_small,
-                b,
-                Align::Center,
-                t.text,
-                "Back to song",
-            );
+            let px = label_px(cx, "Back to song", b.w);
+            cx.text(FontId::Bold, px, b, Align::Center, t.text, "Back to song");
         }
         if let Some((back, on)) = self.pager_rects(r) {
             // The pager: the tracks shown, with a step either way, dim at
             // either end.
             let n = self.tracks.len();
-            let last = (self.first_track + GRID_COLS).min(n);
+            let last = (self.first_track + self.cols()).min(n);
             for (b, glyph, live) in [(back, "‹", self.first_track > 0), (on, "›", last < n)] {
                 cx.canvas.fill_round_rect(b, t.round(10), t.raised);
                 let ink = if live { t.text } else { t.text_faint };
@@ -1922,12 +2069,12 @@ impl Widget for ClipGrid {
             }
             let label = Rect::new(back.right(), back.y, on.x - back.right(), back.h);
             let mut words = format!("tracks {}–{last} of {n}", self.first_track + 1);
-            if cx.measure(FontId::Sans, t.size_small, &words) > label.w - 8 {
+            if cx.measure(FontId::Sans, small_px, &words) > label.w - 8 {
                 words = format!("{}–{last} of {n}", self.first_track + 1);
             }
             cx.text(
                 FontId::Sans,
-                t.size_small,
+                small_px,
                 label,
                 Align::Center,
                 t.text_dim,
@@ -1936,19 +2083,19 @@ impl Widget for ClipGrid {
         } else {
             // The legend's parts that fit between the title and the
             // buttons, dropping the first ones when it is too wide.
-            let title_w = cx.measure(FontId::Bold, t.size_small, &title.to_uppercase());
+            let title_w = cx.measure(FontId::Bold, small_px, &title.to_uppercase());
             let end = show
                 .or(capture)
                 .or(back)
                 .map_or(self.adds_left(r).x, |b| b.x);
             let room = end - 12 - (title_x + title_w + 16);
             let mut legend = self.legend.as_str();
-            while !legend.is_empty() && cx.measure(FontId::Sans, t.size_small, legend) > room {
+            while !legend.is_empty() && cx.measure(FontId::Sans, small_px, legend) > room {
                 legend = legend.split_once(" · ").map_or("", |(_, rest)| rest);
             }
             cx.text(
                 FontId::Sans,
-                t.size_small,
+                small_px,
                 Rect::new(head.x, head.y, end - head.x - 12, head.h),
                 Align::Right,
                 t.text_dim,
@@ -1956,9 +2103,10 @@ impl Widget for ClipGrid {
             );
         }
         cx.canvas.fill_round_rect(add, t.round(10), t.raised);
+        let px = label_px(cx, "+ Track", add.w);
         cx.text(
             FontId::Bold,
-            t.size_small,
+            px,
             add,
             Align::Center,
             if self.can_add { t.text } else { t.text_faint },
@@ -1974,25 +2122,13 @@ impl Widget for ClipGrid {
                 }
                 PartButton::Faint => t.text_faint,
             };
-            cx.text(
-                FontId::Bold,
-                t.size_small,
-                part,
-                Align::Center,
-                ink,
-                "Add a part",
-            );
+            let px = label_px(cx, "Add a part", part.w);
+            cx.text(FontId::Bold, px, part, Align::Center, ink, "Add a part");
         }
-        rec_song_pill(cx, rec, self.song_rec);
+        rec_song_pill_as(cx, rec, self.song_rec, big);
         cx.canvas.fill_round_rect(edit, t.round(10), t.raised);
-        cx.text(
-            FontId::Bold,
-            t.size_small,
-            edit,
-            Align::Center,
-            t.text,
-            "Edit ›",
-        );
+        let px = label_px(cx, "Edit ›", edit.w);
+        cx.text(FontId::Bold, px, edit, Align::Center, t.text, "Edit ›");
         let g = self.geo(r);
         if self.tracks.is_empty() {
             let line = Rect::new(g.body.x, g.body.y, g.body.w, 30);
@@ -2033,14 +2169,12 @@ impl Widget for ClipGrid {
                 } else {
                     t.readable(t.accent, fill)
                 };
-                cx.text(
-                    FontId::Bold,
-                    t.size_small,
-                    Rect::new(b.x + 5, b.y + 2, 16, 18),
-                    Align::Left,
-                    ink,
-                    letter,
-                );
+                let corner = if big {
+                    Rect::new(b.x + 5, b.y + 2, 18, 20)
+                } else {
+                    Rect::new(b.x + 5, b.y + 2, 16, 18)
+                };
+                cx.text(FontId::Bold, small_px, corner, Align::Left, ink, letter);
                 if row > 0 {
                     let y = b.y - CELL_GAP / 2 - 1;
                     cx.canvas.fill_rect(
@@ -2054,12 +2188,17 @@ impl Widget for ClipGrid {
                 // scene's name under them.
                 let top = b.y + (b.h / 2 - 22).max(4);
                 let number = format!("{}", slot + 1);
-                let nw = cx.measure(FontId::Bold, t.size_title, &number);
+                let number_px = if big {
+                    t.sized(TextRole::Title, t.size_title)
+                } else {
+                    t.size_title
+                };
+                let nw = cx.measure(FontId::Bold, number_px, &number);
                 let x = b.x + (b.w - (14 + 8 + nw)) / 2;
                 play_symbol(cx.canvas, Rect::new(x, top + 6, 14, 18), ink);
                 cx.text(
                     FontId::Bold,
-                    t.size_title,
+                    number_px,
                     Rect::new(x + 22, top, nw + 4, 30),
                     Align::Left,
                     ink,
@@ -2069,14 +2208,14 @@ impl Widget for ClipGrid {
                     Some(n) if !n.is_empty() => n.to_string(),
                     _ => format!("Scene {}", slot + 1),
                 };
-                cx.text(
-                    FontId::Sans,
-                    t.size_small,
-                    Rect::new(b.x + 6, top + 32, b.w - 12, 20),
-                    Align::Center,
-                    ink,
-                    &name,
-                );
+                let (name_px, line) = if big {
+                    let px =
+                        cx.fit_size(FontId::Sans, TextRole::Name, t.size_small, &name, b.w - 12);
+                    (px, Rect::new(b.x + 6, top + 30, b.w - 12, 24))
+                } else {
+                    (t.size_small, Rect::new(b.x + 6, top + 32, b.w - 12, 20))
+                };
+                cx.text(FontId::Sans, name_px, line, Align::Center, ink, &name);
                 continue;
             }
             let mx = b.x + b.w / 2;
@@ -2108,7 +2247,11 @@ impl Widget for ClipGrid {
             let head_fill = base.mix(t.surface, 0.72);
             cx.canvas.fill_round_rect(head, t.round(8), head_fill);
             let two = !track.sound.is_empty();
-            let mut name = if two {
+            // The second line's top: lower for a bigger name.
+            let second = if big { 25 } else { 22 };
+            let mut name = if two && big {
+                Rect::new(head.x + 10, head.y + 2, head.w - 20, 24)
+            } else if two {
                 Rect::new(head.x + 10, head.y + 3, head.w - 20, 20)
             } else {
                 head.inset_xy(10, 0)
@@ -2130,17 +2273,23 @@ impl Widget for ClipGrid {
             // the right of the sound line (of the name line when there is
             // none, or while a mute waits there), muted or not.
             let mut sound_w = head.w - 16;
+            let line_px = if big {
+                t.sized(TextRole::Annotation, SIZE_FLOOR)
+            } else {
+                SIZE_FLOOR
+            };
             if track.song != SongMark::None {
-                let px = SIZE_FLOOR;
+                let px = line_px;
                 let w = cx.measure(FontId::Bold, px, SONG_TAG) + 8;
                 let on_sound = two && track.waiting.is_none();
                 let line = if on_sound {
-                    Rect::new(head.x + 10, head.y + 22, sound_w, 18)
+                    Rect::new(head.x + 10, head.y + second, sound_w, 18)
                 } else {
                     name
                 };
                 if line.w > w + 24 {
-                    let tag = Rect::new(line.right() - w, line.y + line.h / 2 - 7, w, 14);
+                    let th = px as i32;
+                    let tag = Rect::new(line.right() - w, line.y + line.h / 2 - th / 2, w, th);
                     let green = if track.mute {
                         t.good.mix(head_fill, 0.45)
                     } else {
@@ -2167,16 +2316,16 @@ impl Widget for ClipGrid {
                 hatch(cx, head, t.warn.mix(t.surface, 0.55));
                 cx.canvas.stroke_round_rect(head, t.round(8), 1, t.warn);
                 let line = if two {
-                    Rect::new(head.x + 10, head.y + 22, head.w - 14, 18)
+                    Rect::new(head.x + 10, head.y + second, head.w - 14, 18)
                 } else {
                     Rect::new(head.x + 10, head.y + head.h - 16, head.w - 14, 14)
                 };
-                let px = SIZE_FLOOR;
+                let px = line_px;
                 let w = waiting_fit(w, |s| cx.measure(FontId::Bold, px, s) <= line.w);
                 let ink = t.readable(t.warn, head_fill);
                 cx.text(FontId::Bold, px, line, Align::Left, ink, &w);
             } else if two {
-                let mut sound = Rect::new(head.x + 10, head.y + 22, sound_w, 18);
+                let mut sound = Rect::new(head.x + 10, head.y + second, sound_w, 18);
                 let dim = t.readable(
                     if track.mute { t.text_faint } else { t.text_dim },
                     head_fill,
@@ -2191,28 +2340,25 @@ impl Widget for ClipGrid {
                     }
                     sound = sound.take_left(12).1;
                 }
-                cx.text(
-                    FontId::Sans,
-                    SIZE_FLOOR,
-                    sound,
-                    Align::Left,
-                    dim,
-                    &track.sound,
-                );
+                cx.text(FontId::Sans, line_px, sound, Align::Left, dim, &track.sound);
             }
             let ink = if track.mute {
                 t.readable(t.text_faint, head_fill)
             } else {
                 t.readable(base.mix(t.text, 0.25), head_fill)
             };
-            cx.text(
-                FontId::Bold,
-                t.size_small,
-                name,
-                Align::Left,
-                ink,
-                &track.name,
-            );
+            let name_px = if big {
+                cx.fit_size(
+                    FontId::Bold,
+                    TextRole::Name,
+                    t.size_small,
+                    &track.name,
+                    name.w,
+                )
+            } else {
+                t.size_small
+            };
+            cx.text(FontId::Bold, name_px, name, Align::Left, ink, &track.name);
             for (slot, cell) in track.cells.iter().enumerate() {
                 let Some(cr) = self.cell_rect(r, ti, slot) else {
                     continue;
@@ -2224,7 +2370,7 @@ impl Widget for ClipGrid {
                     dashed_rect(cx, cr, t.role(Role::ControlEdge));
                     continue;
                 }
-                paint_cell(cx, cr, cell, base);
+                paint_cell(cx, cr, cell, base, big);
             }
         }
         // The row's chords and the picked row's outline, but not while a
@@ -2346,7 +2492,7 @@ impl Widget for ClipGrid {
             }
         }
         if let Some((back, on)) = self.pager_rects(r) {
-            let last = self.first_track + GRID_COLS >= self.tracks.len();
+            let last = self.first_track + self.cols() >= self.tracks.len();
             out.push(
                 Target::tap("pager", 0, "Tracks before", back).disabled_if(self.first_track == 0),
             );
@@ -2394,7 +2540,7 @@ impl Widget for ClipGrid {
                 out.push(launch(t).object(format!("row {}", slot + 1)));
             }
         }
-        let tracks = self.first_track..(self.first_track + GRID_COLS).min(self.tracks.len());
+        let tracks = self.first_track..(self.first_track + self.cols()).min(self.tracks.len());
         for track in tracks {
             let name = &self.tracks[track].name;
             if let Some(h) = self.head_rect(r, track) {
@@ -2485,7 +2631,7 @@ impl Widget for ClipGrid {
             match phase {
                 Touch::Move => {
                     let (dx, dy) = (x - from.0, y - from.1);
-                    if dx * dx + dy * dy >= LIFT_PX * LIFT_PX {
+                    if dx * dx + dy * dy >= lift_px() * lift_px() {
                         self.empty.remove(i);
                     }
                     return None;
@@ -2512,7 +2658,7 @@ impl Widget for ClipGrid {
                 Touch::Move => {
                     g.at = (x, y);
                     let (dx, dy) = (x - g.from.0, y - g.from.1);
-                    g.lifted |= !self.big && dx * dx + dy * dy >= LIFT_PX * LIFT_PX;
+                    g.lifted |= !self.big && dx * dx + dy * dy >= lift_px() * lift_px();
                     let mut page = None;
                     let edge = g.lifted.then(|| self.edge_at(r, g.held, x, y)).flatten();
                     g.edge = match (edge, g.edge) {
@@ -2673,7 +2819,7 @@ impl Widget for ClipGrid {
                 return None;
             }
         }
-        let tracks = self.first_track..(self.first_track + GRID_COLS).min(self.tracks.len());
+        let tracks = self.first_track..(self.first_track + self.cols()).min(self.tracks.len());
         for track in tracks {
             if self.sound_rect(r, track).is_some_and(|s| s.contains(x, y)) {
                 return Some(EventKind::Tab(SOUND_TAP + track));
@@ -2746,6 +2892,8 @@ pub struct MorphBar {
     pub reload_waiting: bool,
     /// Each finger on the crossfader.
     pub sliding: Sliding,
+    /// Perform's: at a bigger Text size its words grow (touch A10).
+    pub big: bool,
 }
 
 /// Each finger on a slider: where it landed (x or y) and the slider's
@@ -2787,6 +2935,7 @@ impl Default for MorphBar {
             reload: false,
             reload_waiting: false,
             sliding: Sliding::default(),
+            big: false,
         }
     }
 }
@@ -2830,6 +2979,16 @@ impl Widget for MorphBar {
         cx.canvas
             .fill_round_rect(r.inset_xy(4, 2), t.round(12), t.surface);
         let (a, fader, b, buttons) = MorphBar::parts(r);
+        // Perform's at a bigger Text size (touch A10): its buttons'
+        // words labels and the crossfader's an annotation, as big as fit.
+        let big = self.big && t.text_size.bigger();
+        let label_px = |cx: &mut PaintCx, word: &str, w: i32| {
+            if big {
+                cx.fit_size(FontId::Bold, TextRole::Label, t.size_small, word, w - 12)
+            } else {
+                t.size_small
+            }
+        };
         for (chip, side, row, near) in [
             (a, "A", self.a, self.pos < 0.5),
             (b, "B", self.b, self.pos >= 0.5),
@@ -2838,14 +2997,9 @@ impl Widget for MorphBar {
             if self.on && near {
                 cx.canvas.stroke_round_rect(chip, t.round(10), 2, t.accent);
             }
-            cx.text(
-                FontId::Bold,
-                t.size_small,
-                chip,
-                Align::Center,
-                t.text,
-                &format!("‹  {side} {}  ›", row + 1),
-            );
+            let word = format!("‹  {side} {}  ›", row + 1);
+            let px = label_px(cx, &word, chip.w);
+            cx.text(FontId::Bold, px, chip, Align::Center, t.text, &word);
         }
         // The crossfader: a track, the part from A filled while on, a knob.
         let my = fader.y + fader.h / 2;
@@ -2867,10 +3021,15 @@ impl Widget for MorphBar {
         } else {
             "Morph".to_string()
         };
+        let (px, h) = if big {
+            (t.sized(TextRole::Annotation, SIZE_FLOOR), 18)
+        } else {
+            (SIZE_FLOOR, 16)
+        };
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
-            Rect::new(fader.x, fader.y - 2, fader.w, 16),
+            px,
+            Rect::new(fader.x, fader.y - 2, fader.w, h),
             Align::Center,
             t.text_dim,
             &label,
@@ -2899,7 +3058,8 @@ impl Widget for MorphBar {
             } else {
                 t.text_faint
             };
-            cx.text(FontId::Bold, t.size_small, *br, Align::Center, ink, &word);
+            let px = label_px(cx, &word, br.w);
+            cx.text(FontId::Bold, px, *br, Align::Center, ink, &word);
         }
     }
 
@@ -2990,9 +3150,10 @@ fn dashed_rect(cx: &mut PaintCx, r: Rect, color: Color) {
 
 /// A cell, with its mark (composing tools S2.6): a part being tried is
 /// dashed in the track's colour, a clip off its row's chords in the
-/// warning colour.
-fn paint_cell(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
-    paint_cell_body(cx, cr, cell, base);
+/// warning colour. `big`: Perform's at a bigger Text size (touch A10), its
+/// name a name and its lines annotations, each as big as fits.
+fn paint_cell(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color, big: bool) {
+    paint_cell_body(cx, cr, cell, base, big);
     let t = cx.theme.clone();
     match cell.mark {
         CellMark::None => {}
@@ -3013,8 +3174,24 @@ fn mark_inks(t: &mpfree_ui::Theme, cell: &GridCell, base: Color, fill: Color) ->
     }
 }
 
-fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
+fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color, big: bool) {
     let t = cx.theme.clone();
+    // The name's row and each line's, and their sizes.
+    let (name_h, line_h) = if big { (24, 19) } else { (20, 20) };
+    let name_px = |cx: &mut PaintCx, s: &str, w: i32| {
+        if big {
+            cx.fit_size(FontId::Bold, TextRole::Name, t.size_small + 1.0, s, w)
+        } else {
+            t.size_small + 1.0
+        }
+    };
+    let line_px = |cx: &mut PaintCx, face: FontId, s: &str, w: i32| {
+        if big {
+            cx.fit_size(face, TextRole::Annotation, SIZE_FLOOR, s, w)
+        } else {
+            SIZE_FLOOR
+        }
+    };
     if cell.state == CellState::Empty && cell.mark != CellMark::Try {
         // Its edge stands out 3:1 from the panel (touch A9, control edges).
         cx.canvas
@@ -3051,21 +3228,26 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
         cx.canvas
             .fill_round_rect(Rect::new(cr.x, cr.y + 6, 4, cr.h - 12), 2, t.bad);
         let inner = cr.inset_xy(10, 8);
-        let (name, rest) = inner.take_top(20);
+        let (name, rest) = inner.take_top(name_h);
         cx.canvas
             .fill_round_rect(Rect::new(name.x, name.y + name.h / 2 - 4, 8, 8), 4, t.bad);
         let name = name.take_left(13).1;
+        let px = name_px(cx, &cell.name, name.w);
         cx.text(
             FontId::Bold,
-            t.size_small + 1.0,
+            px,
             name,
             Align::Left,
             t.readable(t.bad, fill),
             &cell.name,
         );
-        let (detail, rest) = rest.take_top(20);
-        for (r, line) in [(detail, &cell.detail), (rest.take_top(20).0, &cell.foot)] {
-            cx.text(FontId::Sans, SIZE_FLOOR, r, Align::Left, t.text, line);
+        let (detail, rest) = rest.take_top(line_h);
+        for (r, line) in [
+            (detail, &cell.detail),
+            (rest.take_top(line_h).0, &cell.foot),
+        ] {
+            let px = line_px(cx, FontId::Sans, line, r.w);
+            cx.text(FontId::Sans, px, r, Align::Left, t.text, line);
         }
         return;
     }
@@ -3077,17 +3259,11 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
     }
     let (name_ink, marked_ink) = mark_inks(&t, cell, base, fill);
     let inner = cr.inset_xy(10, 8);
-    let (name, rest) = inner.take_top(20);
+    let (name, rest) = inner.take_top(name_h);
     let name = loop_marks(cx, name, cell, base);
-    cx.text(
-        FontId::Bold,
-        t.size_small + 1.0,
-        name,
-        Align::Left,
-        name_ink,
-        &cell.name,
-    );
-    let (detail, _) = rest.take_top(20);
+    let px = name_px(cx, &cell.name, name.w);
+    cx.text(FontId::Bold, px, name, Align::Left, name_ink, &cell.name);
+    let (detail, _) = rest.take_top(line_h);
     let detail_ink = match cell.state {
         _ if cell.mark != CellMark::None => marked_ink,
         CellState::Recording => t.readable(t.bad.mix(t.text, 0.2), fill),
@@ -3099,11 +3275,12 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
     // cell on an audio track has its ring, stopped or not.
     let ringed = (rolling && cell.wave.is_none()) || cell.looped;
     let ring_room = if ringed { RING + 4 } else { 0 };
+    let foot_h = if big { line_h } else { 18 };
     let foot = Rect::new(
         inner.x,
-        inner.bottom() - 18,
+        inner.bottom() - foot_h,
         (inner.w - ring_room).max(0),
-        18,
+        foot_h,
     );
     let foot_ink = match cell.state {
         _ if cell.alert == CellAlert::Bad => t.readable(t.bad, fill),
@@ -3128,7 +3305,8 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
             } else {
                 &cell.foot
             };
-            cx.text(foot_face, SIZE_FLOOR, foot, Align::Left, foot_ink, line);
+            let px = line_px(cx, foot_face, line, foot.w);
+            cx.text(foot_face, px, foot, Align::Left, foot_ink, line);
         }
     } else if let Some(wave) = &cell.wave {
         // A loop or an audio clip: its wave in the detail's place, and at
@@ -3142,26 +3320,22 @@ fn paint_cell_body(cx: &mut PaintCx, cr: Rect, cell: &GridCell, base: Color) {
             (&cell.foot, foot_ink, foot_face)
         };
         if foot.y >= detail.bottom() - 2 {
-            cx.text(face, SIZE_FLOOR, foot, Align::Left, ink, line);
+            let px = line_px(cx, face, line, foot.w);
+            cx.text(face, px, foot, Align::Left, ink, line);
         }
     } else {
+        let px = line_px(cx, FontId::Sans, &cell.detail, detail.w);
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
+            px,
             detail,
             Align::Left,
             detail_ink,
             &cell.detail,
         );
         if foot.y >= detail.bottom() - 2 {
-            cx.text(
-                FontId::Sans,
-                SIZE_FLOOR,
-                foot,
-                Align::Left,
-                foot_ink,
-                &cell.foot,
-            );
+            let px = line_px(cx, FontId::Sans, &cell.foot, foot.w);
+            cx.text(FontId::Sans, px, foot, Align::Left, foot_ink, &cell.foot);
         }
     }
     if ringed && inner.h >= RING + 20 {
@@ -3724,7 +3898,13 @@ mod tests {
                             theme: &theme,
                             fonts: &mut fonts,
                         };
-                        paint_cell(&mut cx, Rect::new(10, 10, 160, h), &cell, theme.track[0]);
+                        paint_cell(
+                            &mut cx,
+                            Rect::new(10, 10, 160, h),
+                            &cell,
+                            theme.track[0],
+                            false,
+                        );
                         canvas.to_rgb()
                     })
                     .collect();
@@ -4718,6 +4898,56 @@ mod tests {
             Some(EventKind::Toggle(2))
         );
         let _ = mid;
+    }
+
+    /// Touch A10: at Prefs' Large control size Perform's grid shows six
+    /// tracks a page, its cells and scene buttons 104 px tall at least
+    /// (fewer rows), and the pager steps six at a time; Make's grid
+    /// keeps eight.
+    #[test]
+    fn at_large_controls_perform_shows_six_tracks_and_taller_rows() {
+        use mpfree_ui::ControlSize;
+        let folded = Rect::new(12, 140, 1056, 534);
+        let mid = |c: Rect| (c.x + c.w / 2, c.y + c.h / 2);
+        let mut g = grid(8);
+        g.big = true;
+        let standard = g.cell_rect(folded, 0, 0).unwrap();
+        ControlSize::set(ControlSize::Large);
+        assert_eq!(g.cols(), LARGE_COLS);
+        assert!(g.paged(), "eight tracks, six shown");
+        assert!(g.cell_rect(folded, LARGE_COLS - 1, 0).is_some());
+        assert!(g.cell_rect(folded, LARGE_COLS, 0).is_none());
+        let a = g.cell_rect(folded, 0, 0).unwrap();
+        assert!(a.h >= LARGE_CONTROL && a.w > standard.w, "{a:?}");
+        let s = g.scene_rect(folded, 0).unwrap();
+        assert!(s.h >= LARGE_CONTROL, "{s:?}");
+        let rows = g.visible_rows(folded);
+        assert!((1..5).contains(&rows), "{rows}");
+        // The last track shown's clip launches on the press; the head
+        // lines up.
+        let last = mid(g.cell_rect(folded, LARGE_COLS - 1, 0).unwrap());
+        assert_eq!(
+            g.touch(1, Touch::Down, last.0, last.1, folded),
+            Some(EventKind::Select((LARGE_COLS - 1) * 16))
+        );
+        g.touch(1, Touch::Up, last.0, last.1, folded);
+        assert_eq!(
+            g.head_rect(folded, 1).unwrap().x,
+            g.cell_rect(folded, 1, 0).unwrap().x
+        );
+        // The next page: tracks 7 and 8.
+        g.first_track = LARGE_COLS;
+        assert!(g.cell_rect(folded, 7, 0).is_some());
+        assert!(g.cell_rect(folded, 5, 0).is_none());
+        // Make keeps eight across.
+        g.big = false;
+        g.first_track = 0;
+        assert_eq!(g.cols(), GRID_COLS);
+        assert!(!g.paged());
+        ControlSize::set(ControlSize::Standard);
+        g.big = true;
+        assert_eq!(g.cols(), GRID_COLS);
+        assert_eq!(g.cell_rect(folded, 0, 0), Some(standard));
     }
 
     /// Jay, 14 Nov: drag and drop on the Clips grid. A clip lifts once

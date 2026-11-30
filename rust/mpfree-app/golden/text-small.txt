@@ -54,14 +54,10 @@ pads-perform-clips 56
 pads-perform-knobs 68
 pads-perform-scenes 66
 pads-types 56
-prefs 7
 prefs-appearance 1
-prefs-curve 7
 prefs-customise 17
 prefs-customise-colour 17
-prefs-lights 10
-prefs-projects 2
-prefs-sound 4
+prefs-sound 2
 sample 31
 sample-auto 14
 sample-chop 63

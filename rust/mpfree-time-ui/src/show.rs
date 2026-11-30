@@ -74,8 +74,12 @@ const CARD_NAME_PX: f32 = 28.0;
 const WORD_PX: f32 = 24.0;
 const NOTES_PX: f32 = 20.0;
 const NOTES_LINE: i32 = 29;
-/// How far a finger moves before it scrolls the set instead of arming.
-const DRAG_PX: i32 = 12;
+/// How far a finger moves before it scrolls the set instead of arming:
+/// the tap's threshold (12 px unless Prefs' "A drag starts after" raised
+/// it).
+fn drag_px() -> i32 {
+    mpfree_ui::Thresholds::now().tap
+}
 
 /// What a song in the set column is now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1572,7 +1576,7 @@ impl Widget for ShowView {
                 let visible = self.visible(r);
                 let n = self.songs.len();
                 let g = self.grab.as_mut().filter(|g| g.finger == finger)?;
-                if !g.dragging && (y - g.y).abs() < DRAG_PX {
+                if !g.dragging && (y - g.y).abs() < drag_px() {
                     return None;
                 }
                 g.dragging = true;

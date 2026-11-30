@@ -21,6 +21,12 @@ pub enum PrefsTab {
     Customise,
     /// Appearance: Screen and lights, the pads' lights and the hint line.
     Lights,
+    /// Touch and text: the profile (contrast, how far a drag starts),
+    /// kept on this MPC (touch A10, `access.rs`).
+    Access,
+    /// Touch and text: the presets, each setting the profile's five
+    /// settings at once.
+    Presets,
     Projects,
     System,
 }
@@ -233,6 +239,36 @@ const CUSTOMISE: &[CardPlan] = &[
     ),
 ];
 
+const ACCESS: &[CardPlan] = &[
+    card(
+        "Text and contrast",
+        "for stage light and tired eyes",
+        Hue::Cyan,
+        0,
+        &[Item::TextSize, Item::Contrast],
+    ),
+    card(
+        "Touch",
+        "for a finger that shakes",
+        Hue::Pink,
+        1,
+        &[Item::ControlSize, Item::DragAfter, Item::Holds],
+    ),
+];
+
+/// Touch and text's Presets: one card across the page, a tile for each
+/// preset saying what it sets.
+const PRESETS: &[CardPlan] = &[CardPlan {
+    fill: true,
+    ..card(
+        "Presets",
+        "each sets the five settings at once; change any of them after",
+        Hue::Lime,
+        2,
+        &[Item::Preset],
+    )
+}];
+
 const PROJECTS: &[CardPlan] = &[
     CardPlan {
         fill: true,
@@ -342,6 +378,14 @@ const LIGHTS_ROWS: &[Item] = &[
     Item::Hints,
     Item::PadsShow,
 ];
+const PRESETS_ROWS: &[Item] = &[Item::Preset];
+const ACCESS_ROWS: &[Item] = &[
+    Item::TextSize,
+    Item::Contrast,
+    Item::ControlSize,
+    Item::DragAfter,
+    Item::Holds,
+];
 const PROJECTS_ROWS: &[Item] = &[
     Item::Export,
     Item::ExportFile,
@@ -369,32 +413,40 @@ const LATENCY_KNOB_FRAMES: f32 = 2048.0;
 
 impl PrefsTab {
     /// Every tab in SHIFT + the wheel's order, Appearance's views
-    /// (Themes, Customise, Screen and lights) where Appearance sits.
-    pub const ALL: [PrefsTab; 7] = [
+    /// (Themes, Customise, Screen and lights) where Appearance sits, and
+    /// Touch and text's (Settings, Presets) where it sits.
+    pub const ALL: [PrefsTab; 9] = [
         PrefsTab::Playing,
         PrefsTab::Sound,
         PrefsTab::Themes,
         PrefsTab::Customise,
         PrefsTab::Lights,
+        PrefsTab::Access,
+        PrefsTab::Presets,
         PrefsTab::Projects,
         PrefsTab::System,
     ];
 
     /// The sidebar's tabs, each with its drawing's number.
-    const SIDEBAR: [PrefsTab; 5] = [
+    const SIDEBAR: [PrefsTab; 6] = [
         PrefsTab::Playing,
         PrefsTab::Sound,
         PrefsTab::Themes,
+        PrefsTab::Access,
         PrefsTab::Projects,
         PrefsTab::System,
     ];
 
     /// Whether the sidebar has a Reset button on it (Playing, Sound,
-    /// Projects: the tabs of plain settings).
+    /// Touch and text, Projects: the tabs of plain settings).
     pub fn resets(self) -> bool {
         matches!(
             self,
-            PrefsTab::Playing | PrefsTab::Sound | PrefsTab::Projects
+            PrefsTab::Playing
+                | PrefsTab::Sound
+                | PrefsTab::Access
+                | PrefsTab::Presets
+                | PrefsTab::Projects
         )
     }
 
@@ -404,18 +456,34 @@ impl PrefsTab {
             PrefsTab::Playing => "Playing",
             PrefsTab::Sound => "Sound",
             PrefsTab::Themes | PrefsTab::Customise | PrefsTab::Lights => "Appearance",
+            PrefsTab::Access | PrefsTab::Presets => "Touch and text",
             PrefsTab::Projects => "Projects",
             PrefsTab::System => "System",
         }
     }
 
-    /// One of Appearance's views: its name under Appearance.
+    /// One of Appearance's or Touch and text's views: its name under
+    /// its tab.
     pub fn view_name(self) -> Option<&'static str> {
         match self {
             PrefsTab::Themes => Some("Themes"),
             PrefsTab::Customise => Some("Customise"),
             PrefsTab::Lights => Some("Screen and lights"),
+            PrefsTab::Access => Some("Settings"),
+            PrefsTab::Presets => Some("Presets"),
             _ => None,
+        }
+    }
+
+    /// The views under its sidebar tab, while one of them is open
+    /// (Appearance's three, Touch and text's two); none for the others.
+    fn views(self) -> &'static [PrefsTab] {
+        match self {
+            PrefsTab::Themes | PrefsTab::Customise | PrefsTab::Lights => {
+                &[PrefsTab::Themes, PrefsTab::Customise, PrefsTab::Lights]
+            }
+            PrefsTab::Access | PrefsTab::Presets => &[PrefsTab::Access, PrefsTab::Presets],
+            _ => &[],
         }
     }
 
@@ -425,6 +493,7 @@ impl PrefsTab {
             PrefsTab::Playing => "Pads, latch, controls",
             PrefsTab::Sound => "Buffer, memory, input",
             PrefsTab::Themes | PrefsTab::Customise | PrefsTab::Lights => "Themes and lights",
+            PrefsTab::Access | PrefsTab::Presets => "Text, contrast, touch",
             PrefsTab::Projects => "Start, export, sets",
             PrefsTab::System => "Info, setup, checks",
         }
@@ -437,6 +506,8 @@ impl PrefsTab {
             PrefsTab::Themes => THEMES,
             PrefsTab::Customise => CUSTOMISE,
             PrefsTab::Lights => LIGHTS,
+            PrefsTab::Access => ACCESS,
+            PrefsTab::Presets => PRESETS,
             PrefsTab::Projects => PROJECTS,
             PrefsTab::System => SYSTEM,
         }
@@ -450,6 +521,8 @@ impl PrefsTab {
             PrefsTab::Themes => THEMES_ROWS,
             PrefsTab::Customise => CUSTOMISE_ROWS,
             PrefsTab::Lights => LIGHTS_ROWS,
+            PrefsTab::Access => ACCESS_ROWS,
+            PrefsTab::Presets => PRESETS_ROWS,
             PrefsTab::Projects => PROJECTS_ROWS,
             PrefsTab::System => SYSTEM_ROWS,
         }
@@ -463,11 +536,6 @@ impl PrefsTab {
     /// Its number, as taps on the sidebar give it.
     pub fn index(self) -> usize {
         PrefsTab::ALL.iter().position(|&t| t == self).unwrap_or(0)
-    }
-
-    /// One of Appearance's views.
-    fn appearance(self) -> bool {
-        self.view_name().is_some()
     }
 }
 
@@ -578,6 +646,20 @@ impl App {
         }
         if let Item::Theme(ti) = item {
             return self.custom_choose(ti, k);
+        }
+        // A preset sets its five at once (none may be lit, so no steps
+        // from the one lit).
+        if item == Item::Preset {
+            use crate::access::Preset;
+            let Some(&p) = Preset::ALL.get(k) else {
+                return vec![self.menu_view()];
+            };
+            if Preset::of(&self.settings) == Some(p) {
+                return vec![self.menu_view()];
+            }
+            self.save_dirty = true;
+            p.apply(&mut self.settings);
+            return vec![Effect::Settings(self.settings.clone()), self.menu_view()];
         }
         let Some((_, at)) = self.prefs_choices(item) else {
             return vec![self.menu_view()];
@@ -871,6 +953,73 @@ impl App {
                     .position(|&h| h == s.hints)
                     .unwrap_or(0),
             ),
+            Item::TextSize => (
+                crate::access::TEXT_SIZES
+                    .iter()
+                    .map(|&z| {
+                        let line = crate::access::size_line(z);
+                        (crate::access::size_name(z).to_string(), line.to_string())
+                    })
+                    .collect(),
+                crate::access::TEXT_SIZES
+                    .iter()
+                    .position(|&z| z == s.text_size)
+                    .unwrap_or(0),
+            ),
+            Item::Preset => {
+                use crate::access::Preset;
+                (
+                    Preset::ALL
+                        .iter()
+                        .map(|p| (p.name().to_string(), p.what()))
+                        .collect(),
+                    // Your own settings: none lit.
+                    Preset::of(s).map_or(Preset::ALL.len(), |p| p as usize),
+                )
+            }
+            Item::ControlSize => (
+                crate::access::CONTROL_SIZES
+                    .iter()
+                    .map(|&c| {
+                        let line = crate::access::controls_line(c);
+                        (
+                            crate::access::controls_name(c).to_string(),
+                            line.to_string(),
+                        )
+                    })
+                    .collect(),
+                crate::access::CONTROL_SIZES
+                    .iter()
+                    .position(|&c| c == s.control_size)
+                    .unwrap_or(0),
+            ),
+            Item::Contrast => (
+                crate::access::Contrast::ALL
+                    .iter()
+                    .map(|c| (c.name().to_string(), c.line().to_string()))
+                    .collect(),
+                crate::access::Contrast::ALL
+                    .iter()
+                    .position(|&c| c == s.contrast)
+                    .unwrap_or(0),
+            ),
+            Item::Holds => (
+                crate::access::Holds::ALL
+                    .iter()
+                    .map(|h| (h.name().to_string(), h.line().to_string()))
+                    .collect(),
+                usize::from(s.holds == crate::access::Holds::TapTwice),
+            ),
+            Item::DragAfter => (
+                crate::access::DragAfter::ALL
+                    .iter()
+                    .map(|d| (d.name(), d.line().to_string()))
+                    .collect(),
+                crate::access::DragAfter::ALL
+                    .iter()
+                    .position(|&d| d == s.drag_after)
+                    .unwrap_or(0),
+            ),
             Item::QuickAdvance => (
                 options(&[
                     (
@@ -1087,6 +1236,20 @@ impl App {
             Item::HeldPad => choice("While you hold a pad down"),
             Item::EmptyPads => choice("Pads with no sound on them"),
             Item::Hints => choice("What the line along the foot of the page says"),
+            Item::Preset => tiles(),
+            Item::TextSize => choice("Play, Perform, the number pad and the browser; more to come"),
+            Item::ControlSize => choice("Perform's mixer and clips: six a page, bigger buttons"),
+            Item::Contrast => RowView {
+                picture: Some(Picture::Contrast(
+                    s.contrast == crate::access::Contrast::High,
+                )),
+                ..choice("Every word at 7:1 and strong edges, in any theme")
+            },
+            Item::DragAfter => RowView {
+                picture: Some(Picture::Drag(s.drag_after.px())),
+                ..choice("How far a finger moves before a tap is a drag")
+            },
+            Item::Holds => choice("Delete, Clear, Erase, Remove and a new clip, in Perform"),
             Item::PadsShow => RowView {
                 picture: Some(Picture::Pads(
                     crate::pad_look::example(crate::akai::kit_colour(0), &self.pad_look()).to_vec(),
@@ -1217,20 +1380,21 @@ impl App {
                 })
                 .collect()
         };
-        // The sidebar: the five tabs, Appearance's views under it while
-        // one of them is open.
+        // The sidebar: the six tabs, Appearance's or Touch and text's
+        // views under it while one of them is open.
         let mut tabs = Vec::new();
         for (icon, t) in PrefsTab::SIDEBAR.into_iter().enumerate() {
+            let open = t.views().contains(&tab);
             tabs.push(SideTab {
                 name: t.name().to_string(),
                 line: t.line().to_string(),
                 sub: false,
                 tab: t.index(),
-                lit: t == tab || (t.appearance() && tab.appearance()),
+                lit: t == tab || open,
                 icon,
             });
-            if t.appearance() && tab.appearance() {
-                for v in [PrefsTab::Themes, PrefsTab::Customise, PrefsTab::Lights] {
+            if open {
+                for &v in t.views() {
                     tabs.push(SideTab {
                         name: v.view_name().unwrap_or_default().to_string(),
                         sub: true,
@@ -1348,6 +1512,14 @@ impl App {
                 fx.push(Effect::Looper(LoopAction::Command(
                     LoopCommand::SetLatency(s.loop_latency_now()),
                 )));
+            }
+            PrefsTab::Access | PrefsTab::Presets => {
+                let s = &mut self.settings;
+                s.text_size = d.text_size;
+                s.control_size = d.control_size;
+                s.contrast = d.contrast;
+                s.drag_after = d.drag_after;
+                s.holds = d.holds;
             }
             PrefsTab::Projects => {
                 let s = &mut self.settings;
@@ -1592,6 +1764,151 @@ mod tests {
         app.prefs_reset();
         app.prefs_reset();
         assert_eq!(app.settings.stems_by, StemsBy::Channel);
+    }
+
+    #[test]
+    fn touch_and_text_sets_its_sizes_contrast_the_drag_start_and_holds_and_keeps_them() {
+        // Touch A10: the profile's tab, kept on this MPC.
+        let mut app = App::new(44_100, false);
+        app.open_tab(View::Prefs);
+        let size = app.prefs_go_to(Item::TextSize).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Access);
+        let fx = app.choose(size, 1);
+        assert!(
+            fx.iter().any(|e| matches!(
+                e,
+                Effect::Settings(s) if s.text_size == mpfree_ui::TextSize::Standard
+            )),
+            "{fx:?}"
+        );
+        app.step_item(size, 1);
+        assert_eq!(
+            app.settings.text_size,
+            mpfree_ui::TextSize::Standard,
+            "Large isn't offered yet"
+        );
+        let contrast = app.prefs_go_to(Item::Contrast).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Access);
+        assert_eq!(app.prefs_tab.name(), "Touch and text");
+        let fx = app.choose(contrast, 1);
+        assert!(
+            fx.iter().any(|e| matches!(
+                e,
+                Effect::Settings(s) if s.contrast == crate::access::Contrast::High
+            )),
+            "{fx:?}"
+        );
+        let controls = app.prefs_go_to(Item::ControlSize).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Access);
+        app.choose(controls, 1);
+        assert_eq!(app.settings.control_size, mpfree_ui::ControlSize::Large);
+        let drag = app.prefs_go_to(Item::DragAfter).expect("a row");
+        app.step_item(drag, 1);
+        app.step_item(drag, 1);
+        assert_eq!(app.settings.drag_after.px(), 28);
+        let holds = app.prefs_go_to(Item::Holds).expect("a row");
+        app.choose(holds, 1);
+        assert_eq!(app.settings.holds, crate::access::Holds::TapTwice);
+        // Kept for the next start.
+        let kept = app.app_settings();
+        assert_eq!(kept.get_str("text-size"), Some("standard"));
+        assert_eq!(kept.get_str("contrast"), Some("high"));
+        assert_eq!(kept.get_str("control-size"), Some("large"));
+        assert_eq!(kept.get_str("drag-after"), Some("28"));
+        assert_eq!(kept.get_str("holds"), Some("tap-twice"));
+        let mut next = App::new(44_100, false);
+        next.restore(&kept, &mpfree_store::Settings::default());
+        assert_eq!(next.settings.text_size, mpfree_ui::TextSize::Standard);
+        assert_eq!(next.settings.contrast, crate::access::Contrast::High);
+        assert_eq!(next.settings.control_size, mpfree_ui::ControlSize::Large);
+        assert_eq!(next.settings.drag_after.px(), 28);
+        assert_eq!(next.settings.holds, crate::access::Holds::TapTwice);
+        // Its Reset puts them back.
+        app.prefs_reset();
+        app.prefs_reset();
+        assert_eq!(app.settings.text_size, mpfree_ui::TextSize::Compact);
+        assert_eq!(app.settings.contrast, crate::access::Contrast::Theme);
+        assert_eq!(app.settings.control_size, mpfree_ui::ControlSize::Standard);
+        assert_eq!(app.settings.drag_after.px(), 12);
+        assert_eq!(app.settings.holds, crate::access::Holds::Hold);
+    }
+
+    /// Touch A10: Touch and text's Presets view. Its sidebar shows the
+    /// tab's two views; a tile sets the five settings at once (the theme
+    /// stays), the one they match is lit, none once one is changed on its
+    /// own; the wheel steps through them; Reset puts the five back.
+    #[test]
+    fn touch_and_texts_presets_set_the_five_at_once() {
+        use crate::access::{Contrast, Holds, Preset};
+        use crate::prefs_page::Control;
+        let mut app = App::new(44_100, false);
+        app.open_tab(View::Prefs);
+        let row = app.prefs_go_to(Item::Preset).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Presets);
+        assert_eq!(app.prefs_tab.name(), "Touch and text");
+        let lit = |app: &App| match app.prefs_view().rows[row].control.clone() {
+            Some(Control::Tiles { options, at }) => {
+                assert_eq!(options.len(), 3);
+                assert!(options[2].1.contains("Contrast: High"), "{options:?}");
+                options.get(at).map(|o| o.0.clone())
+            }
+            c => panic!("{c:?}"),
+        };
+        assert_eq!(lit(&app), None, "as a new stick has them: none");
+        let side: Vec<(String, bool)> = app
+            .prefs_view()
+            .tabs
+            .iter()
+            .filter(|t| t.sub)
+            .map(|t| (t.name.clone(), t.lit))
+            .collect();
+        assert_eq!(
+            side,
+            [
+                ("Settings".to_string(), false),
+                ("Presets".to_string(), true)
+            ]
+        );
+        let theme = app.settings.theme.clone();
+        let fx = app.choose(row, 2);
+        assert!(
+            fx.iter().any(|e| matches!(
+                e,
+                Effect::Settings(s) if s.contrast == Contrast::High
+            )),
+            "{fx:?}"
+        );
+        let s = &app.settings;
+        assert_eq!(
+            (s.text_size, s.control_size, s.drag_after.px(), s.holds),
+            (
+                mpfree_ui::TextSize::Standard,
+                mpfree_ui::ControlSize::Large,
+                20,
+                Holds::TapTwice
+            )
+        );
+        assert_eq!(s.theme, theme, "a preset keeps the theme");
+        assert_eq!(lit(&app).as_deref(), Some("Stage"));
+        // The wheel steps through them.
+        app.step_item(row, -1);
+        assert_eq!(Preset::of(&app.settings), Some(Preset::Large));
+        assert_eq!(app.settings.contrast, Contrast::Theme);
+        // One changed on its own: none lit.
+        let drag = app.prefs_go_to(Item::DragAfter).expect("a row");
+        assert_eq!(app.prefs_tab, PrefsTab::Access);
+        app.step_item(drag, 1);
+        assert_eq!(Preset::of(&app.settings), None);
+        let row = app.prefs_go_to(Item::Preset).expect("a row");
+        assert_eq!(lit(&app), None);
+        // From your own, the wheel starts at either end.
+        app.step_item(row, 1);
+        assert_eq!(Preset::of(&app.settings), Some(Preset::Standard));
+        // Reset, from this view too: the five as they came.
+        app.prefs_reset();
+        app.prefs_reset();
+        assert_eq!(app.settings.text_size, mpfree_ui::TextSize::Compact);
+        assert_eq!(app.settings.drag_after.px(), 12);
     }
 
     /// Screen and lights' rows change the settings, and the pads' look

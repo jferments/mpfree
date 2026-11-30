@@ -36,9 +36,9 @@ use crate::looper_deck::{
 };
 use crate::looper_page::LAYER_COLOURS;
 use crate::looper_tab::LoopAct;
-use crate::play_widgets::{paint_arm, ArmPill, ARM_PILL_W};
+use crate::play_widgets::{arm_pill_w, paint_arm, ArmPill};
 use mpfree_ui::draw::{self, speaker_on};
-use mpfree_ui::sizes::SIZE_FLOOR;
+use mpfree_ui::sizes::{TextRole, TextSize, SIZE_FLOOR};
 use mpfree_ui::{Align, Color, EventKind, FontId, PaintCx, Rect, Shape, Target, Touch, Widget};
 use std::cell::RefCell;
 
@@ -59,6 +59,10 @@ const NAME_H: i32 = 24;
 /// The heading's buttons: Capture, and the Pads switch at the right end.
 const CAPTURE_W: i32 = 176;
 const PADS_W: i32 = 164;
+/// At a bigger Text size: "Pads: loop keys" at 20 px takes room from
+/// Capture, which has some to spare.
+const CAPTURE_W_BIG: i32 = 144;
+const PADS_W_BIG: i32 = 196;
 const BUTTON_H: i32 = 30;
 /// A layer chip's height.
 const CHIP_H: i32 = 28;
@@ -80,6 +84,9 @@ const SWITCH_H: i32 = 34;
 /// Capture's and the Pads switch's chips in the heading.
 const CAPTURE_CHIP_W: i32 = 152;
 const PADS_CHIP_W: i32 = 126;
+/// The chips with the group at a bigger Text size: their words at 16 px.
+const CAPTURE_CHIP_W_BIG: i32 = 172;
+const PADS_CHIP_W_BIG: i32 = 140;
 const HEAD_CHIP_H: i32 = 24;
 /// A knob's drag: pixels a detent (up turns it up).
 const DRAG_PX: i32 = 2;
@@ -200,10 +207,15 @@ impl LoopRow {
 
     /// The Pads switch, at the heading's right end.
     pub fn pads_rect(r: Rect) -> Rect {
+        let w = if TextSize::now().bigger() {
+            PADS_W_BIG
+        } else {
+            PADS_W
+        };
         Rect::new(
-            r.right() - SIDE - PADS_W,
+            r.right() - SIDE - w,
             r.y + (HEAD_H - BUTTON_H) / 2 - 1,
-            PADS_W,
+            w,
             BUTTON_H,
         )
     }
@@ -211,7 +223,12 @@ impl LoopRow {
     /// Capture, left of the Pads switch.
     pub fn capture_rect(r: Rect) -> Rect {
         let p = LoopRow::pads_rect(r);
-        Rect::new(p.x - 10 - CAPTURE_W, p.y, CAPTURE_W, p.h)
+        let w = if TextSize::now().bigger() {
+            CAPTURE_W_BIG
+        } else {
+            CAPTURE_W
+        };
+        Rect::new(p.x - 10 - w, p.y, w, p.h)
     }
 
     /// Card `i`'s parts, of `n`, in the row at `r`.
@@ -262,10 +279,15 @@ impl LoopRow {
     /// the panel.
     pub fn pads_chip_rect(r: Rect) -> Rect {
         let g = LoopRow::group_rect(r);
+        let w = if TextSize::now().bigger() {
+            PADS_CHIP_W_BIG
+        } else {
+            PADS_CHIP_W
+        };
         Rect::new(
-            g.x - 16 - PADS_CHIP_W,
+            g.x - 16 - w,
             r.y + (GROUP_HEAD_H - HEAD_CHIP_H) / 2 + 1,
-            PADS_CHIP_W,
+            w,
             HEAD_CHIP_H,
         )
     }
@@ -273,7 +295,12 @@ impl LoopRow {
     /// With the group: Capture as a chip, left of the Pads chip.
     pub fn capture_chip_rect(r: Rect) -> Rect {
         let p = LoopRow::pads_chip_rect(r);
-        Rect::new(p.x - 8 - CAPTURE_CHIP_W, p.y, CAPTURE_CHIP_W, p.h)
+        let w = if TextSize::now().bigger() {
+            CAPTURE_CHIP_W_BIG
+        } else {
+            CAPTURE_CHIP_W
+        };
+        Rect::new(p.x - 8 - w, p.y, w, p.h)
     }
 
     /// With the group: card `i`'s parts, of `n`, small (board 7): its
@@ -430,11 +457,11 @@ impl LoopRow {
         let (h, _) = draw::card_head(r);
         let mut x = h.x;
         if self.arm.is_some() {
-            x += ARM_PILL_W + 10;
+            x += arm_pill_w() + 10;
         }
         x += cx.text(
             FontId::Bold,
-            draw::HEAD_PX,
+            t.sized(TextRole::Label, draw::HEAD_PX),
             Rect::new(x, h.y, 80, h.h),
             Align::Left,
             t.text_dim,
@@ -457,7 +484,7 @@ impl LoopRow {
         capture_icon(cx, icon, fg);
         cx.text(
             FontId::Bold,
-            SIZE_FLOOR,
+            t.sized(TextRole::Label, SIZE_FLOOR),
             Rect::new(icon.right() + 8, b.y, b.right() - icon.right() - 12, b.h),
             Align::Left,
             fg,
@@ -474,7 +501,7 @@ impl LoopRow {
         draw::dot(cx, b.x + 18, b.y + b.h / 2, 5, dot);
         cx.text(
             FontId::Bold,
-            SIZE_FLOOR,
+            t.sized(TextRole::Label, SIZE_FLOOR),
             Rect::new(b.x + 30, b.y, b.w - 36, b.h),
             Align::Left,
             ink,
@@ -490,13 +517,15 @@ impl LoopRow {
         let (h, _) = draw::card_head(r);
         let mut x = h.x;
         if self.arm.is_some() {
-            x += ARM_PILL_W + 10;
+            x += arm_pill_w() + 10;
         }
         let title = format!("LOOPS {} OF {}", self.used(), self.channels.len());
+        let big = t.text_size.bigger();
+        let note_px = t.sized(TextRole::Annotation, SIZE_FLOOR);
         x += cx.text(
             FontId::Bold,
-            draw::HEAD_PX,
-            Rect::new(x, h.y, 130, h.h),
+            t.sized(TextRole::Label, draw::HEAD_PX),
+            Rect::new(x, h.y, if big { 160 } else { 130 }, h.h),
             Align::Left,
             t.text_dim,
             &title,
@@ -506,7 +535,7 @@ impl LoopRow {
             *self.chips.borrow_mut() = Vec::new();
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                note_px,
                 Rect::new(x, h.y, (end - x).max(0), h.h),
                 Align::Left,
                 t.text_faint,
@@ -524,7 +553,7 @@ impl LoopRow {
             cx.canvas.fill_round_rect(b, t.round(6), bg);
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                note_px,
                 b.inset_xy(8, 0),
                 Align::Center,
                 ink,
@@ -563,15 +592,16 @@ impl LoopRow {
             };
             x += cx.text(
                 FontId::Bold,
-                14.0,
-                Rect::new(x, h.y, 90, h.h),
+                t.sized(TextRole::Label, 14.0),
+                Rect::new(x, h.y, 110, h.h),
                 Align::Left,
                 t.text_dim,
                 &title,
             ) + 10;
         }
+        let name_px = t.sized(TextRole::Name, SIZE_FLOOR);
         for (k, l) in self.layers.iter().enumerate() {
-            let tw = cx.measure(FontId::Bold, SIZE_FLOOR, &l.name);
+            let tw = cx.measure(FontId::Bold, name_px, &l.name);
             // The dot, the name, a gap, the speaker.
             let w = 12 + 10 + tw + 12 + 22 + 8;
             let more = self.layers.len() - k - 1;
@@ -579,7 +609,7 @@ impl LoopRow {
             if x + w + room > end {
                 cx.text(
                     FontId::Bold,
-                    SIZE_FLOOR,
+                    name_px,
                     Rect::new(x, h.y, 40, h.h),
                     Align::Left,
                     t.text_faint,
@@ -602,7 +632,7 @@ impl LoopRow {
             );
             cx.text(
                 FontId::Bold,
-                SIZE_FLOOR,
+                name_px,
                 Rect::new(chip.x + 26, chip.y, tw + 4, chip.h),
                 Align::Left,
                 if off { t.text_faint } else { t.text },
@@ -646,14 +676,19 @@ impl LoopRow {
         } else {
             t.text
         };
-        let name = Rect::new(p.name.x + 23, p.name.y + 3, p.name.w - 28, 20);
-        cx.text(FontId::Bold, 14.0, name, Align::Left, ink, &ch.name);
+        let name_px = t.sized(TextRole::Name, 14.0);
+        let name = if t.text_size.bigger() {
+            Rect::new(p.name.x + 23, p.name.y + 1, p.name.w - 28, 24)
+        } else {
+            Rect::new(p.name.x + 23, p.name.y + 3, p.name.w - 28, 20)
+        };
+        cx.text(FontId::Bold, name_px, name, Align::Left, ink, &ch.name);
         // A free loop: "free" after its name.
         if ch.free && ch.state.has_sound() {
-            let nw = cx.measure(FontId::Bold, 14.0, &ch.name);
+            let nw = cx.measure(FontId::Bold, name_px, &ch.name);
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                t.sized(TextRole::Annotation, SIZE_FLOOR),
                 Rect::new(name.x + nw + 6, name.y + 1, (name.w - nw - 6).max(0), 20),
                 Align::Left,
                 t.text_dim,
@@ -687,7 +722,14 @@ impl LoopRow {
                 (t.raised, t.text_dim)
             };
             cx.canvas.fill_round_rect(p.solo, t.round(8), fill);
-            cx.text(FontId::Bold, 14.0, p.solo, Align::Center, ink, "S");
+            cx.text(
+                FontId::Bold,
+                t.sized(TextRole::Label, 14.0),
+                p.solo,
+                Align::Center,
+                ink,
+                "S",
+            );
         } else {
             // What an empty loop records from, beside its ring.
             let foot = Rect::new(
@@ -704,23 +746,18 @@ impl LoopRow {
             } else {
                 ch.foot.as_str()
             };
+            let px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+            let lh = if t.text_size.bigger() { 20 } else { 16 };
             match words.split_once(" · ") {
                 Some((a, b)) => {
                     let mid = foot.y + foot.h / 2;
                     for (k, line) in [a, b].into_iter().enumerate() {
-                        let r = Rect::new(foot.x, mid - 16 + k as i32 * 16, foot.w, 16);
-                        cx.text(FontId::Sans, SIZE_FLOOR, r, Align::Center, t.text_dim, line);
+                        let r = Rect::new(foot.x, mid - lh + k as i32 * lh, foot.w, lh);
+                        cx.text(FontId::Sans, px, r, Align::Center, t.text_dim, line);
                     }
                 }
                 None => {
-                    cx.text(
-                        FontId::Sans,
-                        SIZE_FLOOR,
-                        foot,
-                        Align::Center,
-                        t.text_dim,
-                        words,
-                    );
+                    cx.text(FontId::Sans, px, foot, Align::Center, t.text_dim, words);
                 }
             }
         }
@@ -754,10 +791,18 @@ impl LoopRow {
         } else {
             t.readable(ch.colour, fill)
         };
+        let big = t.text_size.bigger();
+        let px = t.sized(TextRole::Annotation, SIZE_FLOOR);
+        let lh = if big { 20 } else { 16 };
         cx.text(
             FontId::Bold,
-            SIZE_FLOOR,
-            Rect::new(p.card.x + 6, p.card.y + 5, p.card.w - 12, 16),
+            px,
+            Rect::new(
+                p.card.x + 6,
+                p.card.y + 5 - (lh - 16) / 2,
+                p.card.w - 12,
+                lh,
+            ),
             Align::Left,
             ink,
             &short_place(&ch.name),
@@ -774,8 +819,8 @@ impl LoopRow {
         paint_ring(cx, p.ring, &ring, clearing);
         cx.text(
             FontId::Sans,
-            SIZE_FLOOR,
-            Rect::new(p.card.x + 3, p.ring.bottom() + 3, p.card.w - 6, 16),
+            px,
+            Rect::new(p.card.x + 3, p.ring.bottom() + 3, p.card.w - 6, lh),
             Align::Center,
             t.text_dim,
             &card_word(ch),
@@ -789,14 +834,18 @@ impl LoopRow {
         let p = LoopRow::group_rect(r);
         cx.canvas
             .fill_rect(p.inset(-4).intersect(r.inset(2)), t.surface);
-        cx.canvas
-            .fill_round_rect(p, t.round(10), t.surface.mix(t.raised, 0.7));
+        let fill = t.surface.mix(t.raised, 0.7);
+        cx.canvas.fill_round_rect(p, t.round(10), fill);
+        // At a bigger Text size its words are annotations: the panel is
+        // as tight as the cards beside it. Its green reaches 4.5:1 on the
+        // panel (Light's alone is 4.4:1).
+        let px = t.sized(TextRole::Annotation, SIZE_FLOOR);
         cx.text(
             FontId::Bold,
-            SIZE_FLOOR,
+            px,
             Rect::new(p.x + 12, p.y + 6, p.w - 24, 18),
             Align::Left,
-            t.good,
+            t.readable(t.good, fill),
             "LOOP GROUP \u{b7} PERFORMANCE",
         );
         let lit = [t.accent, t.warn, t.accent2];
@@ -808,7 +857,7 @@ impl LoopRow {
             paint_knob(cx, arc, v, both, if turned { lit[k] } else { t.text_dim });
             cx.text(
                 FontId::Bold,
-                SIZE_FLOOR,
+                px,
                 Rect::new(col.x - 6, arc.bottom() + 2, col.w + 12, 16),
                 Align::Center,
                 t.text,
@@ -816,7 +865,7 @@ impl LoopRow {
             );
             cx.text(
                 FontId::Sans,
-                SIZE_FLOOR,
+                px,
                 Rect::new(col.x - 6, arc.bottom() + 18, col.w + 12, 15),
                 Align::Center,
                 if turned { t.text } else { t.text_dim },
@@ -841,10 +890,10 @@ impl LoopRow {
                 };
                 let top = Rect::new(b.x + 2, b.y + 2, b.w - 4, b.h / 2 - 1);
                 let low = Rect::new(b.x + 2, b.y + b.h / 2 - 1, b.w - 4, b.h / 2 - 1);
-                cx.text(FontId::Bold, SIZE_FLOOR, top, Align::Center, ink, "Armed:");
-                cx.text(FontId::Bold, SIZE_FLOOR, low, Align::Center, ink2, who);
+                cx.text(FontId::Bold, px, top, Align::Center, ink, "Armed:");
+                cx.text(FontId::Bold, px, low, Align::Center, ink2, who);
             } else {
-                cx.text(FontId::Bold, SIZE_FLOOR, b, Align::Center, ink, "All loops");
+                cx.text(FontId::Bold, px, b, Align::Center, ink, "All loops");
             }
         }
     }

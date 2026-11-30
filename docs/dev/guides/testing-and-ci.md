@@ -387,6 +387,19 @@ when an effect's mode switch moved the controls a Q-Link had learned.
   layout to it; a count that goes up on a screen not yet redone is
   written with `MPFREE_TEXT_BLESS=1 cargo test -p mpfree-app --test
   text_sizes`, with a reason in the pull request.
+  The same file holds Play at the Standard Text size (touch A10;
+  `play-standard`, `play-loop-standard`): the tempo and position at 36 px,
+  the transport's state at 28, names and tabs at 20, and nothing under 16
+  but the marks a fixed space holds; and the Perform mixer at Standard
+  (`mixer-perform-standard`, and `mixer-perform-large` at Large controls:
+  six strips a page): names, levels, MUTE and SOLO at 20; and the
+  Perform clip grid (`clips-perform-standard`, and `clips-perform-large`
+  at Large controls: six tracks a page): names at 20, a clip's lines at
+  16, the position at 28; the number pad
+  (`numpad-tempo-standard`): its title at 24, its words at 20; and the
+  browser (`browser-standard`, `browser-samples-standard` and the SD
+  card's `-standard` screens): names at 20, titles at 24, nothing under
+  16 but a status line too long for it (14).
 - **Audio-thread code doesn't allocate or block.** Each engine proves this
   with a counting allocator (`tests/no_alloc.rs`), CI runs
   `mpfree-bench --check-allocs` over the profiled engines, and

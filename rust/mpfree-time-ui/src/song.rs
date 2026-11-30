@@ -7,7 +7,7 @@
 //! - a placement: `Select(index)` (its index in the arrangement) as the
 //!   finger lifts; empty space: `Select(usize::MAX)`, nothing selected;
 //! - a placement dragged (Jay, 14 Nov: drag and drop): it lifts once the
-//!   finger moves [`LIFT_PX`], follows along its lane snapped to the bar
+//!   finger moves [`lift_px`], follows along its lane snapped to the bar
 //!   or up and down to another track's, and where it lifts `Place {
 //!   index, row: track, at: start }`; the picked one's end grip dragged,
 //!   `Stretch { index, to: length }` (to the bar, a bar at least); let go
@@ -398,8 +398,11 @@ pub const CHORD_PICK: usize = 0x2000;
 pub const BARS_BACK: usize = 0x300;
 pub const BARS_ON: usize = 0x301;
 /// Pixels a finger moves on a block, its end grip or a section's name
-/// before it lifts (a drag, not a tap).
-pub const LIFT_PX: i32 = 12;
+/// before it lifts (a drag, not a tap): the structural pickup, 12 px
+/// unless Prefs' "A drag starts after" raised it.
+pub fn lift_px() -> i32 {
+    mpfree_ui::Thresholds::now().pickup
+}
 /// How near the left or right edge a dragged thing scrolls the bars, and
 /// how often while it stays there.
 const EDGE_PX: i32 = 28;
@@ -1075,7 +1078,7 @@ pub(crate) struct Grip {
     /// Where the finger went down, and where it is now.
     from: (i32, i32),
     at: (i32, i32),
-    /// It moved [`LIFT_PX`]: a drag, not a tap.
+    /// It moved [`lift_px`]: a drag, not a tap.
     lifted: bool,
     /// When the finger went down: held [`SLIDE_HOLD`] still on the picked
     /// block, a drag slides what it plays.
@@ -5060,7 +5063,7 @@ impl Widget for SongLanes {
                 Touch::Move => {
                     gr.at = (x, y);
                     let (dx, dy) = (x - gr.from.0, y - gr.from.1);
-                    let lifts = !gr.lifted && dx * dx + dy * dy >= LIFT_PX * LIFT_PX;
+                    let lifts = !gr.lifted && dx * dx + dy * dy >= lift_px() * lift_px();
                     gr.lifted |= lifts;
                     // The picked block held still, then dragged: what it
                     // plays slides under it (phase 6).
@@ -5532,13 +5535,36 @@ mod tests {
     }
 
     #[test]
+    fn a_shaky_finger_can_ask_for_a_longer_wobble_before_a_block_lifts() {
+        // Prefs › Touch and text, "A drag starts after" (touch A10): at
+        // 28 px a 20 px wobble is still a tap; at today's 12 it lifts.
+        let r = Rect::new(12, 140, 814, 534);
+        for (after, lifts) in [(12, true), (28, false)] {
+            mpfree_ui::Thresholds::set(mpfree_ui::Thresholds::drag_after(after));
+            let mut s = lanes();
+            let b = s.block_rect(r, &s.blocks[0].clone()).unwrap();
+            let (x, y) = (b.x + 10, b.y + b.h / 2);
+            s.touch(1, Touch::Down, x, y, r);
+            s.touch(1, Touch::Move, x + 16, y + 12, r);
+            assert_eq!(s.grip.is_some_and(|g| g.lifted), lifts, "{after} px");
+            let up = s.touch(1, Touch::Up, x + 16, y + 12, r);
+            assert_eq!(
+                up == Some(EventKind::Select(0)),
+                !lifts,
+                "{after} px: {up:?}"
+            );
+        }
+        mpfree_ui::Thresholds::set(mpfree_ui::Thresholds::STANDARD);
+    }
+
+    #[test]
     fn blocks_drag_along_and_across_lanes_snapped_to_the_bar() {
         let mut s = lanes();
         let r = Rect::new(12, 140, 814, 534);
         let b = s.block_rect(r, &s.blocks[0].clone()).unwrap();
         let bar_px = (r.w - 28 - NAME_W) / 16;
         let (x, y) = (b.x + 10, b.y + b.h / 2);
-        // A wobble under LIFT_PX is still a tap.
+        // A wobble under lift_px() is still a tap.
         s.touch(1, Touch::Down, x, y, r);
         assert_eq!(s.touch(1, Touch::Move, x + 5, y + 4, r), None);
         assert!(s.grip.is_some_and(|g| !g.lifted));

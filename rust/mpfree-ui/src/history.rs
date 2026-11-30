@@ -28,8 +28,11 @@ const GAP: i32 = 8;
 /// The title band and the Close band.
 const HEAD_H: i32 = 64;
 const FOOT_H: i32 = 64;
-/// A finger moving this far is a drag, not a tap.
-const DRAG: i32 = 12;
+/// A finger moving this far is a drag, not a tap: the tap's threshold,
+/// 12 px unless Prefs' "A drag starts after" raised it.
+fn drag() -> i32 {
+    crate::touch::Thresholds::now().tap
+}
 
 /// The list. See the module page.
 #[derive(Default)]
@@ -237,7 +240,7 @@ impl Widget for HistoryPanel {
             }
             Touch::Move => {
                 let (f, y0, top0, _) = self.press?;
-                if f != finger || (y - y0).abs() < DRAG {
+                if f != finger || (y - y0).abs() < drag() {
                     return None;
                 }
                 self.press = Some((f, y0, top0, true));
