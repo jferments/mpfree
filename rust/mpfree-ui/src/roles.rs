@@ -721,10 +721,12 @@ impl Theme {
     /// The ink for text on `fill`: `text` or `text_inverse`, whichever has
     /// more contrast on it (`text` on a tie). Use it for any label on a
     /// coloured fill, in place of `bg` or `on_accent` (which is only for
-    /// the accent). On a mid-tone fill, where neither reaches 4.5:1, the
-    /// better one goes on towards white (a light ink) or black (a dark
-    /// one) just far enough, else the other one does: white or black
-    /// always reads at 4.5:1 (touch A9, every word at 4.5:1).
+    /// the accent). On a mid-tone fill, where neither reaches the theme's
+    /// [`Theme::words`] (4.5:1), the better one goes on towards white (a
+    /// light ink) or black (a dark one) just far enough, else the other
+    /// one does: white or black always reads at 4.5:1 (touch A9, every
+    /// word at 4.5:1). Under High contrast (7:1) a mid-tone fill may allow
+    /// less, and the ink goes as far as it can.
     pub fn ink_on(&self, fill: Color) -> Color {
         let fill = over(fill, self.panel());
         let (a, b) = (self.text, self.role(Role::TextInverse));
@@ -733,7 +735,8 @@ impl Theme {
         } else {
             (a, b)
         };
-        if contrast(over(ink, fill), fill) >= 4.5 {
+        let words = self.words;
+        if contrast(over(ink, fill), fill) >= words {
             return ink;
         }
         let end = |c: Color| {
@@ -745,9 +748,9 @@ impl Theme {
         };
         [ink, other]
             .into_iter()
-            .map(|c| reach(c, end(c), fill, 4.5))
-            .find(|&c| contrast(c, fill) >= 4.5)
-            .unwrap_or_else(|| reach(ink, end(ink), fill, 4.5))
+            .map(|c| reach(c, end(c), fill, words))
+            .find(|&c| contrast(c, fill) >= words)
+            .unwrap_or_else(|| reach(ink, end(ink), fill, words))
     }
 
     /// `ink` half see-through, for the text of a control that does nothing
@@ -765,14 +768,15 @@ impl Theme {
     }
 
     /// `ink` for text on `fill`, moved just far enough towards the theme's
-    /// text or inverse text (whichever reads on `fill`) to reach 4.5:1.
+    /// text or inverse text (whichever reads on `fill`) to reach the
+    /// theme's [`Theme::words`]: 4.5:1, or 7:1 under High contrast.
     /// Text that already reads comes back as it is, so a theme whose
     /// colours read draws exactly what it chose. Use it for text in a
     /// colour of its own (a knob's number, a marker's label) on a fill the
     /// theme doesn't choose.
     pub fn readable(&self, ink: Color, fill: Color) -> Color {
         let fill = over(fill, self.panel());
-        reach(ink, self.ink_on(fill), fill, 4.5)
+        reach(ink, self.ink_on(fill), fill, self.words)
     }
 
     /// The edge a control with no words in it needs when drawn in `fill`
@@ -826,6 +830,14 @@ impl Theme {
         } else {
             (r * self.radius + DESIGN_RADIUS / 2) / DESIGN_RADIUS
         }
+    }
+
+    /// The size to draw a `role` at: `today` (the size the screen drew
+    /// before there was a text size) at Compact, else the role's size at
+    /// Prefs' Text size ([`crate::sizes::TextSize::px`]). Only a screen
+    /// laid out for the bigger sizes asks.
+    pub fn sized(&self, role: crate::sizes::TextRole, today: f32) -> f32 {
+        self.text_size.px(role).unwrap_or(today)
     }
 }
 

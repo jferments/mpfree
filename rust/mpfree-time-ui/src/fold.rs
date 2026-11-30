@@ -60,7 +60,7 @@ impl Widget for FoldTab {
             cx.canvas.fill_round_rect(r, t.round(10), t.raised);
             cx.text(
                 FontId::Bold,
-                t.size_small,
+                t.sized(mpfree_ui::sizes::TextRole::Label, t.size_small),
                 r,
                 Align::Center,
                 t.text,
@@ -74,14 +74,10 @@ impl Widget for FoldTab {
         let top = Rect::new(r.x, r.y + 6, r.w, 36);
         cx.text(FontId::Bold, t.size_body, top, Align::Center, t.text, "‹");
         let names = Rect::new(r.x, top.bottom() + 10, r.w, r.h / 2);
-        let len = cx.text_down(
-            FontId::Bold,
-            t.size_small,
-            names,
-            Align::Left,
-            t.text_dim,
-            FOLD_NAMES,
-        );
+        // Annotations at a bigger Text size (touch A10): the tab is
+        // Perform's alone.
+        let px = t.sized(mpfree_ui::sizes::TextRole::Annotation, t.size_small);
+        let len = cx.text_down(FontId::Bold, px, names, Align::Left, t.text_dim, FOLD_NAMES);
         if self.armed.is_empty() {
             return;
         }
@@ -97,7 +93,7 @@ impl Widget for FoldTab {
         );
         cx.text_down(
             FontId::Sans,
-            t.size_small,
+            px,
             words,
             Align::Left,
             t.text,

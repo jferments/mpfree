@@ -93,19 +93,30 @@ pub fn dot(cx: &mut PaintCx, x: i32, y: i32, r: i32, c: Color) {
 /// A panel with a small heading in its top corners: the title in capitals
 /// on the left, `right` on the right. Returns the area under the heading.
 pub fn card(cx: &mut PaintCx, r: Rect, title: &str, right: &str) -> Rect {
+    card_at(cx, r, title, right, HEAD_PX)
+}
+
+/// [`card`] on a screen laid out for the profile's Text size (touch A10):
+/// its heading an annotation.
+pub fn card_sized(cx: &mut PaintCx, r: Rect, title: &str, right: &str) -> Rect {
+    let px = cx.theme.sized(crate::sizes::TextRole::Annotation, HEAD_PX);
+    card_at(cx, r, title, right, px)
+}
+
+fn card_at(cx: &mut PaintCx, r: Rect, title: &str, right: &str, px: f32) -> Rect {
     let t = cx.theme.clone();
     cx.panel(r);
     let (h, body) = card_head(r);
     cx.text(
         FontId::Bold,
-        HEAD_PX,
+        px,
         h,
         Align::Left,
         t.text_dim,
         &title.to_uppercase(),
     );
     if !right.is_empty() {
-        cx.text(FontId::Sans, HEAD_PX, h, Align::Right, t.text_faint, right);
+        cx.text(FontId::Sans, px, h, Align::Right, t.text_faint, right);
     }
     body
 }
@@ -129,20 +140,28 @@ pub fn pill(
     tone: Color,
     filled: bool,
 ) -> i32 {
+    pill_at(cx, Rect::new(x, y, 0, h), text, tone, filled, 14.0)
+}
+
+/// [`pill`] at `r`'s left and height (its width is the text's), its words
+/// at `px` (a bigger Text size: the room around them grows with them).
+pub fn pill_at(cx: &mut PaintCx, r: Rect, text: &str, tone: Color, filled: bool, px: f32) -> i32 {
     let t = cx.theme.clone();
-    let w = pill_width(cx, text, filled);
+    let w = pill_width_at(cx, text, filled, px);
+    let (x, y, h) = (r.x, r.y, r.h);
     let r = Rect::new(x, y, w, h);
+    let grow = pill_grow(px);
     if filled {
         cx.canvas.fill_round_rect(r, h / 2, tone);
-        cx.text(FontId::Bold, 14.0, r, Align::Center, t.ink_on(tone), text);
+        cx.text(FontId::Bold, px, r, Align::Center, t.ink_on(tone), text);
     } else {
         cx.canvas.fill_round_rect(r, h / 2, t.raised);
-        dot(cx, x + 17, y + h / 2, 5, tone);
-        let tw = cx.measure(FontId::Bold, 14.0, text);
+        dot(cx, x + 17 + grow / 2, y + h / 2, 5, tone);
+        let tw = cx.measure(FontId::Bold, px, text);
         cx.text(
             FontId::Bold,
-            14.0,
-            Rect::new(x + 28, y, tw + 4, h),
+            px,
+            Rect::new(x + 28 + grow, y, tw + 4, h),
             Align::Left,
             t.text,
             text,
@@ -153,7 +172,18 @@ pub fn pill(
 
 /// The width [`pill`] takes for `text`.
 pub fn pill_width(cx: &mut PaintCx, text: &str, filled: bool) -> i32 {
-    cx.measure(FontId::Bold, 14.0, text) + if filled { 28 } else { 40 }
+    pill_width_at(cx, text, filled, 14.0)
+}
+
+/// The width [`pill_at`] takes for `text` at `px`.
+pub fn pill_width_at(cx: &mut PaintCx, text: &str, filled: bool, px: f32) -> i32 {
+    let room = if filled { 28 } else { 40 } + 2 * pill_grow(px);
+    cx.measure(FontId::Bold, px, text) + room
+}
+
+/// The room a pill's ends gain for words bigger than 14 px.
+fn pill_grow(px: f32) -> i32 {
+    ((px - 14.0).max(0.0) / 2.0).round() as i32
 }
 
 /// A speaker about 22 px wide centred on (x, y): sound waves when on, a red

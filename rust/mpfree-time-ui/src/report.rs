@@ -53,8 +53,12 @@ const DONE_W: i32 = 150;
 const TRACK_X: i32 = 32;
 const BAR_X: i32 = 168;
 const WHAT_X: i32 = 248;
-/// How far a finger moves on the rows before it scrolls.
-const DRAG_PX: i32 = 12;
+/// How far a finger moves on the rows before it scrolls instead of
+/// picking: the tap's threshold (12 px unless Prefs' "A drag starts
+/// after" raised it).
+fn drag_px() -> i32 {
+    mpfree_ui::Thresholds::now().tap
+}
 /// How dark the Song card gets behind the card.
 const DIM: u8 = 150;
 
@@ -360,7 +364,7 @@ impl ReportCard {
             Touch::Move => {
                 let last = self.last_top() as i32;
                 let g = self.grab.as_mut().filter(|g| g.0 == finger)?;
-                if !g.3 && (y - g.1).abs() < DRAG_PX {
+                if !g.3 && (y - g.1).abs() < drag_px() {
                     return None;
                 }
                 g.3 = true;

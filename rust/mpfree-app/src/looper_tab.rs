@@ -363,8 +363,11 @@ fn point_to(win: Rect, pane: &PointPane, x: i32) -> i64 {
 }
 
 /// A finger held on a layer's lane moves this far before the lane lifts
-/// out of the panel (less is a tap).
-pub const LIFT_PX: i32 = 12;
+/// out of the panel (less is a tap): the structural pickup, 12 px unless
+/// Prefs' "A drag starts after" raised it.
+pub fn lift_px() -> i32 {
+    mpfree_ui::Thresholds::now().pickup
+}
 /// How long a finger stays still on a layer's lane before it can lift out
 /// (a press and hold); a finger that moves sooner swipes the lanes.
 pub const LIFT_HOLD_S: f32 = 0.4;
@@ -3862,7 +3865,7 @@ impl Widget for LoopEditor {
                 let (dx, dy) = (x - q.from.0, y - q.from.1);
                 q.at = (x, y);
                 if q.ready {
-                    q.lifted |= dx * dx + dy * dy >= LIFT_PX * LIFT_PX;
+                    q.lifted |= dx * dx + dy * dy >= lift_px() * lift_px();
                     // The page follows the drag (the deck lights its loops).
                     return q.lifted.then_some(EventKind::Xy {
                         x: x as f32,

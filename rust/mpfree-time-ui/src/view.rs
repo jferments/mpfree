@@ -67,8 +67,8 @@ use crate::style_sheet::{StyleSheetView, STYLE_SHEET};
 use crate::widgets::{
     BarButton, BarItem, CellAlert, CellMark, CellState, ClipGrid, GridCell, GridTrack, MorphBar,
     PartButton, Run, SongMark, TakeItem, TakeList, TransportBar, ADD_DISMISS, ADD_KIND, ADD_PART,
-    ADD_TRACK, BACK_TO_SONG, BANK, CAPTURE, GRID_COLS, PAGE_BACK, PAGE_ON, PICKER, ROWS_BACK,
-    ROWS_ON, ROW_DROP, STRIP_BAR, STRIP_CHIP, TAKE_WORDS,
+    ADD_TRACK, BACK_TO_SONG, BANK, CAPTURE, PAGE_BACK, PAGE_ON, PICKER, ROWS_BACK, ROWS_ON,
+    ROW_DROP, STRIP_BAR, STRIP_CHIP, TAKE_WORDS,
 };
 use mpfree_arp_ui::make_sheet::{MakeSheet, SheetView, MAKE_SHEET};
 use mpfree_audiotracks::copying::CopyState;
@@ -7617,6 +7617,7 @@ pub fn bar_of(st: &TimeState) -> TransportBar {
     bar.overdub = t.overdub;
     bar.undo = st.done.last().map(TakeRow::short);
     bar.chips = st.chips.clone();
+    bar.big = st.perform;
     bar
 }
 
@@ -9601,9 +9602,13 @@ pub fn continue_hint(c: Option<&Continuing>, bar: Tick) -> String {
 pub struct TimePage {
     /// The first slot shown (the wheel scrolls it).
     pub first_row: usize,
-    /// The first track shown: a multiple of [`GRID_COLS`], paged by the
-    /// pager and following the armed track.
+    /// The first track shown: a multiple of the tracks the grid shows at
+    /// once ([`TimePage::cols`]), paged by the pager and following the
+    /// armed track.
     pub first_track: usize,
+    /// Whether the grid shows Perform's tracks ([`crate::widgets::grid_cols`]),
+    /// as last drawn.
+    pub perform_seen: bool,
     /// The first bar the Song view shows (0-based).
     pub first_bar: i64,
     /// How many bars the Song view shows (the zoom chip, 6.4): one of
@@ -9731,6 +9736,12 @@ pub struct TimePage {
 }
 
 impl TimePage {
+    /// The tracks the grid shows at once, as last drawn
+    /// ([`crate::widgets::grid_cols`]).
+    pub fn cols(&self) -> usize {
+        crate::widgets::grid_cols(self.perform_seen)
+    }
+
     /// How many bars the Song view shows (6.4): 16 until the zoom chip
     /// picks another.
     pub fn bars_shown(&self) -> i64 {
@@ -9992,9 +10003,10 @@ impl TimePage {
             }
             _ => return false,
         };
-        let last = st.tracks.len().saturating_sub(1) / GRID_COLS * GRID_COLS;
+        let cols = crate::widgets::grid_cols(st.perform);
+        let last = st.tracks.len().saturating_sub(1) / cols * cols;
         self.first_track =
-            (self.first_track as i64 + step * GRID_COLS as i64).clamp(0, last as i64) as usize;
+            (self.first_track as i64 + step * cols as i64).clamp(0, last as i64) as usize;
         true
     }
 
@@ -10002,7 +10014,8 @@ impl TimePage {
     /// tracks, and its row if it is off the rows shown (Show in Clips on
     /// the Looper tab). Call [`TimePage::update`] after.
     pub fn show_cell(&mut self, track: usize, slot: usize) {
-        self.first_track = track / GRID_COLS * GRID_COLS;
+        let cols = self.cols();
+        self.first_track = track / cols * cols;
         let rows = self.rows_seen.max(1);
         if slot < self.first_row || slot >= self.first_row + rows {
             self.first_row = slot.min(ROWS.saturating_sub(rows));
@@ -10687,18 +10700,23 @@ impl TimePage {
             Some(n) if st.tracks.len() < n => self.reveal = None,
             _ => {}
         }
+        self.perform_seen = st.perform;
+        let cols = self.cols();
+        // A page always starts at a multiple of the tracks shown (six
+        // after eight when the control size or Perform changes).
+        self.first_track = self.first_track / cols * cols;
         if st.armed != self.armed_seen {
             self.armed_seen = st.armed;
             if let Some(a) = st.armed {
-                if !(self.first_track..self.first_track + GRID_COLS).contains(&a) {
-                    self.first_track = a / GRID_COLS * GRID_COLS;
+                if !(self.first_track..self.first_track + cols).contains(&a) {
+                    self.first_track = a / cols * cols;
                 }
             }
         }
         if reveal {
-            self.first_track = (st.tracks.len() - 1) / GRID_COLS * GRID_COLS;
+            self.first_track = (st.tracks.len() - 1) / cols * cols;
         }
-        let last = st.tracks.len().saturating_sub(1) / GRID_COLS * GRID_COLS;
+        let last = st.tracks.len().saturating_sub(1) / cols * cols;
         self.first_track = self.first_track.min(last);
         let bar = bar_of(st);
         let same_bar = ui.get::<TransportBar>(TRANSPORT).is_some_and(|b| {
@@ -10708,6 +10726,7 @@ impl TimePage {
                 && b.overdub == bar.overdub
                 && b.undo == bar.undo
                 && b.chips == bar.chips
+                && b.big == bar.big
         });
         if !same_bar {
             if let Some(b) = ui.get_mut::<TransportBar>(TRANSPORT) {
@@ -10717,6 +10736,7 @@ impl TimePage {
                 b.overdub = bar.overdub;
                 b.undo = bar.undo;
                 b.chips = bar.chips;
+                b.big = bar.big;
             }
         }
         // The grid, the song or the note editor, as the app has it.
@@ -11072,6 +11092,7 @@ impl TimePage {
             params: m.params,
             reload: focus.is_some_and(|f| st.saved.contains(&f)),
             reload_waiting: focus.is_some_and(|f| st.reload_waiting(f)),
+            big: st.perform,
             ..MorphBar::default()
         };
         if ui.get::<MorphBar>(MORPH).is_some_and(|b| *b != bar) {
@@ -11381,6 +11402,7 @@ impl TimePage {
 mod tests {
     use super::*;
     use crate::editor::HELD_PICKS;
+    use crate::widgets::GRID_COLS;
 
     /// The Scale menu's taps (piano roll plan 2B.1) become the clip's
     /// scale, from the editor's offers on the clip's root, or its root.
@@ -12952,6 +12974,44 @@ mod tests {
             action(&ev(CLIPS, EventKind::Toggle(ROWS + BACK_TO_SONG)), &st),
             Some(TimeAction::BackToSong)
         );
+    }
+
+    /// Touch A10: in Perform at Prefs' Large control size the grid pages
+    /// six tracks at a time, the armed track's page follows, the title
+    /// counts the fewer rows in view, and back in Make the page is
+    /// eight's again.
+    #[test]
+    fn at_large_controls_perform_pages_six_tracks_at_a_time() {
+        let mut theme = Theme::dark();
+        theme.control_size = mpfree_ui::ControlSize::Large;
+        let mut ui = Ui::new(theme, Fonts::embedded(), 1280, 800);
+        ui.add("header", Header::new(&["Play", "Clips"]));
+        ui.add("hint", Label::new("", Tone::Dim, Align::Center));
+        let mut page = TimePage::add_to(&mut ui).unwrap();
+        ui.show(CLIPS_PAGE).unwrap();
+        let mut st = crate::sample::big_playing(10).unwrap().state();
+        st.perform = true;
+        page.update(&mut ui, &st);
+        assert_eq!(page.cols(), crate::widgets::LARGE_COLS);
+        assert_eq!(page.first_track, 6, "track 11's page: 7 to 12");
+        let g = ui.get::<ClipGrid>(CLIPS).unwrap();
+        assert_eq!((g.first_track, g.cols()), (6, 6));
+        let rows = page.rows_seen;
+        assert!((1..5).contains(&rows), "{rows}");
+        let on = ev(CLIPS, EventKind::Toggle(ROWS + PAGE_ON));
+        let back = ev(CLIPS, EventKind::Toggle(ROWS + PAGE_BACK));
+        assert!(page.page_tracks(&on, &st));
+        assert_eq!(page.first_track, 12);
+        assert!(page.page_tracks(&on, &st));
+        assert!(page.page_tracks(&on, &st));
+        assert_eq!(page.first_track, 18, "the last page");
+        assert!(page.page_tracks(&back, &st));
+        assert_eq!(page.first_track, 12);
+        // Make: eight across, the page on a multiple of eight.
+        st.perform = false;
+        page.update(&mut ui, &st);
+        assert_eq!(page.cols(), GRID_COLS);
+        assert_eq!(page.first_track, 8);
     }
 
     #[test]
