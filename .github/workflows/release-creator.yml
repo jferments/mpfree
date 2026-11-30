@@ -408,8 +408,12 @@ jobs:
     name: Installer for macOS (Apple silicon and Intel .dmg)
     needs: programs
     if: github.event_name == 'push' || inputs.macos
-    runs-on: macos-14
+    # macos-14 is no longer offered (30 Nov: "not supported"); macos-15 built
+    # the creator on 22 Nov. Built for macOS 11 or newer, as Info.plist says.
+    runs-on: macos-15
     timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     permissions:
       contents: write
     steps:

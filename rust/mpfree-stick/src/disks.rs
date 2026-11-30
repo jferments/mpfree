@@ -898,9 +898,14 @@ mod imp {
         let mut locks = Vec::new();
         if write {
             let n = number(&info)?;
+            // A stick with no partitions (wiped, or never set up) has no
+            // volumes to lock. Get-Partition then reports an error, and
+            // PowerShell's exit code follows the last statement only, so
+            // the partitions are fetched first and the disk itself must exist.
             let paths = powershell(&format!(
-                "Get-Partition -DiskNumber {n} -ErrorAction SilentlyContinue | ForEach-Object {{ $_.AccessPaths }} | \
-                 Where-Object {{ $_ -like '\\\\?\\Volume*' }}"
+                "$null = Get-Disk -Number {n} -ErrorAction Stop; \
+                 $p = @(Get-Partition -DiskNumber {n} -ErrorAction SilentlyContinue); \
+                 $p | ForEach-Object {{ $_.AccessPaths }} | Where-Object {{ $_ -like '\\\\?\\Volume*' }}"
             ))?;
             for p in paths
                 .lines()

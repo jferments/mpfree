@@ -49,7 +49,8 @@ env:
 jobs:
   linux:
     name: Installer disks (Linux, a loop device)
-    runs-on: ubuntu-24.04
+    # The release's Linux job's runner, the oldest Linux the AppImage is for.
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +82,8 @@ jobs:
 
   macos:
     name: Installer disks (macOS, hdiutil)
-    runs-on: macos-14
+    # The release's macOS job's runner (macos-14 is no longer offered).
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
