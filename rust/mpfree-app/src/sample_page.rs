@@ -111,7 +111,7 @@ use mpfree_sampler_ui::source::{cache_file, SourceView};
 use mpfree_sampler_ui::wave_tab::{
     self, duration_text, mode_label, Tool, WaveAction, WaveState, WaveTab,
 };
-use mpfree_sampler_ui::widgets::SettingList;
+use mpfree_sampler_ui::widgets::{BarStepper, SettingList};
 use mpfree_seq::{Clip, Lock, Note};
 use mpfree_stretch::budget::NO_ROOM;
 use mpfree_stretch::sched::Priority;
@@ -741,8 +741,39 @@ pub fn save_export(
     Ok(folder)
 }
 
-/// The warp for a sound kept as whole bars played at `bpm` (none when
-/// not), and what the log line adds for it.
+/// The Memory stepper's values, in its order (step 22's canvas, board
+/// "The rule for each sound").
+const MEMORY_RULES: [model::MemoryRule; 3] = [
+    model::MemoryRule::Automatic,
+    model::MemoryRule::Keep,
+    model::MemoryRule::Stream,
+];
+
+/// A rule for memory as the Memory stepper names it.
+fn memory_word(r: model::MemoryRule) -> &'static str {
+    match r {
+        model::MemoryRule::Automatic => "Automatic",
+        model::MemoryRule::Keep => "Keep in memory",
+        model::MemoryRule::Stream => "Prefer streaming",
+    }
+}
+
+/// What a rule for memory does, as the hint line says it (the canvas's
+/// words).
+fn memory_says(r: model::MemoryRule) -> &'static str {
+    match r {
+        model::MemoryRule::Automatic => {
+            "whole in memory when it fits beside what plays, from the stick when it doesn't"
+        }
+        model::MemoryRule::Keep => {
+            "always whole; when there isn't room the pad says what is missing and stays silent"
+        }
+        model::MemoryRule::Stream => {
+            "from the stick even when it would fit, to leave memory for other things"
+        }
+    }
+}
+
 /// Whether `a` edits the sound shown or reads its samples (a mark moved,
 /// Normalize, Process, a slice exported or put on an audio track), so a
 /// sound on the stick loads whole first. Hearing it, the Sound section's
@@ -765,6 +796,8 @@ fn edits_the_sound(a: &WaveAction) -> bool {
     }
 }
 
+/// The warp for a sound kept as whole bars played at `bpm` (none when
+/// not), and what the log line adds for it.
 fn warp_at(bpm: Option<f64>) -> (Option<Warp>, String) {
     let warp = bpm.map(|b| Warp::new((b as f32).clamp(*WARP_BPM.start(), *WARP_BPM.end())));
     let warped = warp
@@ -899,9 +932,20 @@ type KitLoading = (Receiver<Read>, usize, String);
 /// Kits read from a file, with what was converted to the output's rate
 /// on the way ([`opened_at_rate`]), one log line each.
 type Read = Result<(Opened, Vec<String>), String>;
-/// A project's kits as opened: [`Read`]'s, and the views read from the
-/// sounds' cache files ([`cached_views`]).
-type ProjectRead = Result<(Opened, Vec<String>, Vec<Arc<SourceView>>, Vec<OnStick>), String>;
+/// A project's kits as opened: [`Read`]'s, the views read from the
+/// sounds' cache files ([`cached_views`]), the sounds left on the stick,
+/// and every sound read from the project's files, as read (one converted
+/// to the output's rate after is only in memory).
+type ProjectRead = Result<
+    (
+        Opened,
+        Vec<String>,
+        Vec<Arc<SourceView>>,
+        Vec<OnStick>,
+        HashSet<SourceId>,
+    ),
+    String,
+>;
 
 pub type ReadSample = Box<dyn Fn(&str) -> Result<Vec<u8>, String> + Send>;
 
@@ -1192,6 +1236,16 @@ pub struct SamplePage {
     stick_on: bool,
     stick: StickSounds,
     wholes: (mpsc::Sender<Whole>, Receiver<Whole>),
+    /// The wheel's row is the Memory stepper on the bar, the page's first
+    /// row (sampler plan step 22c-3b), not the panel's.
+    memory_row: bool,
+    /// The bar's Memory stepper is owed a redraw (a save, Dev's Pads from
+    /// the stick): drawn on the next tick that shows the page.
+    memory_stale: bool,
+    /// The sounds the project keeps a file of: read when it opened, or
+    /// written by a save since. Any other is only in memory, so it can't
+    /// play from the stick, and the Memory stepper is faint on it.
+    in_files: HashSet<SourceId>,
     /// What the project's kits left out, a few words each, for the app
     /// ([`SamplePage::take_left_out`]).
     left_out: Vec<String>,
@@ -1430,6 +1484,9 @@ impl SamplePage {
             stick_on: false,
             stick: StickSounds::new(),
             wholes: mpsc::channel(),
+            memory_row: false,
+            memory_stale: false,
+            in_files: HashSet::new(),
             left_out: Vec::new(),
             kit_loading: None,
             loading: None,
@@ -2359,6 +2416,32 @@ impl SamplePage {
     pub fn pick_row(&mut self, ui: &mut Ui, delta: i32) -> Option<UiEvent> {
         let name = self.list()?;
         let editing = self.editing;
+        // The bar's Memory stepper is the Sample page's first row, above
+        // the panel's (sampler plan step 22c-3b).
+        if name == wave_tab::REGION && self.memory_stepper().is_some() {
+            if self.memory_row {
+                if delta <= 0 {
+                    return None;
+                }
+                self.memory_row = false;
+                self.show_memory(ui);
+                let l = ui.get_mut::<SettingList>(name)?;
+                let last = l.rows.len().checked_sub(1)? as i64;
+                let k = i64::from(delta - 1).clamp(0, last) as usize;
+                l.editing = editing;
+                l.selected = k;
+                return Some(UiEvent {
+                    widget: name.to_string(),
+                    kind: EventKind::Select(k),
+                });
+            }
+            if delta < 0 && ui.get::<SettingList>(name).is_some_and(|l| l.selected == 0) {
+                return Some(UiEvent {
+                    widget: wave_tab::BAR.to_string(),
+                    kind: EventKind::Select(mpfree_sampler_ui::widgets::STEPPER),
+                });
+            }
+        }
         let l = ui.get_mut::<SettingList>(name)?;
         let last = l.rows.len().checked_sub(1)? as i64;
         let k = (l.selected as i64 + i64::from(delta)).clamp(0, last) as usize;
@@ -2384,6 +2467,19 @@ impl SamplePage {
             PAGE => self.list()?,
             _ => return None,
         };
+        // The Memory stepper picked: a tap on its ‹ or ›.
+        if self.memory_row && self.memory_stepper().is_some() {
+            use mpfree_sampler_ui::widgets::{STEPPER_LESS, STEPPER_MORE};
+            let arrow = if delta < 0 {
+                STEPPER_LESS
+            } else {
+                STEPPER_MORE
+            };
+            return Some(UiEvent {
+                widget: wave_tab::BAR.to_string(),
+                kind: EventKind::Tab(arrow),
+            });
+        }
         let index = ui.get::<SettingList>(name)?.selected;
         Some(UiEvent {
             widget: name.to_string(),
@@ -2394,6 +2490,9 @@ impl SamplePage {
     /// The picked row is a button (the Pad list's Effects): the wheel's
     /// push presses it, as a tap would, instead of opening it for the wheel.
     pub fn button_row(&self, ui: &Ui) -> Option<UiEvent> {
+        if self.memory_row {
+            return None;
+        }
         let name = self.list()?;
         let l = ui.get::<SettingList>(name)?;
         // A faint button (Edit pad on a pad with no layers) says why.
@@ -2515,6 +2614,7 @@ impl SamplePage {
                 }
             }
         }
+        self.show_memory(ui);
         self.shown_heads.clear();
         if let Some(tab) = self.tab.as_ref() {
             tab.set_playheads(ui, &[]);
@@ -2991,6 +3091,23 @@ impl SamplePage {
             self.show_track_kit();
             self.refresh_if_stale(ui);
             return;
+        }
+        // A touch on the panel picks its row there: the wheel leaves the
+        // bar's Memory stepper.
+        if self.memory_row && ev.widget == wave_tab::REGION {
+            self.memory_row = false;
+            self.show_memory(ui);
+        }
+        // The bar's Memory stepper (sampler plan step 22c-3b): its name
+        // picks it, ‹ and › step the sound's rule.
+        if ev.widget == wave_tab::BAR {
+            use mpfree_sampler_ui::widgets::{STEPPER, STEPPER_LESS, STEPPER_MORE};
+            match ev.kind {
+                EventKind::Select(STEPPER) => return self.pick_memory(ui),
+                EventKind::Tab(STEPPER_LESS) => return self.step_memory(ui, -1),
+                EventKind::Tab(STEPPER_MORE) => return self.step_memory(ui, 1),
+                _ => {}
+            }
         }
         // A layer chip on the bar (step 15e's follow-up).
         if let EventKind::Tab(t) = ev.kind {
@@ -6721,9 +6838,15 @@ impl SamplePage {
                     Ok(s)
                 });
                 let _ = tx.send(r.map(|o| {
+                    let files: HashSet<SourceId> = o
+                        .kits
+                        .iter()
+                        .flat_map(|(_, p)| p.sources())
+                        .map(|s| s.id())
+                        .collect();
                     let (o, said) = opened_at_rate(o, rate, free);
                     let views = cached_views(&o, &read);
-                    (o, said, views, stick)
+                    (o, said, views, stick, files)
                 }));
             },
         ));
@@ -6914,8 +7037,17 @@ impl SamplePage {
         };
         self.opening = None;
         match r {
-            Ok((o, converted, views, stick)) => {
+            Ok((o, converted, views, stick, files)) => {
                 self.apply_opened(ui, o);
+                // The sounds read from its files, still as read.
+                self.in_files = self
+                    .projects
+                    .iter()
+                    .flat_map(|p| p.sources())
+                    .map(|s| s.id())
+                    .filter(|id| files.contains(id))
+                    .collect();
+                self.memory_stale = true;
                 // The sounds left on the stick: the last project's that no
                 // kit uses now close there.
                 self.prune_stick();
@@ -7041,6 +7173,8 @@ impl SamplePage {
         self.left_out.clear();
         self.loading = None;
         self.assign = None;
+        // A new project keeps no file of any sound yet.
+        self.in_files.clear();
         let rate = self.rate;
         let n = projects.len();
         self.set_kits(ui, projects, rate);
@@ -7800,6 +7934,9 @@ impl SamplePage {
         self.poll_auto(ui, showing);
         self.poll_process(ui, showing);
         self.poll_open(ui);
+        if showing && std::mem::take(&mut self.memory_stale) {
+            self.show_memory(ui);
+        }
         let whole = self.poll_wholes();
         self.poll_kit(ui);
         self.poll_load(ui);
@@ -8666,6 +8803,7 @@ impl SamplePage {
             return;
         }
         self.stick_on = on;
+        self.memory_stale = true;
         if !on {
             self.load_stick_sounds();
         }
@@ -9987,13 +10125,187 @@ impl SamplePage {
     /// The sound the Wave page shows, when it plays from the stick with
     /// none of its samples in memory: its id and name.
     fn shown_on_stick(&self) -> Option<(SourceId, String)> {
+        let (s, _) = self.shown_sound()?;
+        (!s.loaded()).then(|| (s.id(), s.name.clone()))
+    }
+
+    /// The sound the Wave page shows (the layer its tools edit), and how
+    /// that layer plays it.
+    fn shown_sound(&self) -> Option<(&Source, PlayMode)> {
         let p = self.projects.get(self.kit)?;
         let sound = match self.shown_take() {
             Some(i) => p.take(i)?,
             None => p.pad(self.pad)?,
         };
-        let s = p.source(sound.layers.get(self.layer())?.region.source)?;
-        (!s.loaded()).then(|| (s.id(), s.name.clone()))
+        let region = &sound.layers.get(self.layer())?.region;
+        Some((p.source(region.source)?, region.mode))
+    }
+
+    /// The bar's Memory stepper for the sound shown (sampler plan step
+    /// 22c-3b; step 22's canvas, board "The rule for each sound", option
+    /// A): where it plays from. Only on the Sample page with a sound, and
+    /// only while Dev's Pads from the stick is on. Faint, saying why, on a
+    /// Granular sound and on one only in memory.
+    fn memory_stepper(&self) -> Option<BarStepper> {
+        if !self.stick_on || self.page() != PAGE || self.state.is_none() {
+            return None;
+        }
+        let (s, mode) = self.shown_sound()?;
+        let faint = if mode == PlayMode::Granular {
+            Some(
+                "Memory: a Granular sound always plays from memory, where its grains read from"
+                    .to_string(),
+            )
+        } else if s.loaded() && !self.in_files.contains(&s.id()) {
+            Some(format!(
+                "Memory: {} isn't saved yet, so it is only in memory · save the project to set it",
+                s.name
+            ))
+        } else {
+            None
+        };
+        Some(BarStepper {
+            label: "Memory".to_string(),
+            value: memory_word(s.memory).to_string(),
+            picked: self.memory_row,
+            faint,
+        })
+    }
+
+    /// The bar shows the Memory stepper as it is now, and the panel
+    /// outlines its row only while the stepper isn't picked. Only a change
+    /// is drawn.
+    fn show_memory(&mut self, ui: &mut Ui) {
+        let stepper = self.memory_stepper();
+        if stepper.is_none() && self.memory_row {
+            self.memory_row = false;
+        }
+        let stepper = stepper.map(|s| BarStepper {
+            picked: self.memory_row,
+            ..s
+        });
+        use mpfree_sampler_ui::widgets::PadBar;
+        if ui
+            .get::<PadBar>(wave_tab::BAR)
+            .is_some_and(|b| b.stepper != stepper)
+        {
+            if let Some(b) = ui.get_mut::<PadBar>(wave_tab::BAR) {
+                b.stepper = stepper;
+            }
+        }
+        let outlined = !self.memory_row;
+        if ui
+            .get::<SettingList>(wave_tab::REGION)
+            .is_some_and(|l| l.outlined != outlined)
+        {
+            if let Some(l) = ui.get_mut::<SettingList>(wave_tab::REGION) {
+                l.outlined = outlined;
+            }
+        }
+    }
+
+    /// While the wheel's row is the Memory stepper: what the hint line
+    /// says (the canvas's "the row picked"), the rule and what it does, or
+    /// why it can't change.
+    pub fn memory_hint(&self) -> Option<String> {
+        if !self.memory_row {
+            return None;
+        }
+        let st = self.memory_stepper()?;
+        if let Some(why) = st.faint {
+            return Some(why);
+        }
+        let (s, _) = self.shown_sound()?;
+        let mut line = format!("Memory: {} · {}", st.value, memory_says(s.memory));
+        // A rule that moves the sound to the stick waits for the next
+        // open: a sound in memory is moved nowhere while it plays.
+        if s.memory == model::MemoryRule::Stream && s.loaded() {
+            line.push_str(" · from the next time the project opens");
+        }
+        Some(line)
+    }
+
+    /// The Memory stepper's name tapped, or the wheel come up to it: it is
+    /// the wheel's row, and faint, says why.
+    fn pick_memory(&mut self, ui: &mut Ui) {
+        let Some(st) = self.memory_stepper() else {
+            return;
+        };
+        self.memory_row = true;
+        if let Some(why) = st.faint {
+            self.told.push(why);
+        }
+        self.show_memory(ui);
+    }
+
+    /// The Memory stepper stepped `delta` (‹ or ›, - / +, the wheel once
+    /// pushed): the sound's rule, one undo step. Keep in memory loads a
+    /// sound left on the stick whole now; Prefer streaming moves one in
+    /// memory at the next open. Faint, it says why and changes nothing.
+    fn step_memory(&mut self, ui: &mut Ui, delta: i32) {
+        let Some(st) = self.memory_stepper() else {
+            return;
+        };
+        self.memory_row = true;
+        if let Some(why) = st.faint {
+            self.told.push(why);
+            self.show_memory(ui);
+            return;
+        }
+        let Some((s, _)) = self.shown_sound() else {
+            return;
+        };
+        let (id, name, was, loaded) = (s.id(), s.name.clone(), s.memory, s.loaded());
+        let at = MEMORY_RULES.iter().position(|r| *r == was).unwrap_or(0);
+        let to = at as i32 + delta.signum();
+        let Some(&rule) = usize::try_from(to).ok().and_then(|k| MEMORY_RULES.get(k)) else {
+            let way = if delta < 0 { "lower" } else { "higher" };
+            self.told.push(format!(
+                "Memory stays {}: it goes no {way} here",
+                memory_word(was)
+            ));
+            self.show_memory(ui);
+            return;
+        };
+        self.lift();
+        let kit = self.kit;
+        match self.change_kit(kit, Change::Memory { sound: id, rule }, None) {
+            Ok(_) => {
+                self.lines
+                    .push(format!("sample: {name}'s Memory is {}", memory_word(rule)));
+                if rule == model::MemoryRule::Keep && !loaded {
+                    self.load_from_stick(id, &name, " to keep it in memory");
+                }
+            }
+            Err(e) => {
+                let line = format!("sample: {name}'s Memory not changed ({e})");
+                self.told.push(line.clone());
+                self.lines.push(line);
+            }
+        }
+        self.show_memory(ui);
+    }
+
+    /// The sounds the kits hold, each once: what a save writes, for
+    /// [`SamplePage::saved`] once it has.
+    pub fn sound_ids(&self) -> Vec<SourceId> {
+        let mut seen = HashSet::new();
+        self.projects
+            .iter()
+            .flat_map(|p| p.sources())
+            .map(|s| s.id())
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+
+    /// A save of the project wrote `ids` ([`SamplePage::sound_ids`] as it
+    /// began): the project keeps a file of each from now on.
+    pub fn saved(&mut self, ids: &[SourceId]) {
+        let before = self.in_files.len();
+        self.in_files.extend(ids.iter().copied());
+        if self.in_files.len() != before {
+            self.memory_stale = true;
+        }
     }
 
     /// Loads sound `id` (`name`) whole from the stick, once, saying so with

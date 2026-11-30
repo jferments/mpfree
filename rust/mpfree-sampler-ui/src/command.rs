@@ -25,8 +25,8 @@ use std::ops::Range;
 use mpfree_sampler::autosample::Instrument;
 use mpfree_sampler::engine::PadField;
 use mpfree_sampler::model::{
-    ChopMode, ChopSet, Fade, GrainParams, KeysPlay, Layer, ModelError, Pad, PadsPlay, PlayMode,
-    Project, Region, Source, SourceId, Warp, KEPT_CHOP, MAX_LAYERS,
+    ChopMode, ChopSet, Fade, GrainParams, KeysPlay, Layer, MemoryRule, ModelError, Pad, PadsPlay,
+    PlayMode, Project, Region, Source, SourceId, Warp, KEPT_CHOP, MAX_LAYERS,
 };
 use mpfree_sampler::scene;
 
@@ -212,6 +212,12 @@ pub enum Change {
     /// ([`Made::put_back`]). Nothing stored, or nothing changed since,
     /// changes nothing.
     SceneReturn,
+    /// The kit's sound `sound` set to play by `rule`: whole in memory, from
+    /// the stick, or as fits (the Sample page's Memory, sampler plan step
+    /// 22c-3b), one undo step. Nothing that plays changes: it is saved
+    /// with the kit, and the app places the sound by it when the project
+    /// next opens. The same rule again changes nothing.
+    Memory { sound: SourceId, rule: MemoryRule },
 }
 
 /// Scene A or B of the scene strip.
@@ -550,6 +556,16 @@ impl Change {
                     .unwrap_or(Err(ModelError::BadTake))?;
                 p.edit_take(*take, gesture, move |t| *t = next)?;
             }
+            Change::Memory { sound, rule } => {
+                let s = p.source(*sound).ok_or(ModelError::UnknownSource)?;
+                if s.memory == *rule {
+                    return Ok(Made {
+                        nothing: true,
+                        ..made
+                    });
+                }
+                p.set_memory(*sound, *rule)?;
+            }
             Change::NameTake { take, name } => {
                 let name = name.trim();
                 let now = p.take(*take).ok_or(ModelError::BadTake)?;
@@ -692,7 +708,8 @@ impl Change {
             | Change::OnTake { .. }
             | Change::NameTake { .. }
             | Change::SceneStore(_)
-            | Change::SceneReturn => None,
+            | Change::SceneReturn
+            | Change::Memory { .. } => None,
             Change::Keep { onto, .. } => match onto {
                 Landing::Pad(pad) => Some(*pad),
                 Landing::Take => None,
@@ -719,9 +736,10 @@ impl Change {
 
 impl Change {
     /// Whether it can change what the kit plays, so the kit's view must go
-    /// to the audio thread again. A chop kept changes only what is saved.
+    /// to the audio thread again. A chop kept, and a sound's rule for
+    /// memory, change only what is saved.
     pub fn plays(&self) -> bool {
-        !matches!(self, Change::KeepChop { .. })
+        !matches!(self, Change::KeepChop { .. } | Change::Memory { .. })
     }
 }
 
@@ -1494,6 +1512,38 @@ mod tests {
         assert_eq!((again.nothing, again.put_back), (true, Some((0, 0))));
         assert_eq!(steps(&mut p.clone()), before + 2);
         assert!(Change::SceneReturn.renames() && Change::SceneStore(SceneSlot::B).plays());
+    }
+
+    /// A sound's rule for memory (the Sample page's Memory, sampler plan
+    /// step 22c-3b): one undo step that plays nothing new, and the same
+    /// rule again is none.
+    #[test]
+    fn a_sounds_rule_for_memory_is_one_step_that_plays_nothing_new() {
+        let (base, hit, _) = kit();
+        let mut p = base.clone();
+        let before = steps(&mut p.clone());
+        let keep = Change::Memory {
+            sound: hit,
+            rule: MemoryRule::Keep,
+        };
+        assert!(!keep.make(&mut p, None).expect("kept").nothing);
+        assert_eq!(p.source(hit).map(|s| s.memory), Some(MemoryRule::Keep));
+        assert!(same(&p, &base), "no pad changes");
+        assert_eq!(steps(&mut p.clone()), before + 1);
+        assert!(keep.make(&mut p, None).expect("again").nothing);
+        assert_eq!(
+            steps(&mut p.clone()),
+            before + 1,
+            "the same rule is no step"
+        );
+        assert!(p.undo());
+        assert_eq!(p.source(hit).map(|s| s.memory), Some(MemoryRule::Automatic));
+        assert!(!keep.plays() && !keep.renames() && keep.pad().is_none());
+        let unknown = Change::Memory {
+            sound: SourceId(7),
+            rule: MemoryRule::Stream,
+        };
+        assert_eq!(unknown.apply(&mut p, None), Err(ModelError::UnknownSource));
     }
 
     #[test]
