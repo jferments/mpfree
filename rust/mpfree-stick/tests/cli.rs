@@ -187,7 +187,7 @@ fn makes_and_looks_after_a_stick() {
     let o = stick(&["inspect", "--device", &d]);
     let out = text(&o);
     assert!(
-        out.contains("made: MPFree stick, made by MPFree USB creator"),
+        out.contains("made: MPFree stick, made by MPFree Installer"),
         "{out}"
     );
     assert!(out.contains("setup mode: install"));
@@ -411,6 +411,49 @@ fn makes_and_looks_after_a_stick() {
         "{}",
         text(&o)
     );
+    // --keep-data on a stick that isn't MPFree's (the window guesses by a drive
+    // named MPFREE on macOS and Windows): nothing is written, and the window
+    // asks for the erase tick instead.
+    let other = t.0.join("other.img");
+    std::fs::File::create(&other)
+        .unwrap()
+        .set_len(16_000_000_000)
+        .unwrap();
+    let o_dev = other.display().to_string();
+    let other_write = |extra: &[&str]| {
+        let mut args = vec![
+            "write",
+            &upd,
+            "--device",
+            &o_dev,
+            "--yes-erase",
+            &o_dev,
+            "--programs",
+            &progs,
+            "--any-update",
+            "--work",
+            &work,
+        ];
+        args.extend_from_slice(extra);
+        stick(&args)
+    };
+    let o = other_write(&["--keep-data"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains(mpfree_stick::stick::NOT_AN_MPFREE_STICK),
+        "{}",
+        text(&o)
+    );
+    let mut first = vec![0u8; 4 << 20];
+    std::io::Read::read_exact(&mut std::fs::File::open(&other).unwrap(), &mut first).unwrap();
+    assert!(first.iter().all(|&b| b == 0), "nothing written");
+    // The same stick with the erase tick (no --keep-data) is written.
+    let o = other_write(&[]);
+    assert!(o.status.success(), "{}", text(&o));
+    // Now an MPFree stick never started: an update keeps it.
+    let o = other_write(&["--keep-data"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let _ = std::fs::remove_file(&other);
     assert!(text(&stick(&["help"])).contains("only been tested on the MPC One (Gen 1)"));
     assert!(!stick(&["frobnicate"]).status.success());
 }

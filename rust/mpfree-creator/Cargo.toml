@@ -1,9 +1,10 @@
 [package]
 name = "mpfree-creator"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
-description = "The MPFree USB creator: makes an MPFree boot stick for the MPC One (Gen 1) from the owner's own Akai update file"
+description = "MPFree Installer (the USB creator): makes an MPFree boot stick for the MPC One (Gen 1) from the owner's own Akai update file"
+license = "MIT"
 
 # Its own workspace: the window toolkit is large, and only the creator needs it.
 [workspace]
@@ -11,6 +12,29 @@ description = "The MPFree USB creator: makes an MPFree boot stick for the MPC On
 [dependencies]
 mpfree-stick = { path = "../mpfree-stick" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+
+[build-dependencies]
+# The Windows .exe's icon and version information (build.rs), with MSVC's rc.exe.
+embed-resource = "3"
+
+# Linux: the .deb the release workflow makes with cargo-deb (release-creator.yml).
+# The program goes in as mpfree-installer, with its menu entry and icon;
+# pkexec gives it the password prompt that writing a stick needs.
+[package.metadata.deb]
+name = "mpfree-installer"
+maintainer = "jferments <158022198+jferments@users.noreply.github.com>"
+copyright = "MPFree's authors"
+extended-description = """\
+Puts MPFree on a USB stick for the Akai MPC One (Gen 1), made from your own \
+copy of Akai's MPC 3.10.1 USB update. Tested on the MPC One (Gen 1) only."""
+section = "sound"
+priority = "optional"
+depends = "$auto, pkexec | policykit-1"
+assets = [
+    ["target/release/mpfree-creator", "usr/bin/mpfree-installer", "755"],
+    ["packaging/mpfree-installer.desktop", "usr/share/applications/", "644"],
+    ["packaging/mpfree-installer.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+]
 
 [profile.release]
 opt-level = 3

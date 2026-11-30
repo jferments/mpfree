@@ -1,0 +1,153 @@
+name: Installer disks
+
+# Writes a whole MPFree stick onto a disk image that each system has attached
+# as a disk, through the installer's own disk code: the list of disks,
+# unmounting or locking, the raw write, the read-back, an update that keeps
+# partition 4, and an update refused on a disk that isn't MPFree's. A loop
+# device on Linux, `hdiutil attach -nomount` on macOS, a VHD through diskpart
+# on Windows. From the made-up update the tests use, never Akai's file.
+#
+# The test is rust/mpfree-stick/tests/disk_image.rs. It needs the
+# `disk-image-tests` feature, which lets the disk list include disks the
+# system calls disk images (MPFREE_STICK_TEST_DISK_IMAGES=1); a released
+# installer is built without it and lists USB disks only.
+#
+# On GitHub's hosted runners (free for a public repository), on changes to the
+# installer's code. Not a required check, so the merge desk's trains don't
+# wait on GitHub's queue. See docs/dev/guides/testing-and-ci.md.
+
+on:
+  pull_request:
+    paths:
+      - rust/mpfree-stick/**
+      - rust/mpfree-diskimage/**
+      - rust/mpfree-creator/**
+      - rust/Cargo.lock
+      - .github/workflows/installer-disks.yml
+  push:
+    branches: [main]
+    paths:
+      - rust/mpfree-stick/**
+      - rust/mpfree-diskimage/**
+      - rust/mpfree-creator/**
+      - rust/Cargo.lock
+      - .github/workflows/installer-disks.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-disks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same pinned toolchain as CI's lint job and the release.
+  RUSTUP_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Installer disks (Linux, a loop device)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Build the test (with the disk-image-tests feature)
+        id: build
+        run: |
+          bin=$(cargo test --manifest-path rust/Cargo.toml -p mpfree-stick --features disk-image-tests \
+                  --test disk_image --locked --no-run --message-format=json \
+                | jq -r 'select(.reason == "compiler-artifact" and .target.name == "disk_image" and .executable != null) | .executable')
+          test -x "$bin"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+      - name: Attach a 16 GiB disk image as a loop device
+        id: disk
+        run: |
+          img="$RUNNER_TEMP/stick.img"
+          truncate -s 16G "$img"
+          dev=$(sudo losetup --find --show --partscan "$img")
+          echo "Attached $img as $dev"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+      - name: Write a whole stick onto it and update it (as root, as pkexec runs the installer)
+        run: |
+          sudo env MPFREE_STICK_TEST_DISK='${{ steps.disk.outputs.dev }}' MPFREE_STICK_TEST_DISK_IMAGES=1 \
+            '${{ steps.build.outputs.bin }}' --nocapture
+      - name: Detach it
+        if: always() && steps.disk.outputs.dev != ''
+        run: sudo losetup -d '${{ steps.disk.outputs.dev }}'
+
+  macos:
+    name: Installer disks (macOS, hdiutil)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Build the test (with the disk-image-tests feature)
+        id: build
+        run: |
+          bin=$(cargo test --manifest-path rust/Cargo.toml -p mpfree-stick --features disk-image-tests \
+                  --test disk_image --locked --no-run --message-format=json \
+                | jq -r 'select(.reason == "compiler-artifact" and .target.name == "disk_image" and .executable != null) | .executable')
+          test -x "$bin"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+      - name: Attach a 16 GiB disk image as a disk, nothing mounted
+        id: disk
+        run: |
+          img="$RUNNER_TEMP/stick.img"
+          mkfile -n 16g "$img"
+          dev=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$img" | awk 'NR == 1 {print $1}')
+          echo "Attached $img as $dev"
+          diskutil info "$dev"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+      - name: Write a whole stick onto it and update it (as root, as the installer's password prompt runs it)
+        run: |
+          sudo env MPFREE_STICK_TEST_DISK='${{ steps.disk.outputs.dev }}' MPFREE_STICK_TEST_DISK_IMAGES=1 \
+            '${{ steps.build.outputs.bin }}' --nocapture
+      - name: Detach it
+        if: always() && steps.disk.outputs.dev != ''
+        run: hdiutil detach -force '${{ steps.disk.outputs.dev }}'
+
+  windows:
+    name: Installer disks (Windows, a VHD)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - name: Attach a 16 GiB VHD as a disk (diskpart)
+        id: disk
+        run: |
+          # A .vhd, not a .vhdx: always 512-byte sectors, as the stick needs.
+          $vhd = Join-Path $env:RUNNER_TEMP 'stick.vhd'
+          $script = Join-Path $env:RUNNER_TEMP 'attach.txt'
+          "create vdisk file=`"$vhd`" maximum=16384 type=expandable`r`nattach vdisk" | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $disk = Get-DiskImage -ImagePath $vhd | Get-Disk
+          if ($disk.IsOffline) { Set-Disk -Number $disk.Number -IsOffline $false }
+          if ($disk.IsReadOnly) { Set-Disk -Number $disk.Number -IsReadOnly $false }
+          Get-Disk -Number $disk.Number | Format-List Number, FriendlyName, BusType, Location, Size, LogicalSectorSize, IsOffline, IsReadOnly, IsBoot, IsSystem
+          "dev=\\.\PhysicalDrive$($disk.Number)" >> $env:GITHUB_OUTPUT
+          "vhd=$vhd" >> $env:GITHUB_OUTPUT
+      - name: Write a whole stick onto it and update it (the runner is an administrator, as the installer's prompt makes it)
+        env:
+          MPFREE_STICK_TEST_DISK: ${{ steps.disk.outputs.dev }}
+          MPFREE_STICK_TEST_DISK_IMAGES: "1"
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p mpfree-stick --features disk-image-tests --test disk_image --locked -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Detach it
+        if: always() && steps.disk.outputs.vhd != ''
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP 'detach.txt'
+          "select vdisk file=`"${{ steps.disk.outputs.vhd }}`"`r`ndetach vdisk" | Set-Content -Encoding ascii $script
+          diskpart /s $script

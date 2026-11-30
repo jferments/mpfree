@@ -1593,6 +1593,33 @@ pub fn holds_data<R: ReadAt + ?Sized>(disk: &R) -> bool {
     disk.read_at(&mut magic, start + 1024 + 56).is_ok() && u16::from_le_bytes(magic) == 0xEF53
 }
 
+/// A new MPFree stick's partition 4, never started: MPFree's partition 4 (by
+/// name and start) with the first start's mark ([`MARK`]) at its start, so
+/// nothing of anyone's is on it yet. With [`existing_data`], what an update
+/// that keeps partition 4 may write over; any other stick is erased only
+/// when the person said so.
+pub fn marked_data<R: ReadAt + ?Sized>(disk: &R) -> bool {
+    let r = Recipe::load();
+    let Ok(table) = gpt::read(disk) else {
+        return false;
+    };
+    let Some(p) = table.part(4) else {
+        return false;
+    };
+    if p.name != r.data_name || p.first != r.data_start_sectors {
+        return false;
+    }
+    let mut head = vec![0u8; MARK.len()];
+    disk.read_at(&mut head, p.start_bytes()).is_ok() && head == MARK.as_bytes()
+}
+
+/// An update that keeps partition 4 stopped on a stick that holds neither
+/// MPFree's data partition nor a new one never started: what the window
+/// looks for to ask for the erase tick instead.
+pub const NOT_AN_MPFREE_STICK: &str =
+    "this stick does not hold MPFree's saved data (partition 4), \
+     so updating it would erase it: nothing was written";
+
 /// Marks partition 4 for the stick's first start: zeros its first MiB and
 /// writes MPFREE-FORMAT-ME and the token at its start.
 pub fn mark_data<W: WriteAt + ?Sized>(disk: &W, lay: &Layout, token: &str) -> io::Result<()> {

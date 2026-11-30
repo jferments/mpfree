@@ -1,38 +1,48 @@
-name: USB creator release
+name: MPFree Installer release
 
-# Builds the MPFree USB creator for Linux, Windows and macOS, each one file with
-# MPFree's programs for the MPC and its free drum kits inside it, and puts them
-# in a DRAFT GitHub release with their SHA-256 sums. Nothing is published until
-# the owner opens the draft and presses Publish. See
+# Builds MPFree Installer (the USB creator, rust/mpfree-creator) for Windows,
+# macOS and Linux, each with MPFree's programs for the MPC and its free drum
+# kits inside it, and puts them in a DRAFT GitHub release with their SHA-256
+# sums and a build attestation:
+#
+#   MPFree-Installer-X.Y.Z-windows-x64.exe     one program, nothing to install
+#   MPFree-Installer-X.Y.Z-macos.dmg           the app for Apple silicon and Intel
+#   MPFree-Installer-X.Y.Z-x86_64.AppImage     any 64-bit Linux with glibc 2.35+
+#   mpfree-installer_X.Y.Z_amd64.deb           Ubuntu 22.04+, Debian 12+, Mint 21+
+#
+# Nothing is published until the owner opens the draft and presses Publish. See
 # docs/dev/design/usb-creator.md, "Releases".
 #
-# Started by hand (Actions > USB creator release > Run workflow), or by pushing
-# a tag creator-vX.Y.Z that matches rust/mpfree-creator/Cargo.toml's version.
-# Not on pull requests: the creator itself is built on GitHub's own runners
-# (Linux on Ubuntu 22.04 for an old enough glibc, Windows, macOS), which count
-# against the account's Actions minutes (Windows twice, macOS ten times a Linux
-# minute). MPFree's programs for the MPC and the draft release use the
-# self-hosted runners, as CI does.
+# Started by hand (Actions > MPFree Installer release > Run workflow), or by
+# pushing a tag vX.Y.Z that matches rust/mpfree-creator/Cargo.toml's version
+# (one version for MPFree and its installer, which carries MPFree's programs).
+# Not on pull requests. The installer itself is built on GitHub's own runners
+# (Linux on Ubuntu 22.04 for an old enough glibc, Windows, macOS), free for a
+# public repository; MPFree's programs for the MPC and the draft release use
+# the self-hosted runners, as CI does. Signing: none yet. Windows gets
+# SignPath's step between the build and the upload once SignPath accepts the
+# project (it signs only a project already released); macOS gets Apple's
+# signing and notarization once a Developer ID is bought (before 1.0).
 
 on:
   workflow_dispatch:
     inputs:
       windows:
-        description: Build for Windows (a GitHub-hosted runner; about 10 minutes, counted twice)
+        description: Build for Windows (a GitHub-hosted runner, about 10 minutes)
         type: boolean
         default: true
       macos:
-        description: Build for macOS (a GitHub-hosted runner; about 15 minutes, counted ten times)
+        description: Build for macOS (a GitHub-hosted runner, about 15 minutes)
         type: boolean
         default: true
   push:
-    tags: ["creator-v*"]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: creator-release-${{ github.ref }}
+  group: installer-release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -62,17 +72,23 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: find /tmp -maxdepth 1 -name 'mpfree-*' -user "$(id -u)" -exec rm -rf {} +
       - uses: actions/checkout@v4
-      - name: The creator's version (and the tag, if a tag started this)
+      - name: The version (and the tag, if a tag started this)
         id: version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/mpfree-creator/Cargo.toml | head -n 1)
           test -n "$version"
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "creator-v$version" ]; then
-            echo "The tag ${GITHUB_REF_NAME} does not match rust/mpfree-creator/Cargo.toml's version $version (creator-v$version)."
+          # The stick records mpfree-stick's version (made-by.txt): the same one.
+          stick=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/mpfree-stick/Cargo.toml | head -n 1)
+          if [ "$stick" != "$version" ]; then
+            echo "rust/mpfree-stick/Cargo.toml says $stick, rust/mpfree-creator/Cargo.toml $version: give both the release's version."
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "The tag ${GITHUB_REF_NAME} does not match rust/mpfree-creator/Cargo.toml's version $version (v$version)."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Creator version $version"
+          echo "MPFree $version"
       - name: Keep the Cargo target between runs (self-hosted only)
         if: runner.environment == 'self-hosted'
         run: |
@@ -185,7 +201,7 @@ jobs:
             const assets = require('./tools/ci/release_assets.js');
             const ctx = { github, context, core };
             const version = process.env.VERSION;
-            const release = await assets.draft(ctx, `creator-v${version}`, `MPFree USB Creator ${version}`,
+            const release = await assets.draft(ctx, `v${version}`, `MPFree ${version} (beta)`,
               `Being built by ${context.workflow} run ${context.runId}.`);
             // An earlier run's files go: the creators are built afresh by this run.
             await assets.remove(ctx, release.id, () => true);
@@ -199,7 +215,7 @@ jobs:
             "$RUNNER_TEMP/free-kits/free-kits-credits.txt" --max-runs 10
 
   linux:
-    name: Creator for Linux (x86_64)
+    name: Installer for Linux (x86_64 AppImage and .deb)
     needs: programs
     # GitHub's Ubuntu 22.04, not the self-hosted runners: a program built against a
     # newer glibc (the runners' 2.39) won't start on Ubuntu 22.04 or Debian 12.
@@ -250,22 +266,76 @@ jobs:
           PY
           # The command line runs, and lists this machine's USB disks (none here) without failing.
           "$exe" --cli disks
-          out="$RUNNER_TEMP/out" && rm -rf "$out" && mkdir -p "$out/MPFree-USB-Creator-$version-linux-x86_64"
-          cp "$exe" "$out/MPFree-USB-Creator-$version-linux-x86_64/mpfree-creator"
-          tar -C "$out" -czf "$out/MPFree-USB-Creator-$version-linux-x86_64.tar.gz" "MPFree-USB-Creator-$version-linux-x86_64"
-          echo "PACKAGE=$out/MPFree-USB-Creator-$version-linux-x86_64.tar.gz" >> "$GITHUB_ENV"
+      - name: AppImage's tools (appimagetool and the static type2 runtime, which needs no libfuse2), checked against GitHub's digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Each file from its project's release, compared with the SHA-256 GitHub keeps for
+          # that release file; both hashes go in the log. The runtime is passed to appimagetool
+          # by hand, so it never downloads one itself.
+          tools="$RUNNER_TEMP/appimage-tools" && mkdir -p "$tools"
+          fetch() { # repo tag name
+            curl -fsSL --retry 4 -o "$tools/$3" "https://github.com/$1/releases/download/$2/$3"
+            got=$(sha256sum "$tools/$3" | cut -d' ' -f1)
+            want=$(gh api "repos/$1/releases/tags/$2" --jq ".assets[] | select(.name == \"$3\") | .digest" || true)
+            echo "$1 $2 $3: sha256 $got (GitHub: ${want:-none given})"
+            if [ -n "$want" ] && [ "$want" != "sha256:$got" ]; then
+              echo "$3 does not match GitHub's digest"; exit 1
+            fi
+            chmod +x "$tools/$3"
+          }
+          fetch AppImage/appimagetool continuous appimagetool-x86_64.AppImage
+          fetch AppImage/type2-runtime continuous runtime-x86_64
+      - name: The AppImage (one file, the icon and menu entry inside)
+        run: |
+          version='${{ needs.programs.outputs.version }}'
+          exe=rust/mpfree-creator/target/release/mpfree-creator
+          pack=rust/mpfree-creator/packaging
+          out="$RUNNER_TEMP/out" && rm -rf "$out" && mkdir -p "$out"
+          app="$RUNNER_TEMP/MPFree-Installer.AppDir" && rm -rf "$app"
+          install -Dm755 "$exe" "$app/usr/bin/mpfree-installer"
+          install -Dm644 "$pack/mpfree-installer.desktop" "$app/usr/share/applications/mpfree-installer.desktop"
+          install -Dm644 "$pack/mpfree-installer.png" "$app/usr/share/icons/hicolor/512x512/apps/mpfree-installer.png"
+          cp "$pack/mpfree-installer.desktop" "$pack/mpfree-installer.png" "$app/"
+          ln -s mpfree-installer.png "$app/.DirIcon"
+          ln -s usr/bin/mpfree-installer "$app/AppRun"
+          file="$out/MPFree-Installer-$version-x86_64.AppImage"
+          # appimagetool is itself an AppImage: extracted and run, so the runner needs no FUSE.
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$RUNNER_TEMP/appimage-tools/appimagetool-x86_64.AppImage" \
+            --no-appstream --runtime-file "$RUNNER_TEMP/appimage-tools/runtime-x86_64" "$app" "$file"
+          # It runs (extracted, as on a computer without FUSE) and lists the USB disks (none here).
+          APPIMAGE_EXTRACT_AND_RUN=1 "$file" --cli disks
+          ls -l "$file"
+          echo "APPIMAGE=$file" >> "$GITHUB_ENV"
+      - name: The .deb (installs mpfree-installer, its menu entry and icon; needs pkexec)
+        run: |
+          version='${{ needs.programs.outputs.version }}'
+          cargo install cargo-deb --locked --version '>=2'
+          file="$RUNNER_TEMP/out/mpfree-installer_${version}_amd64.deb"
+          cargo deb --manifest-path rust/mpfree-creator/Cargo.toml --no-build --no-strip --output "$file"
+          dpkg-deb --info "$file"
+          dpkg-deb --contents "$file"
+          # Installed as a musician would, it runs from the menu's command.
+          sudo apt-get install -y "$file"
+          test -f /usr/share/applications/mpfree-installer.desktop
+          mpfree-installer --cli disks
+          sudo apt-get remove -y mpfree-installer
+          echo "DEB=$file" >> "$GITHUB_ENV"
       - name: Into the draft release
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ needs.programs.outputs.release_id }}
-          FILE: ${{ env.PACKAGE }}
+          APPIMAGE: ${{ env.APPIMAGE }}
+          DEB: ${{ env.DEB }}
         with:
           script: |
             const assets = require('./tools/ci/release_assets.js');
-            await assets.upload({ github, context, core }, Number(process.env.RELEASE_ID), process.env.FILE);
+            const ctx = { github, context, core };
+            await assets.upload(ctx, Number(process.env.RELEASE_ID), process.env.APPIMAGE);
+            await assets.upload(ctx, Number(process.env.RELEASE_ID), process.env.DEB);
 
   windows:
-    name: Creator for Windows (x64)
+    name: Installer for Windows (x64 .exe)
     needs: programs
     if: github.event_name == 'push' || inputs.windows
     runs-on: windows-latest
@@ -305,13 +375,17 @@ jobs:
         run: |
           cargo test --manifest-path rust/Cargo.toml --locked -p mpfree-stick --lib -- disks:: update::
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Check it lists this machine's USB disks (none here) through PowerShell, and name it
+      - name: Check it lists this machine's USB disks (none here) through PowerShell, carries its icon and name, and name it
         run: |
           $version = '${{ needs.programs.outputs.version }}'
           $exe = 'rust/mpfree-creator/target/release/mpfree-creator.exe'
           $listed = & $exe --cli disks 2>&1 | Out-String
           if ($LASTEXITCODE) { Write-Output $listed; exit 1 }
           Write-Output $listed
+          # build.rs compiled the icon and version information in (rc.exe).
+          $info = (Get-Item $exe).VersionInfo
+          Write-Output "FileDescription: $($info.FileDescription), FileVersion: $($info.FileVersion)"
+          if ($info.FileDescription -ne 'MPFree Installer' -or $info.FileVersion -ne $version) { Write-Output 'The .exe has no version information: build.rs did not compile its resources.'; exit 1 }
           $dumpbin = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio' -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($dumpbin) {
             $deps = & $dumpbin.FullName /dependents $exe | Out-String
@@ -319,19 +393,19 @@ jobs:
             if ($deps -match 'VCRUNTIME') { Write-Output 'The creator needs the Visual C++ runtime: it should be linked in.'; exit 1 }
           }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item $exe "out/MPFree-USB-Creator-$version-windows-x64.exe"
+          Copy-Item $exe "out/MPFree-Installer-$version-windows-x64.exe"
       - name: Into the draft release
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ needs.programs.outputs.release_id }}
-          FILE: out/MPFree-USB-Creator-${{ needs.programs.outputs.version }}-windows-x64.exe
+          FILE: out/MPFree-Installer-${{ needs.programs.outputs.version }}-windows-x64.exe
         with:
           script: |
             const assets = require('./tools/ci/release_assets.js');
             await assets.upload({ github, context, core }, Number(process.env.RELEASE_ID), process.env.FILE);
 
   macos:
-    name: Creator for macOS (Apple silicon and Intel)
+    name: Installer for macOS (Apple silicon and Intel .dmg)
     needs: programs
     if: github.event_name == 'push' || inputs.macos
     runs-on: macos-14
@@ -364,23 +438,25 @@ jobs:
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --manifest-path rust/mpfree-creator/Cargo.toml --release --locked --target "$t"
           done
-      - name: One app for both, signed ad hoc (Apple silicon needs a signature; no Apple ID is paid for)
+      - name: One app for both, signed ad hoc (Apple silicon needs a signature; no Developer ID yet)
         run: |
           version='${{ needs.programs.outputs.version }}'
           t=rust/mpfree-creator/target
-          app="out/MPFree USB Creator.app"
-          mkdir -p "$app/Contents/MacOS"
+          app="out/MPFree Installer.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           lipo -create -output "$app/Contents/MacOS/mpfree-creator" \
             "$t/aarch64-apple-darwin/release/mpfree-creator" "$t/x86_64-apple-darwin/release/mpfree-creator"
+          cp rust/mpfree-creator/packaging/mpfree-installer.icns "$app/Contents/Resources/"
           cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleName</key><string>MPFree USB Creator</string>
-            <key>CFBundleDisplayName</key><string>MPFree USB Creator</string>
-            <key>CFBundleIdentifier</key><string>io.github.jferments.mpfree.creator</string>
+            <key>CFBundleName</key><string>MPFree Installer</string>
+            <key>CFBundleDisplayName</key><string>MPFree Installer</string>
+            <key>CFBundleIdentifier</key><string>io.github.jferments.mpfree.installer</string>
             <key>CFBundleExecutable</key><string>mpfree-creator</string>
+            <key>CFBundleIconFile</key><string>mpfree-installer</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>$version</string>
             <key>CFBundleVersion</key><string>$version</string>
@@ -395,12 +471,26 @@ jobs:
           lipo -info "$app/Contents/MacOS/mpfree-creator"
           # The command line runs, and lists this Mac's USB disks (none here) through diskutil.
           "$app/Contents/MacOS/mpfree-creator" --cli disks
-          (cd out && ditto -c -k --sequesterRsrc --keepParent "MPFree USB Creator.app" "MPFree-USB-Creator-$version-macos.zip")
+      - name: The .dmg (opens to the app and the Applications folder to drag it to)
+        run: |
+          version='${{ needs.programs.outputs.version }}'
+          stage="$RUNNER_TEMP/dmg" && rm -rf "$stage" && mkdir -p "$stage"
+          ditto "out/MPFree Installer.app" "$stage/MPFree Installer.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "MPFree Installer" -srcfolder "$stage" -fs HFS+ -format UDZO -ov \
+            "out/MPFree-Installer-$version-macos.dmg"
+          hdiutil verify "out/MPFree-Installer-$version-macos.dmg"
+          # What the musician gets: the app inside, still signed, and it runs.
+          mnt=$(hdiutil attach -nobrowse -readonly "out/MPFree-Installer-$version-macos.dmg" | awk -F'\t' '/\/Volumes\// {print $NF}')
+          codesign --verify --deep --strict "$mnt/MPFree Installer.app"
+          "$mnt/MPFree Installer.app/Contents/MacOS/mpfree-creator" --cli disks
+          hdiutil detach "$mnt"
+          ls -l out
       - name: Into the draft release
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ needs.programs.outputs.release_id }}
-          FILE: out/MPFree-USB-Creator-${{ needs.programs.outputs.version }}-macos.zip
+          FILE: out/MPFree-Installer-${{ needs.programs.outputs.version }}-macos.dmg
         with:
           script: |
             const assets = require('./tools/ci/release_assets.js');
@@ -422,7 +512,7 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
-      - name: The creators and the free kits' credits, from the draft release
+      - name: The installers and the free kits' credits, from the draft release
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ needs.programs.outputs.release_id }}
@@ -431,19 +521,23 @@ jobs:
           script: |
             const assets = require('./tools/ci/release_assets.js');
             const names = await assets.downloadAll({ github, context, core }, Number(process.env.RELEASE_ID),
-              n => n.startsWith('MPFree-USB-Creator-') || n === 'free-kits-credits.txt', process.env.DIR);
-            if (!names.some(n => n.endsWith('-linux-x86_64.tar.gz'))) core.setFailed('the draft has no Linux creator');
+              n => n.startsWith('MPFree-Installer-') || n.startsWith('mpfree-installer_') || n === 'free-kits-credits.txt',
+              process.env.DIR);
+            if (!names.some(n => n.endsWith('-x86_64.AppImage'))) core.setFailed('the draft has no Linux AppImage');
+            if (!names.some(n => n.endsWith('_amd64.deb'))) core.setFailed('the draft has no Linux .deb');
             if (!names.includes('free-kits-credits.txt')) core.setFailed('the draft has no free-kits-credits.txt');
       - name: SHA256SUMS
         run: |
           cd "$RUNNER_TEMP/release"
           ls -l
-          sha256sum MPFree-USB-Creator-* | tee SHA256SUMS
+          sha256sum MPFree-Installer-* mpfree-installer_* | tee SHA256SUMS
       - name: Build attestation (public repositories only; private ones need GitHub Enterprise)
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: ${{ runner.temp }}/release/MPFree-USB-Creator-*
+          subject-path: |
+            ${{ runner.temp }}/release/MPFree-Installer-*
+            ${{ runner.temp }}/release/mpfree-installer_*
       - name: The draft release, finished (the owner publishes it)
         uses: actions/github-script@v7
         env:
@@ -458,33 +552,46 @@ jobs:
             const ctx = { github, context, core };
             const version = process.env.VERSION;
             const dir = process.env.DIR;
-            const tag = `creator-v${version}`;
+            const tag = `v${version}`;
             const sums = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8');
+            const manual = 'https://github.com/jferments/mpfree/blob/main/docs/user/src/getting-started/installing.md';
             const body = [
-              `MPFree USB Creator ${version}: makes the MPFree stick for the MPC One (Gen 1) from your own copy of Akai's MPC 3.10.1 update.`,
+              `MPFree ${version} (beta), with MPFree Installer: it puts MPFree on a USB stick for your MPC One (Gen 1), made from your own copy of Akai's MPC 3.10.1 USB update. Nothing of Akai's is in these files.`,
               '',
-              'Tested on the MPC One (Gen 1) only. How to use it: docs/user/src/getting-started/installing.md.',
+              `Tested on the MPC One (Gen 1) only. The whole process, step by step: ${manual}`,
               '',
-              '- Linux (x86_64): unpack the .tar.gz and open mpfree-creator.',
-              '- Windows (x64): the .exe. It is not signed: on its first run, click More info, then Run anyway.',
-              '- macOS (11 or newer, Apple silicon or Intel): unzip, and move the app to Applications. It is not signed by Apple: the first time, macOS refuses to open it; open System Settings > Privacy & Security and click Open Anyway.',
+              '**Which file to download**',
+              '',
+              '| Your computer | The file |',
+              '|---|---|',
+              `| Windows 10 or 11 (64-bit) | MPFree-Installer-${version}-windows-x64.exe |`,
+              `| Mac with macOS 11 or newer (Apple silicon or Intel) | MPFree-Installer-${version}-macos.dmg |`,
+              `| Ubuntu 22.04 or newer, Debian 12, Linux Mint 21 or newer | mpfree-installer_${version}_amd64.deb |`,
+              `| Any other 64-bit Linux | MPFree-Installer-${version}-x86_64.AppImage |`,
+              '',
+              '**The first time you open it**',
+              '',
+              '- Windows: it is not signed yet, so Windows shows "Windows protected your PC". Click More info, then Run anyway.',
+              '- Mac: it is not signed by Apple yet, so the first time macOS refuses to open it. Open System Settings > Privacy & Security, scroll down, click Open Anyway (it shows for about an hour after you tried) and enter your password. After that it opens normally.',
+              '- Linux .deb: double-click it and install it; MPFree Installer is then in your apps.',
+              '- Linux AppImage: allow it to run (right-click > Properties > Allow executing file as program, or chmod +x), then double-click it.',
               '',
               "It carries MPFree's own drum kits and three free kits of real drums made from public-domain (CC0) libraries: Big Rusty Drums and Swirly Drums by Karoryfer Samples, and VCSL Percussion from Versilian Studios' VCSL. free-kits-credits.txt says which recording each pad comes from.",
               '',
               `Built from ${context.sha} by ${context.workflow} run ${context.runId}.`,
               '',
-              'SHA-256:',
+              'SHA-256 (and `gh attestation verify FILE --repo jferments/mpfree` checks a file was built here):',
               '```',
               sums.trim(),
               '```',
             ].join('\n');
-            const release = await assets.draft(ctx, tag, `MPFree USB Creator ${version}`, body);
+            const release = await assets.draft(ctx, tag, `MPFree ${version} (beta)`, body);
             if (release.id !== Number(process.env.RELEASE_ID)) {
               core.setFailed(`the draft for ${tag} is now id ${release.id}, not this run's ${process.env.RELEASE_ID}`);
               return;
             }
             await assets.upload(ctx, release.id, path.join(dir, 'SHA256SUMS'));
-            // The programs only travelled through the draft for the creator builds.
+            // The programs only travelled through the draft for the installer builds.
             await assets.remove(ctx, release.id, n => n === assets.PROGRAMS);
             core.notice(`Draft release ${tag}: ${release.html_url}`);
       - name: Keep the release on the CI VM

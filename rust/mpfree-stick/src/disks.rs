@@ -7,8 +7,14 @@
 //! `diskutil unmountDisk`, Windows: each volume locked and dismounted), and
 //! needs the rights to write a disk (root, an administrator).
 //!
-//! Linux is tested. macOS and Windows are written to their documented
-//! interfaces and checked to compile, but not yet tried on a real stick.
+//! Linux is tested. Windows has made one stick (17 Nov 2026); macOS is
+//! written to its documented interfaces and checked to compile, but not yet
+//! tried on a real stick. CI writes a whole stick onto a disk image attached
+//! as a disk on all three (the `disk-image-tests` feature, below).
+//!
+//! What the list shows of each stick (its drives, their names and how full
+//! they are, where it is plugged in) is read without administrator rights,
+//! so the window can show it before anything is erased.
 
 use crate::bad;
 use mpfree_diskimage::{ReadAt, WriteAt};
@@ -33,6 +39,47 @@ pub struct DiskInfo {
     /// Windows its setup partition's label. A guess for the window's
     /// wording; what a write keeps is decided on the disk itself.
     pub mpfree: bool,
+    /// The drives on it the system shows now (named or mounted ones), so
+    /// the person can tell it is the stick they mean before it is erased.
+    pub drives: Vec<Drive>,
+    /// Where it is plugged in, as the system names it (`USB port 2-1` on
+    /// Linux, Windows' location of the disk); empty where the system doesn't
+    /// say (macOS, for now).
+    pub place: String,
+}
+
+/// A drive (a partition the system reads) on a stick.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drive {
+    /// Its name (volume label): `USB DISK`, `MPFREE`; empty if it has none.
+    pub label: String,
+    /// Where the system shows it: `E:`, `/media/jay/USB DISK`,
+    /// `/Volumes/USB DISK`; empty when it is not mounted.
+    pub at: String,
+    /// Bytes in use and its size, where the system says (a mounted drive).
+    pub used: Option<(u64, u64)>,
+}
+
+impl Drive {
+    /// `USB DISK (E:), 14.2 of 32.0 GB used`.
+    pub fn describe(&self) -> String {
+        let mut s = if self.label.is_empty() {
+            "a drive with no name".to_string()
+        } else {
+            self.label.clone()
+        };
+        if !self.at.is_empty() {
+            s.push_str(&format!(" ({})", self.at));
+        }
+        if let Some((used, size)) = self.used {
+            s.push_str(&format!(
+                ", {:.1} of {:.1} GB used",
+                used as f64 / 1e9,
+                size as f64 / 1e9
+            ));
+        }
+        s
+    }
 }
 
 impl DiskInfo {
@@ -43,6 +90,195 @@ impl DiskInfo {
             self.name.trim()
         };
         format!("{name}, {:.1} GB ({})", self.bytes as f64 / 1e9, self.id)
+    }
+
+    /// What else tells this stick apart, for the list and the question
+    /// before erasing (the owner's rule of 23 Nov 2026: show the disk's
+    /// location, label, size and model, then confirm): the drives on it,
+    /// and where it is plugged in.
+    pub fn details(&self) -> Vec<String> {
+        let mut out = vec![if self.drives.is_empty() {
+            "On it now: no drive this computer shows".to_string()
+        } else {
+            format!(
+                "On it now: {}",
+                self.drives
+                    .iter()
+                    .map(Drive::describe)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        }];
+        if !self.place.is_empty() {
+            out.push(format!("Plugged in at: {}", self.place));
+        }
+        out
+    }
+}
+
+/// Test builds only: with the `disk-image-tests` feature and
+/// `MPFREE_STICK_TEST_DISK_IMAGES=1`, disks the system itself calls disk
+/// images (a Linux loop device with a backing file, a macOS "Disk Image", a
+/// Windows "File Backed Virtual" disk) are listed beside the USB disks, so
+/// CI can write a whole stick through each system's real disk code without
+/// a USB stick. A build without the feature never reads the variable, so a
+/// released installer lists USB disks only.
+pub fn test_images() -> bool {
+    cfg!(feature = "disk-image-tests")
+        && std::env::var_os("MPFREE_STICK_TEST_DISK_IMAGES").is_some_and(|v| v == "1")
+}
+
+/// How full a mounted drive is: (bytes used, size).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[allow(clippy::unnecessary_cast)] // the field types differ between Linux and macOS
+fn usage(at: &str) -> Option<(u64, u64)> {
+    let path = std::ffi::CString::new(at).ok()?;
+    // SAFETY: a valid C string, and a zeroed struct for statvfs to fill.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let size = s.f_blocks as u64 * s.f_frsize as u64;
+    let free = s.f_bfree as u64 * s.f_frsize as u64;
+    (size > 0).then(|| (size - free.min(size), size))
+}
+
+/// Whether `dev` is `disk` itself or one of its partitions: `/dev/sdb1` of
+/// `/dev/sdb`, `/dev/loop0p1` of `/dev/loop0` (a disk whose name ends in a
+/// digit numbers its partitions after a `p`), never `/dev/loop10` of
+/// `/dev/loop1`.
+#[cfg(any(target_os = "linux", test))]
+fn part_of(disk: &str, dev: &str) -> bool {
+    let Some(rest) = dev.strip_prefix(disk) else {
+        return false;
+    };
+    let number = if disk.ends_with(|c: char| c.is_ascii_digit()) {
+        match rest.strip_prefix('p') {
+            Some(n) if !n.is_empty() => n,
+            _ => return rest.is_empty(),
+        }
+    } else {
+        rest
+    };
+    number.chars().all(|c| c.is_ascii_digit())
+}
+
+/// udev's escaped link names (`/dev/disk/by-label/USB\x20DISK`) as text.
+#[cfg(any(target_os = "linux", test))]
+fn unescape_udev(name: &str) -> String {
+    let b = name.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && b.get(i + 1) == Some(&b'x') && i + 4 <= b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 2..i + 4])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                out.push(v);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The USB port a disk hangs from, out of its sysfs path:
+/// `/sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host6/...` is
+/// port `2-1` (bus 2, port 1; `1-1.4` is port 4 of a hub in port 1-1).
+#[cfg(any(target_os = "linux", test))]
+fn usb_port(sys_path: &str) -> Option<&str> {
+    sys_path.split('/').rev().find(|c| {
+        c.split_once('-').is_some_and(|(bus, port)| {
+            !bus.is_empty()
+                && bus.chars().all(|ch| ch.is_ascii_digit())
+                && !port.is_empty()
+                && port
+                    .split('.')
+                    .all(|p| !p.is_empty() && p.chars().all(|ch| ch.is_ascii_digit()))
+        })
+    })
+}
+
+/// The Windows list's lines (see its `list`): disks, each followed by its
+/// volumes.
+#[cfg(any(windows, test))]
+fn parse_list(text: &str) -> Vec<DiskInfo> {
+    let mut out: Vec<DiskInfo> = Vec::new();
+    for l in text.lines().map(|l| l.trim_end_matches(['\r', '\n'])) {
+        if let Some(v) = l.strip_prefix("v|") {
+            let mut f = v.splitn(5, '|');
+            let (Some(n), Some(letter), Some(size), Some(free), label) =
+                (f.next(), f.next(), f.next(), f.next(), f.next())
+            else {
+                continue;
+            };
+            let Some(d) = out
+                .iter_mut()
+                .find(|d| d.id == format!(r"\\.\PhysicalDrive{n}"))
+            else {
+                continue;
+            };
+            let letter = letter.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+            let label = label.unwrap_or("").trim_matches('\0').trim().to_string();
+            let at = if letter.is_empty() {
+                String::new()
+            } else {
+                format!("{letter}:")
+            };
+            if label.is_empty() && at.is_empty() {
+                continue;
+            }
+            let used = match (size.trim().parse::<u64>(), free.trim().parse::<u64>()) {
+                (Ok(size), Ok(free)) if size > 0 => Some((size - free.min(size), size)),
+                _ => None,
+            };
+            d.drives.push(Drive { label, at, used });
+            continue;
+        }
+        let mut f = l.trim().splitn(6, '|');
+        let Some(n) = f.next().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        let (Some(bytes), Some(sector), Some(m), Some(location)) = (
+            f.next().and_then(|b| b.parse().ok()),
+            f.next(),
+            f.next(),
+            f.next(),
+        ) else {
+            continue;
+        };
+        out.push(DiskInfo {
+            id: format!(r"\\.\PhysicalDrive{n}"),
+            bytes,
+            sector: sector.parse().unwrap_or(512),
+            mpfree: m == "True",
+            place: windows_place(location),
+            name: f.next().unwrap_or("").to_string(),
+            mounted: Vec::new(),
+            drives: Vec::new(),
+        });
+    }
+    out
+}
+
+/// Windows' location of a disk, made short where it is a USB path:
+/// `PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(2)#USB(4)#USBMSC` is `USB port 2-4`.
+/// Anything else is shown as Windows gives it.
+#[cfg(any(windows, test))]
+fn windows_place(location: &str) -> String {
+    let ports: Vec<&str> = location
+        .split('#')
+        .filter_map(|seg| seg.strip_prefix("USB(")?.strip_suffix(')'))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    if ports.is_empty() {
+        location.trim().to_string()
+    } else {
+        format!("USB port {}", ports.join("-"))
     }
 }
 
@@ -290,23 +526,89 @@ mod imp {
         let real = std::fs::canonicalize(dev)
             .map(|p| p.display().to_string())
             .unwrap_or(dev.to_string());
-        real.strip_prefix(disk)
-            .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
+        part_of(disk, &real)
+    }
+
+    /// Each named drive's device and name, from udev's links in
+    /// /dev/disk/by-label (readable by anyone).
+    fn labels() -> Vec<(String, String)> {
+        let Ok(rd) = std::fs::read_dir("/dev/disk/by-label") else {
+            return Vec::new();
+        };
+        rd.flatten()
+            .filter_map(|e| {
+                let dev = std::fs::canonicalize(e.path()).ok()?.display().to_string();
+                Some((dev, unescape_udev(&e.file_name().to_string_lossy())))
+            })
+            .collect()
+    }
+
+    /// The drives on disk `name` (`sdb`): each partition (or the whole disk,
+    /// formatted without a table) that has a name or is mounted.
+    fn drives(name: &str, mounted: &[(String, String)], labels: &[(String, String)]) -> Vec<Drive> {
+        let sys = format!("/sys/block/{name}");
+        let mut parts: Vec<String> = std::fs::read_dir(&sys)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|p| p != name && part_of(name, p))
+            .collect();
+        parts.sort_by_key(|p| {
+            let n: String = p.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+            n.chars()
+                .rev()
+                .collect::<String>()
+                .parse::<u32>()
+                .unwrap_or(0)
+        });
+        parts.insert(0, name.to_string());
+        parts
+            .into_iter()
+            .filter_map(|p| {
+                let dev = format!("/dev/{p}");
+                let label = labels
+                    .iter()
+                    .find(|(d, _)| *d == dev)
+                    .map(|(_, l)| l.clone())
+                    .unwrap_or_default();
+                let at = mounted
+                    .iter()
+                    .find(|(d, _)| {
+                        std::fs::canonicalize(d).is_ok_and(|r| r.display().to_string() == dev)
+                            || *d == dev
+                    })
+                    .map(|(_, m)| m.clone())
+                    .unwrap_or_default();
+                if label.is_empty() && at.is_empty() {
+                    return None;
+                }
+                let used = if at.is_empty() { None } else { usage(&at) };
+                Some(Drive { label, at, used })
+            })
+            .collect()
     }
 
     pub fn list() -> io::Result<Vec<DiskInfo>> {
         let mut out = Vec::new();
         let all = mounts();
+        let labels = labels();
+        let images = test_images();
         for e in std::fs::read_dir("/sys/block")? {
             let name = e?.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("sd") || !name[2..].chars().all(|c| c.is_ascii_lowercase()) {
-                continue;
-            }
             let sys = format!("/sys/block/{name}");
             let real = std::fs::canonicalize(&sys)
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
-            if !real.contains("/usb") {
+            let usb = name.starts_with("sd")
+                && name[2..].chars().all(|c| c.is_ascii_lowercase())
+                && real.contains("/usb");
+            // A loop device with a file behind it, only for the tests (test_images).
+            let image = images
+                && name.starts_with("loop")
+                && name[4..].chars().all(|c| c.is_ascii_digit())
+                && !read(&format!("{sys}/loop/backing_file")).is_empty();
+            if !usb && !image {
                 continue;
             }
             let id = format!("/dev/{name}");
@@ -337,15 +639,27 @@ mod imp {
                 });
             out.push(DiskInfo {
                 id,
-                name: format!(
-                    "{} {}",
-                    read(&format!("{sys}/device/vendor")),
-                    read(&format!("{sys}/device/model"))
-                ),
+                name: if image {
+                    "Disk image".to_string()
+                } else {
+                    format!(
+                        "{} {}",
+                        read(&format!("{sys}/device/vendor")),
+                        read(&format!("{sys}/device/model"))
+                    )
+                },
                 bytes: sectors * 512,
                 sector: read(&format!("{sys}/queue/logical_block_size"))
                     .parse()
                     .unwrap_or(512),
+                drives: drives(&name, &mounted, &labels),
+                place: if image {
+                    format!("disk image {}", read(&format!("{sys}/loop/backing_file")))
+                } else {
+                    usb_port(&real)
+                        .map(|p| format!("USB port {p}"))
+                        .unwrap_or_default()
+                },
                 mounted: mounted
                     .into_iter()
                     .map(|(d, m)| format!("{d} on {m}"))
@@ -409,25 +723,37 @@ mod imp {
     const DISKUTIL: &str = "/usr/sbin/diskutil";
 
     pub fn list() -> io::Result<Vec<DiskInfo>> {
-        let all = run(DISKUTIL, &["list", "-plist", "external", "physical"])?;
+        let images = test_images();
+        // Disk images are not "physical": the tests' switch lists every disk
+        // and keeps the images by their protocol below.
+        let all = if images {
+            run(DISKUTIL, &["list", "-plist"])?
+        } else {
+            run(DISKUTIL, &["list", "-plist", "external", "physical"])?
+        };
         let mut out = Vec::new();
         for disk in plist_strings(&all, "WholeDisks") {
             if !disk.starts_with("disk") || !disk[4..].chars().all(|c| c.is_ascii_digit()) {
                 continue;
             }
             let info = run(DISKUTIL, &["info", "-plist", &disk])?;
-            if plist_value(&info, "Internal").as_deref() != Some("false")
-                || plist_value(&info, "BusProtocol").as_deref() != Some("USB")
-            {
+            let protocol = plist_value(&info, "BusProtocol");
+            let usb = plist_value(&info, "Internal").as_deref() == Some("false")
+                && protocol.as_deref() == Some("USB");
+            let image = images && protocol.as_deref() == Some("Disk Image");
+            if !usb && !image {
                 continue;
             }
-            // The setup partition's FAT label, MPFREE, among its volumes.
-            let mpfree = run(DISKUTIL, &["list", "-plist", &disk]).is_ok_and(|l| {
-                l.contains(&format!("<string>{}</string>", crate::stick::SETUP_LABEL))
-            });
+            // Its partitions; the setup partition's FAT label, MPFREE, among its volumes.
+            let parts = run(DISKUTIL, &["list", "-plist", &disk]).unwrap_or_default();
+            let mpfree = parts.contains(&format!("<string>{}</string>", crate::stick::SETUP_LABEL));
             out.push(DiskInfo {
                 id: format!("/dev/{disk}"),
-                name: plist_value(&info, "MediaName").unwrap_or_default(),
+                name: if image {
+                    "Disk image".to_string()
+                } else {
+                    plist_value(&info, "MediaName").unwrap_or_default()
+                },
                 bytes: plist_value(&info, "TotalSize")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0),
@@ -436,9 +762,35 @@ mod imp {
                     .unwrap_or(512),
                 mounted: Vec::new(),
                 mpfree,
+                drives: drives(&disk, &parts),
+                // The port isn't in diskutil's answer; Jay's Mac round (W2) shows what is.
+                place: if image {
+                    "disk image".into()
+                } else {
+                    String::new()
+                },
             });
         }
         Ok(out)
+    }
+
+    /// The named or mounted drives among a disk's partitions (`diskN`'s
+    /// `diskNsM`), from `diskutil info`, which needs no password.
+    fn drives(disk: &str, parts: &str) -> Vec<Drive> {
+        plist_strings(parts, "AllDisks")
+            .into_iter()
+            .filter(|p| p.as_str() != disk && p.starts_with(disk))
+            .filter_map(|p| {
+                let info = run(DISKUTIL, &["info", "-plist", &p]).ok()?;
+                let label = plist_value(&info, "VolumeName").unwrap_or_default();
+                let at = plist_value(&info, "MountPoint").unwrap_or_default();
+                if label.is_empty() && at.is_empty() {
+                    return None;
+                }
+                let used = if at.is_empty() { None } else { usage(&at) };
+                Some(Drive { label, at, used })
+            })
+            .collect()
     }
 
     pub fn open(info: DiskInfo, write: bool) -> io::Result<OpenDisk> {
@@ -463,7 +815,7 @@ mod imp {
             .map_err(|e| {
                 io::Error::new(
                     e.kind(),
-                    format!("{raw}: {e} (the creator needs your password to write a stick)"),
+                    format!("{raw}: {e} (the installer needs your password to write a stick)"),
                 )
             })?;
         let align = info.sector.max(512);
@@ -495,27 +847,23 @@ mod imp {
     }
 
     pub fn list() -> io::Result<Vec<DiskInfo>> {
-        let text = powershell(
-            "Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem } | \
-             ForEach-Object { $m = [bool](Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | \
-             Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemLabel -eq 'MPFREE' }); \
-             '{0}|{1}|{2}|{3}|{4}' -f $_.Number, $_.Size, $_.LogicalSectorSize, $m, $_.FriendlyName }",
-        )?;
-        Ok(text
-            .lines()
-            .filter_map(|l| {
-                let mut f = l.trim().splitn(5, '|');
-                let n: u32 = f.next()?.parse().ok()?;
-                Some(DiskInfo {
-                    id: format!(r"\\.\PhysicalDrive{n}"),
-                    bytes: f.next()?.parse().ok()?,
-                    sector: f.next()?.parse().unwrap_or(512),
-                    mpfree: f.next() == Some("True"),
-                    name: f.next().unwrap_or("").to_string(),
-                    mounted: Vec::new(),
-                })
-            })
-            .collect())
+        // One line per disk (number|size|sector|MPFREE?|location|name, a
+        // test's disk image named "Disk image"), then
+        // one per volume on it (v|number|letter|size|free|label); the free
+        // text last on each line. Get-Disk and Get-Volume need no
+        // administrator rights.
+        let text = powershell(&format!(
+            "$t = ${images}; \
+             Get-Disk | Where-Object {{ ($_.BusType -eq 'USB' -or ($t -and ([string]$_.BusType) -match '^File ?Backed ?Virtual$')) \
+             -and -not $_.IsBoot -and -not $_.IsSystem }} | ForEach-Object {{ $d = $_; \
+             $v = @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue); \
+             $m = [bool]($v | Where-Object {{ $_.FileSystemLabel -eq 'MPFREE' }}); \
+             $n = if (([string]$d.BusType) -match '^File ?Backed ?Virtual$') {{ 'Disk image' }} else {{ $d.FriendlyName }}; \
+             '{{0}}|{{1}}|{{2}}|{{3}}|{{4}}|{{5}}' -f $d.Number, $d.Size, $d.LogicalSectorSize, $m, $d.Location, $n; \
+             foreach ($x in $v) {{ 'v|{{0}}|{{1}}|{{2}}|{{3}}|{{4}}' -f $d.Number, $x.DriveLetter, $x.Size, $x.SizeRemaining, $x.FileSystemLabel }} }}",
+            images = if test_images() { "true" } else { "false" }
+        ))?;
+        Ok(parse_list(&text))
     }
 
     fn number(info: &DiskInfo) -> io::Result<u32> {
@@ -582,7 +930,7 @@ mod imp {
                 io::Error::new(
                     e.kind(),
                     format!(
-                        "{}: {e} (the creator needs to run as administrator)",
+                        "{}: {e} (the installer needs to run as administrator)",
                         info.id
                     ),
                 )
@@ -642,6 +990,111 @@ mod tests {
     }
 
     #[test]
+    fn tells_a_stick_apart_by_its_drives_and_port() {
+        let mut d = DiskInfo {
+            id: "/dev/sdb".into(),
+            name: "Kingston DataTraveler 3.0".into(),
+            bytes: 31_004_295_168,
+            sector: 512,
+            mounted: Vec::new(),
+            mpfree: false,
+            drives: Vec::new(),
+            place: String::new(),
+        };
+        assert_eq!(
+            d.describe(),
+            "Kingston DataTraveler 3.0, 31.0 GB (/dev/sdb)"
+        );
+        assert_eq!(d.details(), ["On it now: no drive this computer shows"]);
+        d.drives = vec![
+            Drive {
+                label: "USB DISK".into(),
+                at: "E:".into(),
+                used: Some((14_200_000_000, 31_000_000_000)),
+            },
+            Drive {
+                label: String::new(),
+                at: "/media/jay/1234-ABCD".into(),
+                used: None,
+            },
+            Drive {
+                label: "MPFREE".into(),
+                at: String::new(),
+                used: None,
+            },
+        ];
+        d.place = "USB port 2-1".into();
+        assert_eq!(
+            d.details(),
+            [
+                "On it now: USB DISK (E:), 14.2 of 31.0 GB used; a drive with no name (/media/jay/1234-ABCD); MPFREE",
+                "Plugged in at: USB port 2-1",
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_partitions_labels_and_ports_as_linux_names_them() {
+        assert!(part_of("/dev/sdb", "/dev/sdb"));
+        assert!(part_of("/dev/sdb", "/dev/sdb1"));
+        assert!(part_of("/dev/sdb", "/dev/sdb12"));
+        assert!(!part_of("/dev/sdb", "/dev/sdba1"));
+        assert!(!part_of("/dev/sdb", "/dev/sdc1"));
+        assert!(part_of("/dev/loop1", "/dev/loop1"));
+        assert!(part_of("/dev/loop1", "/dev/loop1p2"));
+        assert!(!part_of("/dev/loop1", "/dev/loop10"));
+        assert!(!part_of("/dev/loop1", "/dev/loop1p"));
+        assert!(part_of("sdb", "sdb4"));
+        assert!(!part_of("sdb", "device"));
+        assert_eq!(unescape_udev(r"USB\x20DISK"), "USB DISK");
+        assert_eq!(unescape_udev(r"a\x2fb"), "a/b");
+        assert_eq!(unescape_udev(r"MPFREE"), "MPFREE");
+        assert_eq!(unescape_udev(r"odd\x2"), r"odd\x2");
+        assert_eq!(unescape_udev("caf\\xc3\\xa9"), "café");
+        assert_eq!(
+            usb_port("/sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdb"),
+            Some("2-1")
+        );
+        assert_eq!(
+            usb_port("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1/1-1.4/1-1.4:1.0/host7/target7:0:0/7:0:0:0/block/sdc"),
+            Some("1-1.4")
+        );
+        assert_eq!(usb_port("/sys/devices/virtual/block/loop0"), None);
+    }
+
+    #[test]
+    fn reads_the_windows_disk_list() {
+        let text = "2|31004295168|512|False|PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(2)#USB(4)#USBMSC|SanDisk Ultra|x\r\n\
+                    v|2|E|31000000000|16800000000|USB DISK\r\n\
+                    v|2|\0|0|0|\r\n\
+                    3|62026416128|512|True|Integrated : Adapter 0 : Port 0|PNY USB 3.2.1 FD\r\n\
+                    v|3||134217728|100000000|MPFREE\r\n\
+                    v|9|F|1|1|NOT MINE\r\n\
+                    not a line\r\n";
+        let l = parse_list(text);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].id, r"\\.\PhysicalDrive2");
+        assert_eq!(l[0].name, "SanDisk Ultra|x");
+        assert_eq!(l[0].bytes, 31_004_295_168);
+        assert!(!l[0].mpfree);
+        assert_eq!(l[0].place, "USB port 2-4");
+        assert_eq!(
+            l[0].drives,
+            [Drive {
+                label: "USB DISK".into(),
+                at: "E:".into(),
+                used: Some((14_200_000_000, 31_000_000_000)),
+            }]
+        );
+        assert!(l[1].mpfree);
+        assert_eq!(l[1].place, "Integrated : Adapter 0 : Port 0");
+        assert_eq!(l[1].drives.len(), 1);
+        assert_eq!(l[1].drives[0].label, "MPFREE");
+        assert_eq!(l[1].drives[0].at, "");
+        assert_eq!(windows_place(""), "");
+    }
+
+    #[test]
     fn unaligned_reads_and_writes_go_through_whole_sectors() {
         assert_eq!(align_range(700, 100, 512), (512, 512));
         assert_eq!(align_range(500, 100, 512), (0, 1024));
@@ -662,6 +1115,8 @@ mod tests {
                 sector: 512,
                 mounted: Vec::new(),
                 mpfree: false,
+                drives: Vec::new(),
+                place: String::new(),
             },
             file: f,
             align: 512,

@@ -1,48 +1,60 @@
 <!--
 status: changing
 covers: rust/mpfree-creator rust/mpfree-stick tools/mpc-one/stick rust/mpfree-app/src/setup.rs
-checked: 2026-11-24 dad871b0
+checked: 2026-11-30 2b90fd20
 -->
 
 # Installing MPFree
 
-MPFree runs from a USB stick that you make on your computer with the **MPFree USB creator**. You don't need a terminal, a network cable or any typing. It takes about half an hour, most of it waiting:
+MPFree runs from a USB stick that you make on your computer with **MPFree Installer**. You don't need a terminal, a network cable or any typing. It takes about half an hour, most of it waiting:
 
 1. Update your MPC to the factory software MPFree supports, with Akai's own instructions.
-2. Make the stick with the creator, from the update file you used.
+2. Download MPFree Installer for your computer, and make the stick with it from Akai's update file.
 3. Switch on the MPC's developer mode, put the stick in and tap **Yes** once, so the MPC knows to start MPFree when the stick is in.
 4. Wait while MPFree's first start backs up your MPC and brings in its drum kits and samples. You can leave either out, to play sooner, and do it later.
 
 > [!WARNING]
-> MPFree has only been tested on the **MPC One (Gen 1)**, the original MPC One. The creator is new: it has been tested on Linux, and once on Windows 11; the macOS version has not yet been tried on a real stick. There are no downloads for musicians yet; this page describes how installing works, and will say where to get the creator when there is a release. Until then, you can build the creator yourself on a Linux computer: [MPFree's README](https://github.com/jferments/mpfree#make-an-mpfree-usb-stick) walks you through it.
+> MPFree has only been tested on the **MPC One (Gen 1)**, the original MPC One. The installer is new: it has made sticks on Linux, and once on Windows 11; the Mac version has not yet made a stick, and the first release (0.2.0, a beta) is being tried on an MPC before it is published. Until then the releases page is empty, and you can build the installer yourself on a Linux computer: [MPFree's README](https://github.com/jferments/mpfree#make-an-mpfree-usb-stick) walks you through it.
 
-The creator comes as one file for your computer: **Linux** (64-bit PCs, Ubuntu 22.04, Debian 12 or newer), **Windows** (64-bit) or **macOS** (11 or newer, Apple silicon or Intel).
+## Download MPFree Installer
+
+MPFree Installer is on [MPFree's releases page](https://github.com/jferments/mpfree/releases/latest). Take the one file for your computer:
+
+| Your computer | The file |
+|---|---|
+| Windows 10 or 11 (64-bit) | **MPFree-Installer-…-windows-x64.exe** |
+| Mac with macOS 11 or newer (Apple silicon or Intel) | **MPFree-Installer-…-macos.dmg** |
+| Ubuntu 22.04 or newer, Debian 12, Linux Mint 21 or newer | **mpfree-installer_…_amd64.deb** |
+| Any other 64-bit Linux | **MPFree-Installer-…-x86_64.AppImage** |
+
+Each version of the installer carries that version of MPFree: a new MPFree comes as a new installer. To see whether there is a newer one, click **Newer version?** at the top of the installer: it opens the releases page in your browser. The installer never connects to the internet itself.
 
 ## What you need
 
 - An **MPC One** (the original model).
-- A **computer** running Linux, macOS or Windows.
+- A **computer** running Windows, macOS or Linux.
 - A **USB stick of 16 GB or more**. 32 GB is better. MPFree runs from it and keeps everything on it: your work, the MPC's own samples, and a backup of your MPC (about 8 GB). Everything already on the stick is erased.
 - The **firmware update file** for the MPC One from Akai's website, version **MPC 3.10.1**: the **USB** update, a single `.img` file. Akai's download page also offers updates for a computer (PC and Mac); those won't do. MPFree never comes with any of Akai's files: it uses your own copy.
 
 ## 1. Update your MPC to 3.10.1
 
-Follow Akai's instructions to update your MPC One to **MPC 3.10.1**, and keep the update file you downloaded. When Akai's page asks how you want to update (PC, Mac, USB and so on), choose **USB**: that download is the `.img` file the creator needs. If your MPC already runs 3.10.1, just download the USB update for 3.10.1 again from Akai.
+Follow Akai's instructions to update your MPC One to **MPC 3.10.1**, and keep the update file you downloaded. When Akai's page asks how you want to update (PC, Mac, USB and so on), choose **USB**: that download is the `.img` file the installer needs. If your MPC already runs 3.10.1, just download the USB update for 3.10.1 again from Akai. The installer's **Get it from Akai** button opens Akai's download page.
 
-MPFree only works with the exact factory software it was made for. The creator checks the update file and tells you if it is the wrong one.
+MPFree only works with the exact factory software it was made for. The installer checks the update file and tells you if it is the wrong one.
 
 ## 2. Make the stick
 
-1. Open the **MPFree USB creator**.
-   - **Windows:** open the `.exe` you downloaded. The first time, Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**.
-   - **macOS:** open the `.zip` you downloaded and move **MPFree USB Creator** to your Applications folder. The first time, macOS refuses to open it. Open **System Settings > Privacy & Security**, scroll down, click **Open Anyway** next to the creator's name, and enter your password.
-   - **Linux:** unpack the `.tar.gz` you downloaded and open **mpfree-creator** in the folder it makes. If your file manager won't run it, allow it to run as a program (right-click, **Properties**, **Allow executing**).
-   The creator opens on **Make a stick**, with three numbered steps. Its other pages are the tabs along the top: **Copy the backup** and **Take MPFree off my MPC**. **Preferences** and **Help** are at the top right.
-2. In step **1, Akai's update file**, the creator shows the update file it found in your Downloads, Desktop or Documents folder, with a green tick and **MPC 3.10.1 (MPC One, Gen 1)**. If it didn't find it, drag the file onto the creator's window, or type where it is (the file, or the folder it is in).
-3. Put the USB stick into the computer. In step **2, Your USB stick**, choose it. The creator lists only USB sticks, never your computer's own disks, with their name and size.
-4. In step **3**, under **On the first start**, leave **Back up my MPC** and **Bring in Akai's drum kits and samples** ticked, or untick one to leave it out ([below](#leaving-out-the-backup-or-akais-kits)). Then click **Make the stick**, tick **Yes, erase this stick**, and click **Erase and make the stick**.
-5. Your computer asks for your password (on Windows: "Do you want to allow this app to make changes?", click **Yes**). The creator needs it to write the stick.
-6. Wait. The creator unpacks the MPC's system from the update file, adds MPFree, writes the stick and reads it all back to check it. This takes a few minutes. Keep the stick in until it says **The stick is ready**.
+1. Open **MPFree Installer**.
+   - **Windows:** open the `.exe` you downloaded. Nothing is installed: it runs as it is, and you can delete it afterwards. It isn't signed yet, so the first time Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**.
+   - **macOS:** open the `.dmg` you downloaded and drag **MPFree Installer** onto the **Applications** folder beside it, then open it from Applications. It isn't signed by Apple yet, so the first time macOS refuses to open it (click **Done**). Open **System Settings > Privacy & Security**, scroll down, click **Open Anyway** next to MPFree Installer's name (it shows for about an hour after you tried), and enter your password. After that it opens normally.
+   - **Linux, the .deb:** double-click it and install it (your computer asks for your password). **MPFree Installer** is then in your apps.
+   - **Linux, the AppImage:** allow it to run as a program (right-click, **Properties**, **Allow executing file as program**), then double-click it.
+   The installer opens on **Make a stick**, with three numbered steps. Its other pages are the tabs along the top: **Copy the backup** and **Take MPFree off my MPC**. **Preferences**, **Help** and **Newer version?** are at the top right.
+2. In step **1, Akai's update file**, the installer shows the update file it found in your Downloads, Desktop or Documents folder, with a green tick and **MPC 3.10.1 (MPC One, Gen 1)**. If you haven't downloaded it yet, click **Get it from Akai**: Akai's download page opens in your browser. Choose the MPC One's USB update there; once the download is in your Downloads folder, the installer picks it up by itself. If it is somewhere else, drag the file onto the installer's window, or type where it is (the file, or the folder it is in).
+3. Put the USB stick into the computer. In step **2, Your USB stick**, choose it. The installer lists only USB sticks, never your computer's own disks, with their name and size, the drives on them now (their names, and how full they are) and, on Windows and Linux, the USB port they are in. Check it is the stick you mean; if you're not sure, take any other USB drive out.
+4. In step **3**, under **On the first start**, leave **Back up my MPC** and **Bring in Akai's drum kits and samples** ticked, or untick one to leave it out ([below](#leaving-out-the-backup-or-akais-kits)). Then click **Make the stick**. The installer shows the stick once more, with its drives; tick **Yes, erase this stick**, and click **Erase and make the stick**.
+5. Your computer asks for your password (on Windows: "Do you want to allow this app to make changes?", click **Yes**). The installer needs it to write the stick.
+6. Wait. The installer unpacks the MPC's system from the update file, adds MPFree, writes the stick and reads it all back to check it. This takes a few minutes. Keep the stick in until it says **The stick is ready**.
 7. Eject the stick (on macOS: click the eject button next to **MPFREE** in the Finder; on Windows: **Safely Remove Hardware**), and take it out.
 
 If the stick already had MPFree on it, your MPFree settings, work and backups on it are kept, and only MPFree itself is replaced.
@@ -75,11 +87,11 @@ The first time MPFree starts, it sets itself up before you can play. It can take
 When it is done, the Play page opens with the MPC's own drum kits first, then MPFree's own, then its three free kits of recorded drums (Big Rusty Drums, Swirly Drums and VCSL Percussion). From now on MPFree starts in about 16 seconds.
 
 > [!MPC]
-> The MPC's drum kits and samples are made from your own MPC, on your own stick. MPFree never shares them, and the creator never gives them out.
+> The MPC's drum kits and samples are made from your own MPC, on your own stick. MPFree never shares them, and the installer never gives them out.
 
 ### Leaving out the backup or Akai's kits
 
-The creator's two boxes under **On the first start** are both ticked to begin with. Untick one to leave it out of the first start:
+The installer's two boxes under **On the first start** are both ticked to begin with. Untick one to leave it out of the first start:
 
 - **Back up my MPC** (10 to 20 minutes, about 8 GB on the stick). Without it there is no way back for your MPC on the stick yet. Akai's kits are then read straight from the MPC instead, in about 10 minutes.
 - **Bring in Akai's drum kits and samples** (about 10 minutes). Leave it off if MPFree's own kits are all you want.
@@ -100,28 +112,28 @@ MPFree's start-up helper stays on the MPC when developer mode goes off. That too
 
 ## Keep a copy of the backup on your computer
 
-The backup on the stick is the way back if anything ever goes wrong with your MPC. Keep a copy on your computer too. When you put an MPFree stick into the computer and this computer has no copy yet, the creator offers it on its first page: click **Copy it now**. Or:
+The backup on the stick is the way back if anything ever goes wrong with your MPC. Keep a copy on your computer too. When you put an MPFree stick into the computer and this computer has no copy yet, the installer offers it on its first page: click **Copy it now**. Or:
 
-1. Put the stick into the computer and open the creator.
+1. Put the stick into the computer and open the installer.
 2. Choose the **Copy the backup** tab.
 3. Choose the stick, check the folder (**MPFree backups** in your home folder), and click **Copy the backup**.
 
-The creator copies the newest backup and checks every byte of the copy against the stick. It doesn't change anything on the stick. The backup holds your own projects and your MPC's serial numbers: keep it safe, and don't share it.
+The installer copies the newest backup and checks every byte of the copy against the stick. It doesn't change anything on the stick. The backup holds your own projects and your MPC's serial numbers: keep it safe, and don't share it.
 
 ## Updating MPFree on the stick
 
-When there is a new version of MPFree, put it on the same stick with the new creator. Your backup, settings, work and the Akai kits and samples stay on the stick, so there is no long first start again.
+When there is a new version of MPFree, download the new installer ([Download MPFree Installer](#download-mpfree-installer)) and put it on the same stick. Your backup, settings, work and the Akai kits and samples stay on the stick, so there is no long first start again.
 
-1. Put the stick into the computer and open the creator. Step 1 finds Akai's update file as before.
-2. In step **2, Your USB stick**, choose the stick. The creator sees that it already has MPFree, and step 3 becomes **Update MPFree on this stick**.
+1. Put the stick into the computer and open the new installer. Step 1 finds Akai's update file as before.
+2. In step **2, Your USB stick**, choose the stick. The installer sees that it already has MPFree, and step 3 becomes **Update MPFree on this stick**.
 3. Leave **Keep my backup, settings and files** chosen, and click **Update MPFree**. Approve your computer's password prompt.
-4. When the creator says **MPFree is updated**, put the stick back into the MPC and turn it on. MPFree starts with your settings and files.
+4. When the installer says **MPFree is updated**, put the stick back into the MPC and turn it on. MPFree starts with your settings and files.
 
 To bring in Akai's kits and samples if you left them out of the first start, tick **Bring in Akai's drum kits and samples too**; if they are on the stick already, nothing changes. If you'd like a new backup of your MPC as well (after an Akai update, say), tick **Back up my MPC again too** under **Keep my backup, settings and files**. The next start then backs up your MPC again, which takes 20 to 30 minutes and about 8 GB on the stick, and the backup already there stays. Without it, if MPFree's first start uses the backup already on the stick, the screen says for a few seconds when that backup was made and whether on this MPC. A backup of another MPC is never used for yours: MPFree backs up yours too.
 
-You don't need developer mode again: the helper is already on the MPC. If the stick was set up by an earlier MPFree, its first start after the update may sort the Akai samples into a folder per kit, which takes a minute or two; what is left of the old folders goes to the **Trash**. If the creator can't keep what is on the stick (a stick from a much older or newer MPFree), it stops before writing anything and says so: copy the backup to your computer first, then choose **Erase everything and start over**.
+You don't need developer mode again: the helper is already on the MPC. If the stick was set up by an earlier MPFree, its first start after the update may sort the Akai samples into a folder per kit, which takes a minute or two; what is left of the old folders goes to the **Trash**. If the installer can't keep what is on the stick (a stick from a much older or newer MPFree), it stops before writing anything and says so: copy the backup to your computer first, then choose **Erase everything and start over**. An update never erases a stick that isn't MPFree's: if a stick only looked like one (it has a drive called **MPFREE**, say), the installer stops before writing anything, and step 3 then offers **Make the stick**, which erases it only once you tick **Yes, erase this stick**.
 
-To start the stick afresh instead, choose **Erase everything and start over** in step 3. That erases the backup on the stick, your MPFree settings and work too, and the next start backs up your MPC again. (For a stick the creator doesn't recognise as MPFree's, the same choice is **Start the stick's data fresh** in **Preferences**.)
+To start the stick afresh instead, choose **Erase everything and start over** in step 3. That erases the backup on the stick, your MPFree settings and work too, and the next start backs up your MPC again. (For a stick the installer doesn't recognise as MPFree's, the same choice is **Start the stick's data fresh** in **Preferences**.)
 
 After an update of the MPC's factory software, the MPC starts the factory software even with the stick in: it only starts MPFree from a stick made for the version it runs. Make the stick again from the new update file, once MPFree supports it. If MPFree still doesn't start, do step 3 again: Akai's update may have removed the helper.
 
@@ -129,7 +141,7 @@ After an update of the MPC's factory software, the MPC starts the factory softwa
 
 To use the factory software, just switch on without the stick. MPFree changes one thing on the MPC, the small start-up helper from step 3. To take it off as well, you turn the stick into a **removal stick** and let the MPC run it once:
 
-1. In the creator, choose the **Take MPFree off my MPC** tab. Choose the stick and click **Make it a removal stick**. A removal stick no longer starts MPFree; your MPFree settings, work and backups on it are kept.
+1. In the installer, choose the **Take MPFree off my MPC** tab. Choose the stick and click **Make it a removal stick**. A removal stick no longer starts MPFree; your MPFree settings, work and backups on it are kept.
 2. Put the stick into the MPC and switch on. The factory software starts, not MPFree.
 3. Switch developer mode on as in step 3 above, and tap **Yes** when the MPC asks to run the script.
 4. The script switches developer mode off again, and the MPC restarts into the factory software. The helper is gone; nothing else on the MPC changed. If the MPC asks to run the script again, tapping **Yes** does nothing, and **No** is fine too.
@@ -140,13 +152,13 @@ Then check that developer mode is off, as in step 5.
 
 ## Developer SSH (for developers)
 
-The creator can give the stick a way for developers to log in to the MPC over Ethernet while MPFree runs. It is off unless you turn it on, and musicians don't need it.
+The installer can give the stick a way for developers to log in to the MPC over Ethernet while MPFree runs. It is off unless you turn it on, and musicians don't need it.
 
-1. In the creator, click **Preferences** (top right) and tick **Developer SSH** under **Developer options**.
-2. Under **Your public key file**, the creator fills in your usual SSH public key (`~/.ssh/id_ed25519.pub`, for example) if you have one, and says **A public key** with a green tick. If you have none, click **Make a key for me**: it makes `mpfree_ed25519` (keep it private) and `mpfree_ed25519.pub` in the `.ssh` folder of your home folder.
-3. Make the stick as above. The creator's **Details** list shows the stick's host key, starting with `SHA256:`. Note it.
+1. In the installer, click **Preferences** (top right) and tick **Developer SSH** under **Developer options**.
+2. Under **Your public key file**, the installer fills in your usual SSH public key (`~/.ssh/id_ed25519.pub`, for example) if you have one, and says **A public key** with a green tick. If you have none, click **Make a key for me**: it makes `mpfree_ed25519` (keep it private) and `mpfree_ed25519.pub` in the `.ssh` folder of your home folder.
+3. Make the stick as above. The installer's **Details** list shows the stick's host key, starting with `SHA256:`. Note it.
 4. Plug an Ethernet cable from the MPC's Ethernet port into your router (or into your computer, with its internet sharing on). Start MPFree, and find the MPC's address in your router's list of devices.
-5. Connect, as root, on port 2222, with your key. On Linux, macOS or Windows (PowerShell), with the key the creator made:
+5. Connect, as root, on port 2222, with your key. On Linux, macOS or Windows (PowerShell), with the key the installer made:
 
    ```
    ssh -i ~/.ssh/mpfree_ed25519 -p 2222 root@ADDRESS
