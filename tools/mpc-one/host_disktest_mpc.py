@@ -47,9 +47,9 @@ the second waits for you to press Enter:
      hard-float executable (not with --survey-only):
        rust/target/armv7-unknown-linux-gnueabihf/release/mpfree-disktest
   2. Test build, read-only: host_app_mpc.py's checks (the test build's
-     release, no MMC device, kexec off, / read-only, /run has room and allows
-     programs, Akai's app is not running, who holds the sound, MIDI, touch
-     and screen devices), `df -k /run/mpfree-data`, then the streaming survey
+     release, no MMC device but the SD card's, kexec off, / read-only,
+     /run has room and allows programs, Akai's app is not running, who
+     holds the sound, MIDI, touch and screen devices), `df -k /run/mpfree-data`, then the streaming survey
      (read-only-stream-survey.sh: the kernel, partition 4's mount, the stick's
      block queue and USB path, writeback settings, memory, the USB interrupts
      and their threads, the pad player's real-time threads, the CPUs, the
@@ -138,7 +138,9 @@ the second waits for you to press Enter:
      holds the card open for its takes), asks each SD card window it held to
      close and waits up to 3 minutes for them (host_app_mpc.py CARD_LET_GO),
      and starts the pad player again at the end, also after an error or
-     Ctrl-C. Then runs `mpfree-disktest
+     Ctrl-C. (4a to 4e do the same first when a window holds the card
+     (host_app_mpc.py CARD_HELD, read-only), since mpfree-disktest refuses
+     while any MMC device is there.) Then runs `mpfree-disktest
      --sd-card --card-wait 120` (and `--repair-card` with --repair-card),
      about 20 minutes (step S2a of
      docs/dev/hardware/sd-card-and-internal-drive.md). It refuses (exit code
@@ -558,9 +560,11 @@ def main(argv):
                 else TIMEOUT_HEAT if args.heat else TIMEOUT_SD if args.sd_card \
                 else TIMEOUT_PULL if args.sd_card_pull else TIMEOUT
             card = args.sd_card or args.sd_card_pull
-            if card:
-                # The pad player holds the card open for its takes (B2c): it lets go first, and starts again at
-                # the end.
+            # The pad player holds the card open for its takes (B2c): it lets go first, and starts again at the
+            # end. The stick's own tests do the same when it holds the card, since mpfree-disktest refuses while
+            # any MMC device is there.
+            held = card or "held: " in mpc.run(app.CARD_HELD, test=True)[1]
+            if held:
                 out.say("  the pad player lets go of the SD card first (stopped, RAM state only; it starts again "
                         "at the end):")
                 lrc, text = mpc.run(kexec.fill(app.CARD_LET_GO, WAIT=str(app.CARD_LET_GO_S)), test=True)

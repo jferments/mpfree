@@ -188,7 +188,30 @@ if [ -e "$R/run/mpfree-hook/soft-reboot" ]; then
 else
   say "started by: no soft-reboot marker: a kexec (the boot hook's opt-in kexec_file route or its chain, or --kexec-boot on 3.6.0), or a direct boot"
 fi
-if ls "$R/sys/block" | grep -q '^mmcblk'; then bad "an MMC block device exists"; else say "no MMC block device"; fi
+# MMC block devices: none, or the SD card's alone (since the SD card plan's B2c the pad player holds the card open
+# for its takes, through its SD card window). As the windows themselves require (setup-sd-card*.sh), each must be
+# under the SD card controller (ff0c0000), never a boot or RPMB area, and the eMMC controller (ff0f0000) must have
+# no driver bound. A device gone between the listing and the look is the card going out, and is skipped.
+sd=''
+for d in "$R"/sys/bus/platform/devices/ff0c0000.*; do [ -e "$d" ] && sd=${d##*/}; done
+sdmmc=''; mmcbad=0
+mbad() { bad "$*"; mmcbad=1; }
+for b in $(ls "$R/sys/block" | grep '^mmcblk'); do
+  l=$(readlink "$R/sys/block/$b" 2>/dev/null)
+  [ -n "$l" ] || [ -e "$R/sys/block/$b" ] || [ -L "$R/sys/block/$b" ] || continue
+  case "$b" in *boot*|*rpmb*) mbad "an MMC block device exists that is an eMMC area: $b"; continue ;; esac
+  case "$l" in
+    */"$sd"/*) [ -n "$sd" ] && sdmmc="$sdmmc $b" || mbad "an MMC block device exists that isn't the SD card's: $b" ;;
+    *) mbad "an MMC block device exists that isn't the SD card's: $b" ;;
+  esac
+done
+for d in "$R"/sys/bus/platform/devices/ff0f0000.*; do
+  [ -e "$d/driver" ] && mbad "the eMMC controller ${d##*/} is switched on"
+done
+if [ "$mmcbad" = 0 ]; then
+  if [ -n "$sdmmc" ]; then say "MMC block devices: the SD card's only (${sdmmc# } on the SD card controller)"
+  else say "no MMC block device"; fi
+fi
 if [ -e "$R/proc/sys/kernel/kexec_load_disabled" ] || [ -e "$R/sys/kernel/kexec_loaded" ]; then
   v=$(cat "$R/proc/sys/kernel/kexec_load_disabled" 2>/dev/null)
   say "kexec_load_disabled: $v"
@@ -314,6 +337,15 @@ while :; do
   if [ -z "$busy" ]; then echo "SD card windows: none open (waited $n s)"; break; fi
   if [ "$n" -ge @@WAIT@@ ]; then echo "SD card windows: still open after $n s:$busy"; exit 1; fi
   sleep 2; n=$((n + 2))
+done
+"""
+# Read-only: which SD card windows are open (a "held: NAME" line each), so a tool that needs no MMC device (the
+# stick's disk tests: mpfree-disktest refuses while any is there) lets go of the card only when it is held.
+CARD_HELD = r"""R=''
+for w in sd-card sd-card-write; do
+  case "$(systemctl is-active "mpfree-setup-$w.service" 2>/dev/null)" in
+    active|activating|deactivating) echo "held: $w" ;;
+  esac
 done
 """
 # How long CARD_LET_GO waits: a window asked to close lets the card's files go (10 s), unmounts it and runs
