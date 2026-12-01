@@ -589,6 +589,41 @@ class RoundTests(unittest.TestCase):
                      "ROUND-NOT-OK", "UPLOAD THIS ONE FILE"):
             self.assertIn(text, res.stdout)
 
+    def test_only_runs_the_checks_picked_and_still_checks_the_card_and_the_boot_map(self):
+        self.prepared()
+        self.mpc.back_after = 0.5
+        res = self.tool("run", "--only", "card-takes,card-saves")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(self.names(), ["card-repair", "card-takes", "card-saves", "power-off", "card-after",
+                                        "power-off-again", "boot-map-after"])
+        for text in ("== 3. sd-card: left out (run --only card-saves,card-takes) ==",
+                     "== 6. card-test: left out", "== 7. the stick tests: left out", "== 8. card-pull: left out",
+                     "card-takes: ran", "card-saves: ran", "boot map: every boot-critical hash as before",
+                     "card after shut down: checks clean", "ROUND-OK"):
+            self.assertIn(text, res.stdout)
+        # Nothing asks for the pull.
+        self.assertNotIn("pull the SD card out", res.stdout)
+
+    def test_only_fails_the_round_when_a_check_picked_fails(self):
+        self.prepared()
+        self.given("card-takes", rc=1)
+        res = self.tool("run", "--only", "card-takes")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertEqual(self.names(), ["card-repair", "card-takes", "power-off", "card-after", "power-off-again",
+                                        "boot-map-after"])
+        for text in ("card-takes: exit code 1", "ROUND-NOT-OK"):
+            self.assertIn(text, res.stdout)
+
+    def test_only_takes_known_steps_and_not_with_sd_only(self):
+        self.prepared()
+        res = self.tool("run", "--only", "card-takes,heat")
+        self.assertEqual(res.returncode, 2, res.stdout)
+        self.assertIn("heat: pick from sd-card, card-takes, card-saves, card-test, stick, card-pull", res.stdout)
+        for args in (["--only", ""], ["--only", "card-takes", "--sd-only"]):
+            res = self.tool("run", *args)
+            self.assertEqual(res.returncode, 2, res.stdout)
+        self.assertEqual(self.names(), [])
+
     def test_a_failed_sd_card_test_lets_the_windows_close_before_the_stick_tests(self):
         self.prepared()
         self.given("sd-card", rc=1)

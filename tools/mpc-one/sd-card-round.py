@@ -7,7 +7,7 @@ staring at the screen while this runs"). The SD card stays
 in the MPC's slot the whole time: it is checked, repaired if it needs it, and tested there, over SSH.
 
   MPFREE_ACCEPT_ROUND=YES python3 tools/mpc-one/sd-card-round.py prepare [--from STEP]
-  MPFREE_ACCEPT_ROUND=YES python3 tools/mpc-one/sd-card-round.py run [--sd-only]
+  MPFREE_ACCEPT_ROUND=YES python3 tools/mpc-one/sd-card-round.py run [--sd-only | --only STEP,STEP]
 
 Before `prepare`: the MPFree stick in this computer (the one MPFree stick), and the MPC switched on into Akai's
 system with developer mode on, its SD card in its slot and nothing in its USB port.
@@ -70,6 +70,9 @@ no time limit):
   7. Unless --sd-only, the stick tests sent on 23 Nov: stream-read (read-only), stream-recorder
                (partition 4's own folder and one kernel setting, put back), stream-app (partition 4's own
                folder), heat (the processor busy, no file written).
+--only STEP,STEP runs only those of steps 3 to 8 (sd-card, card-takes, card-saves, card-test, stick,
+card-pull), for a re-run of the checks that need it; steps 1, 2 and 9 to 11 always run, so the card is still
+checked after the shut down and the boot map still compared.
   8. card-pull READ-ONLY FOR THE CARD: host_disktest_mpc.py --sd-card-pull. YOUR TURN, whenever you're back:
                when it says PULL-NOW, pull the SD card out of its slot; when it says PULL-BACK, put it back. The
                card is open read-only, so nothing is written to it; the write window is never asked for.
@@ -719,7 +722,29 @@ def card_after(text):
     return False, f"NOT CLEAN or not checked: {state or 'no answer'}" + (f" ({message})" if message else "")
 
 
+# The steps `run --only` can pick (3 to 8); the others always run.
+ONLY_STEPS = ("sd-card", "card-takes", "card-saves", "card-test", "stick", "card-pull")
+
+
+def only_steps(text):
+    """`--only`'s list: a set of ONLY_STEPS names, or argparse's error."""
+    names = {n.strip() for n in text.split(",") if n.strip()}
+    wrong = sorted(names - set(ONLY_STEPS))
+    if not names or wrong:
+        raise argparse.ArgumentTypeError(
+            f"{', '.join(wrong) or 'nothing'}: pick from {', '.join(ONLY_STEPS)}, with commas between")
+    return names
+
+
 def run(args, log):
+    only = getattr(args, "only", None)
+
+    def wanted(name):
+        return only is None or name in only
+
+    def left_out(n, name):
+        log.say(f"\n== {n}. {name}: left out (run --only {','.join(sorted(only))}) ==")
+
     state = read_state()
     head = git("rev-parse", "HEAD")
     log.say(f"MPFree SD card round, command 2 of 2 (run), at {git('log', '-1', '--format=%h %s')}")
@@ -744,14 +769,18 @@ def run(args, log):
         rc, text = step(log, "card-repair", [sys.executable, os.path.abspath(__file__), "card-repair"])
         outcome["repair in the MPC"] = repair_outcome(rc, text)
         log.say(f"  {outcome['repair in the MPC']}")
-        log.say("\n== 3. sd-card (the card's MPFree folder and partition 4, files deleted after; the card repaired "
-                "first, in the MPC, if it is still marked or doesn't check clean) ==")
-        rc, _ = step(log, "sd-card", ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card", "--repair-card"],
-                     {"MPFREE_ACCEPT_DISKTEST": "YES", "MPFREE_ROUND": "1"})
-        outcome["sd-card"] = "ran" if rc == 0 else f"exit code {rc}"
-        if rc != 0:
-            log.say(f"  letting the SD card's windows close by themselves first ({WINDOW_QUIET:.0f} s)")
-            time.sleep(WINDOW_QUIET)
+        if wanted("sd-card"):
+            log.say("\n== 3. sd-card (the card's MPFree folder and partition 4, files deleted after; the card "
+                    "repaired first, in the MPC, if it is still marked or doesn't check clean) ==")
+            rc, _ = step(log, "sd-card",
+                         ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card", "--repair-card"],
+                         {"MPFREE_ACCEPT_DISKTEST": "YES", "MPFREE_ROUND": "1"})
+            outcome["sd-card"] = "ran" if rc == 0 else f"exit code {rc}"
+            if rc != 0:
+                log.say(f"  letting the SD card's windows close by themselves first ({WINDOW_QUIET:.0f} s)")
+                time.sleep(WINDOW_QUIET)
+        else:
+            left_out(3, "sd-card")
         for n, name, what in (
                 (4, "card-takes", "8 tracks recorded on the card, Eject card while they record, Use the card again; "
                                   "the takes stay in the card's MPFree/Recordings"),
@@ -759,11 +788,16 @@ def run(args, log):
                                   "pasted and deleted; what it made is deleted at the end"),
                 (6, "card-test", "Check card from Storage, Test SD card in MPFree/.work/card-test, and one stopped; "
                                  "deleted at their ends")):
+            if not wanted(name):
+                left_out(n, name)
+                continue
             log.say(f"\n== {n}. {name} ({what}) ==")
             rc, _ = step(log, name, ["python3", "tools/mpc-one/host_streamtest_mpc.py", "--sd-card"],
                          {"MPFREE_ACCEPT_STREAMTEST": "YES", "MPFREE_ROUND": "1", "MPFREE_STREAMTEST_ONLY": name})
             outcome[name] = "ran" if rc == 0 else f"exit code {rc}"
-        if not args.sd_only:
+        if only is not None and not wanted("stick"):
+            left_out(7, "the stick tests")
+        elif not args.sd_only:
             log.say("\n== 7. the stick tests (partition 4's own folders; the processor busy) ==")
             for name, cmd, env in (
                     ("stream-read", ["--read-only"], {"MPFREE_ACCEPT_DISKTEST": "READ-ONLY"}),
@@ -774,12 +808,15 @@ def run(args, log):
                     ["python3", "tools/mpc-one/host_disktest_mpc.py", *cmd]
                 rc, _ = step(log, name, tool, dict(env, MPFREE_ROUND="1"))
                 outcome[name] = "ran" if rc == 0 else f"exit code {rc}"
-        log.say("\n== 8. card-pull (the SD card pulled while it is read-only; nothing is written to it) ==")
-        log.say("  YOUR TURN, whenever you're back (no hurry: it waits as long as it takes): when it says PULL-NOW, "
-                "pull the SD card out of the MPC's slot; when it says PULL-BACK, put it back in.")
-        rc, _ = step(log, "card-pull", ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card-pull"],
-                     {"MPFREE_ACCEPT_DISKTEST": "READ-ONLY", "MPFREE_ROUND": "1"})
-        outcome["card pull"] = "ran" if rc == 0 else f"exit code {rc}"
+        if wanted("card-pull"):
+            log.say("\n== 8. card-pull (the SD card pulled while it is read-only; nothing is written to it) ==")
+            log.say("  YOUR TURN, whenever you're back (no hurry: it waits as long as it takes): when it says "
+                    "PULL-NOW, pull the SD card out of the MPC's slot; when it says PULL-BACK, put it back in.")
+            rc, _ = step(log, "card-pull", ["python3", "tools/mpc-one/host_disktest_mpc.py", "--sd-card-pull"],
+                         {"MPFREE_ACCEPT_DISKTEST": "READ-ONLY", "MPFREE_ROUND": "1"})
+            outcome["card pull"] = "ran" if rc == 0 else f"exit code {rc}"
+        else:
+            left_out(8, "card-pull")
         log.say("\n== 9. power-off (a clean shut down of the stick's system) ==")
         power_off(log, "power-off")
         log.say("\n== 10. card-after (read-only: does the card check clean after the shut down?) ==")
@@ -815,7 +852,9 @@ def run(args, log):
     log.say("\nRESULT:")
     for k, v in outcome.items():
         log.say(f"  {k}: {v}")
-    passed = all(outcome.get(k) == "ran" for k in ("sd-card", "card-takes", "card-saves", "card-test", "card pull")) \
+    tests = (("sd-card", "sd-card"), ("card-takes", "card-takes"), ("card-saves", "card-saves"),
+             ("card-test", "card-test"), ("card pull", "card-pull"))
+    passed = all(outcome.get(k) == "ran" for k, name in tests if wanted(name)) \
         and not outcome.get("repair in the MPC", "").startswith(("NOT CLEAN", "not tried: exit code")) \
         and outcome.get("card after shut down", "").startswith("checks clean") \
         and outcome.get("boot map") == "every boot-critical hash as before"
@@ -837,7 +876,10 @@ def main(argv):
     prep = sub.add_parser("prepare")
     prep.add_argument("--from", dest="start", choices=PREPARE_STEPS, default=PREPARE_STEPS[0])
     go = sub.add_parser("run")
-    go.add_argument("--sd-only", action="store_true")
+    picks = go.add_mutually_exclusive_group()
+    picks.add_argument("--sd-only", action="store_true")
+    picks.add_argument("--only", type=only_steps, metavar="STEP,STEP",
+                       help="only these of steps 3 to 8: " + ", ".join(ONLY_STEPS))
     args = p.parse_args(argv)
     os.chdir(REPO)
     if os.environ.get("MPFREE_ACCEPT_ROUND") != "YES":

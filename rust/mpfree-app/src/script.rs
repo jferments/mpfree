@@ -97,10 +97,13 @@ pub const TAP_S: f64 = 0.25;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Wait(f64),
+    /// A control touched; `if_shown` (`tap-if-shown`): only if it is on
+    /// the page, else the run says so and goes on.
     Tap {
         widget: String,
         id: String,
         label: String,
+        if_shown: bool,
     },
     /// A button pressed and let go; with `held`, while that one is held.
     Button {
@@ -165,6 +168,7 @@ pub enum Act {
         widget: String,
         id: String,
         label: String,
+        if_shown: bool,
     },
     Button {
         name: String,
@@ -307,11 +311,11 @@ fn step(verb: &str, rest: &str) -> Result<Step, String> {
             want(1)?;
             Step::Wait(seconds(words[0])?)
         }
-        "tap" => {
+        "tap" | "tap-if-shown" => {
             if words.len() < 2 {
-                return Err(
-                    "tap takes a widget, an id and a label (the label may be empty)".into(),
-                );
+                return Err(format!(
+                    "{verb} takes a widget, an id and a label (the label may be empty)"
+                ));
             }
             let label = rest
                 .trim_start()
@@ -323,6 +327,7 @@ fn step(verb: &str, rest: &str) -> Result<Step, String> {
                 widget: words[0].to_string(),
                 id: words[1].to_string(),
                 label,
+                if_shown: verb == "tap-if-shown",
             }
         }
         "button" => {
@@ -462,12 +467,18 @@ impl Step {
         };
         match self {
             Step::Wait(_) => Vec::new(),
-            Step::Tap { widget, id, label } => vec![(
+            Step::Tap {
+                widget,
+                id,
+                label,
+                if_shown,
+            } => vec![(
                 0,
                 Act::Tap {
                     widget: widget.clone(),
                     id: id.clone(),
                     label: label.clone(),
+                    if_shown: *if_shown,
                 },
             )],
             Step::Button { held: None, name } => {
@@ -581,7 +592,13 @@ impl Script {
             if !line.is_ascii()
                 && !matches!(
                     verb,
-                    "title" | "mark" | "tap" | "expect" | "expect-not" | "expect-on-mpc"
+                    "title"
+                        | "mark"
+                        | "tap"
+                        | "tap-if-shown"
+                        | "expect"
+                        | "expect-not"
+                        | "expect-on-mpc"
                 )
             {
                 return Err(Error {
@@ -790,7 +807,15 @@ impl Runner {
 /// device round's tools read these to know where each step was.
 pub fn said(t: &Timed) -> String {
     let what = match &t.act {
-        Act::Tap { widget, id, label } => format!("tap {widget} {id} {label}"),
+        Act::Tap {
+            widget,
+            id,
+            label,
+            if_shown,
+        } => format!(
+            "{} {widget} {id} {label}",
+            if *if_shown { "tap-if-shown" } else { "tap" }
+        ),
         Act::Button { name, down } => {
             format!("button {name} {}", if *down { "down" } else { "up" })
         }
@@ -898,7 +923,8 @@ expect-not refused
             Step::Tap {
                 widget: "browser".into(),
                 id: "row".into(),
-                label: "My Song 2".into()
+                label: "My Song 2".into(),
+                if_shown: false
             }
         );
         assert_eq!(
@@ -906,9 +932,48 @@ expect-not refused
             Step::Tap {
                 widget: "transport".into(),
                 id: "pads".into(),
-                label: String::new()
+                label: String::new(),
+                if_shown: false
             }
         );
+    }
+
+    #[test]
+    fn tap_if_shown_reads_as_a_tap_that_may_find_nothing() {
+        let s = Script::parse("title t\ntap-if-shown browser confirm-yes Yes\n").expect("reads");
+        assert_eq!(
+            s.lines[0].step,
+            Step::Tap {
+                widget: "browser".into(),
+                id: "confirm-yes".into(),
+                label: "Yes".into(),
+                if_shown: true
+            }
+        );
+        assert_eq!(s.lines[0].len, periods_in(TAP_S), "as long as a tap");
+        let acts = s.lines[0].step.acts();
+        assert_eq!(
+            acts,
+            [(
+                0,
+                Act::Tap {
+                    widget: "browser".into(),
+                    id: "confirm-yes".into(),
+                    label: "Yes".into(),
+                    if_shown: true
+                }
+            )]
+        );
+        let line = said(&Timed {
+            period: 0,
+            line: 2,
+            act: acts[0].1.clone(),
+        });
+        assert!(
+            line.ends_with("tap-if-shown browser confirm-yes Yes"),
+            "{line}"
+        );
+        assert!(Script::parse("title t\ntap-if-shown browser\n").is_err());
     }
 
     #[test]

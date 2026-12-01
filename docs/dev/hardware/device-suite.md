@@ -31,6 +31,7 @@ needs stream-audio                  takes play from their files for this run (th
 needs sd-card                       takes record on the SD card; the steps start once they do
 wait 1.5                            seconds
 tap header tab Sequencer            widget, id, then the label exactly as the page has it
+tap-if-shown browser confirm-yes Yes as tap, but a control that isn't there is no fault: the run says so and goes on
 button PLAY                         a hardware button by the mapper's name
 button SHIFT + NOTE REPEAT          the first held while the second is pressed
 button-down ERASE / button-up ERASE one edge (for a chord with the pads)
@@ -48,7 +49,7 @@ expect-not refused                  no line holding this since the last mark
 expect-on-mpc track 1: plays FM     as expect, checked on the MPC only (see below)
 ```
 
-A tap, an expect, a mark or the title may quote the app's own characters (`Speed 2×`, `‹ Back`, `TRACK MUTE · bank A`); everything else is ASCII. A script is at most 30 minutes long, and CI keeps each workflow at 10 minutes or less.
+`tap-if-shown` is for a sheet that may or may not come, such as Open's "Unsaved changes" in the SD card round's workflows; a step that must happen stays a `tap`, so a missing control still shows in the run. A tap, an expect, a mark or the title may quote the app's own characters (`Speed 2×`, `‹ Back`, `TRACK MUTE · bank A`); everything else is ASCII. A script is at most 30 minutes long, and CI keeps each workflow at 10 minutes or less.
 
 **What an expect sees.** In CI an expect sees the control side's lines and what the screen said (`Player::say` and the Sample page's lines) since the last mark. On the MPC, [`devtest_report.py`](../../../tools/mpc-one/devtest_report.py) checks each expect against the run's log from its mark to the next mark, because the app's threads write their lines a little after the step that caused them. It leaves out the `status:` block each mark prints, as CI's session never has it: its totals say `0 underruns`, so `expect-not underrun` would always be seen there. The report counts each part's underruns from those totals instead. The text is matched anywhere in a line, so `expect : End ` matches `sample: kit 1 (…) pad A5 …: End 4.891 s -> 4.868 s` whatever sound the kit has.
 

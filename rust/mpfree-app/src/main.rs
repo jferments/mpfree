@@ -12791,12 +12791,18 @@ fn player_session(
                         });
                         None
                     }
-                    script::Act::Tap { widget, id, label } => {
+                    script::Act::Tap {
+                        widget,
+                        id,
+                        label,
+                        if_shown,
+                    } => {
                         out.show(gui::ToUi::ScriptTap(gui::ScriptTap {
                             widget: widget.clone(),
                             id: id.clone(),
                             label: label.clone(),
                             line: step.line,
+                            if_shown: *if_shown,
                         }));
                         None
                     }

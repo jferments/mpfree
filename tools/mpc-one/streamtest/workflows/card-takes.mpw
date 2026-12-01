@@ -17,6 +17,11 @@ button BROWSE
 tap browser place Projects
 tap browser row Night Market
 tap browser row Night Market
+# The second round (1 Dec 2026) found the new project counted as unsaved here
+# on the MPC, so Open asked "Unsaved changes" and the sheet stayed up for the
+# whole run. Yes opens Night Market over it (the new project holds nothing);
+# the log's "project: unsaved from here:" line says what made it unsaved.
+tap-if-shown browser confirm-yes Yes
 wait 1
 expect project: Night Market is in
 mark tracks
