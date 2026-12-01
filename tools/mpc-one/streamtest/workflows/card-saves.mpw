@@ -18,6 +18,8 @@ button BROWSE
 tap browser place Projects
 tap browser row Night Market
 tap browser row Night Market
+# As in card-takes: an "Unsaved changes" sheet, if one comes, is answered.
+tap-if-shown browser confirm-yes Yes
 wait 3
 expect project: Night Market is in
 # Save as onto the card, under a name of its own (screen 4a).
@@ -83,7 +85,10 @@ tap browser place Projects
 tap browser button Save
 wait 1
 tap browser confirm-yes Yes
-wait 10
+# The card stays out until the save is done: on the MPC's stick it took 70 s
+# in the second round (writing its 128 sounds), and 10 s let the card come
+# back while it still saved.
+wait 120
 expect project: saved Card round
 # Use the card again.
 mark card-again
@@ -102,6 +107,7 @@ button BROWSE
 tap browser place Projects
 tap browser row Night Market
 tap browser row Night Market
+tap-if-shown browser confirm-yes Yes
 wait 3
 expect project: Night Market is in
 tap header tab Play
@@ -127,8 +133,10 @@ wait 10
 mark tidy
 tap browser row Projects
 wait 0.5
+# Picked already, the row opens: the open finishes before the delete (the
+# second round confirmed the delete while it was still reading the card).
 tap browser row Card round
-wait 0.5
+wait 5
 tap browser button Delete
 wait 0.5
 tap browser confirm-yes Yes

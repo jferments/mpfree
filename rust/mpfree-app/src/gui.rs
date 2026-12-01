@@ -4247,7 +4247,7 @@ impl Player {
                             | FromUi::PerformName { .. }
                             | FromUi::PerformKind { .. }
                     ) {
-                        self.mark_unsaved();
+                        self.mark_unsaved("a Perform pad, name or kind changed");
                     }
                     self.outbox.push(f);
                 }
@@ -12729,18 +12729,19 @@ impl Player {
         }
         // The engines' news of an edit made with the controls (a clip
         // recorded, a knob turned): the work is unsaved.
-        if matches!(
-            msg,
-            ToUi::Time(_)
-                | ToUi::Steps(_)
-                | ToUi::SynthValues(_)
-                | ToUi::Chain(_)
-                | ToUi::ParamsMoved(_)
-                | ToUi::Macros(_)
-                | ToUi::Edited
-                | ToUi::TakeJoined
-        ) {
-            self.mark_unsaved();
+        let news = match msg {
+            ToUi::Time(_) => Some("the time engine's or audio tracks' state changed"),
+            ToUi::Steps(_) => Some("the steps changed"),
+            ToUi::SynthValues(_) => Some("the synth's values changed"),
+            ToUi::Chain(_) => Some("an effects chain changed"),
+            ToUi::ParamsMoved(_) => Some("an insert's controls moved"),
+            ToUi::Macros(_) => Some("the macros changed"),
+            ToUi::Edited => Some("a Synth option or the arp changed"),
+            ToUi::TakeJoined => Some("a take was made whole"),
+            _ => None,
+        };
+        if let Some(why) = news {
+            self.mark_unsaved(why);
         }
         match msg {
             ToUi::Tell(l) => self.tell(&l),
@@ -18962,7 +18963,7 @@ impl Player {
         let sounds = self.sample.take_to_audio();
         self.outbox.extend(sounds);
         if self.sample.take_unsaved() {
-            self.mark_unsaved();
+            self.mark_unsaved("a Sample page edit");
         }
         if self.view == View::Sample {
             if let Some(a) = self.sample.take_cloud() {
@@ -18998,20 +18999,20 @@ impl Player {
         // The swing is the project's; play, stop and the rest aren't.
         if let FromUi::Time(TimeAction::Transport(c)) = a {
             if matches!(c, mpfree_transport::Command::SetSwing(_)) {
-                self.mark_unsaved();
+                self.mark_unsaved("the swing");
             }
             return;
         }
         if let FromUi::Preset(p) = a {
             if p.edits() {
-                self.mark_unsaved();
+                self.mark_unsaved("a preset");
             }
             return;
         }
         if let FromUi::SampleView(_) = a {
             if self.sample.edits != self.sample_edits {
                 self.sample_edits = self.sample.edits;
-                self.mark_unsaved();
+                self.mark_unsaved("a Sample page edit");
             }
             return;
         }
@@ -19061,19 +19062,29 @@ impl Player {
                 | FromUi::Recall(_)
         );
         if edit {
-            self.mark_unsaved();
+            let what = format!("{a:?}");
+            let end = what.find(['(', ' ', '{']).unwrap_or(what.len());
+            self.mark_unsaved(&format!("the screen's {}", &what[..end]));
         }
     }
 
     /// The work changed (an edit seen on the screen, or the engines saying
-    /// so), unless an open has only just landed (its own news).
-    fn mark_unsaved(&mut self) {
+    /// so: `why`), unless an open has only just landed (its own news). The
+    /// first change since the work was saved or opened is logged with what
+    /// made it, so a project that asks "Unsaved changes" with nothing
+    /// edited says why (the SD card round of 1 Dec 2026).
+    fn mark_unsaved(&mut self, why: &str) {
         if self.opened_at.is_some_and(|t| t.elapsed() < OPEN_SETTLE) {
             return;
         }
-        if let Some(b) = self.browser.as_mut() {
-            b.set_unsaved(true);
-            self.autosave_dirty = true;
+        let Some(b) = self.browser.as_mut() else {
+            return;
+        };
+        let first = !b.unsaved();
+        b.set_unsaved(true);
+        self.autosave_dirty = true;
+        if first {
+            self.say(format!("project: unsaved from here: {why}"));
         }
     }
 
@@ -20968,7 +20979,7 @@ impl Player {
             }
             (play_page::STEPS, EventKind::Tab(play_widgets::LANE_ROWS_ADD)) => {
                 let target = self.play.lane_rows.as_ref()?.target;
-                self.mark_unsaved();
+                self.mark_unsaved("a gear lane's mod row");
                 Some(FromUi::LaneRows(LaneRowsAsk::AddLfo(target)))
             }
             (play_page::STEPS, EventKind::Tab(k))
@@ -20984,7 +20995,7 @@ impl Player {
                 let open = self.play.lane_rows.as_ref()?;
                 let row = open.rows.get(k - play_widgets::LANE_ROWS)?.0;
                 let target = open.target;
-                self.mark_unsaved();
+                self.mark_unsaved("a gear lane's mod row");
                 Some(FromUi::LaneRows(LaneRowsAsk::Remove { target, row }))
             }
             (play_page::STEPS, EventKind::Step { index, delta })
@@ -21002,7 +21013,7 @@ impl Player {
                 r.2 = depth;
                 let row = r.0;
                 self.refresh_play();
-                self.mark_unsaved();
+                self.mark_unsaved("a gear lane's mod row");
                 Some(FromUi::LaneRows(LaneRowsAsk::Depth { target, row, depth }))
             }
             // Continue's lane (composing tools S3): read only; a tap on its
@@ -22714,12 +22725,14 @@ pub fn spawn(
 
 /// A scripted run's tap (script.rs): the control by its widget, id and
 /// label (empty: the first of its kind), and the script's line, for the log.
+/// `if_shown` (`tap-if-shown`): a control that isn't there is no fault.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptTap {
     pub widget: String,
     pub id: String,
     pub label: String,
     pub line: usize,
+    pub if_shown: bool,
 }
 
 /// The finger a scripted run touches with (one no panel reports).
@@ -22753,6 +22766,17 @@ impl Player {
                 if now.duration_since(first) < SCRIPT_TAP_WAIT {
                     self.script_taps.push_front((tap, Some(first)));
                     break;
+                }
+                if tap.if_shown {
+                    said.push(format!(
+                        "script: line {}: {}/{} \"{}\" isn't shown on {}; going on",
+                        tap.line,
+                        tap.widget,
+                        tap.id,
+                        tap.label,
+                        self.ui.page()
+                    ));
+                    continue;
                 }
                 let mut have: Vec<String> = targets
                     .iter()
@@ -41548,6 +41572,63 @@ mod tests {
         assert!(p.ui.rect_of(skin_page::CHIP).is_none());
         let _ = &mut s;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tap_if_shown_with_nothing_to_touch_goes_on_and_a_tap_says_what_is_missing() {
+        let mut p = Player::new(Fonts::embedded(), SCREEN, false, None);
+        p.apply(ToUi::Show(View::Play));
+        let there =
+            p.ui.targets()
+                .into_iter()
+                .find(|o| !o.target.label.is_empty())
+                .expect("a control on Play");
+        let tap = |widget: &str, id: &str, label: &str, line, if_shown| {
+            ToUi::ScriptTap(ScriptTap {
+                widget: widget.into(),
+                id: id.into(),
+                label: label.into(),
+                line,
+                if_shown,
+            })
+        };
+        p.apply(tap("browser", "confirm-yes", "Yes", 3, true));
+        p.apply(tap(
+            &there.widget,
+            there.target.id,
+            &there.target.label,
+            4,
+            true,
+        ));
+        p.apply(tap("browser", "confirm-no", "No", 5, false));
+        let t0 = Instant::now();
+        assert!(
+            p.script_taps_due(t0).is_empty(),
+            "a missing control is waited for first"
+        );
+        let t1 = t0 + SCRIPT_TAP_WAIT + Duration::from_millis(1);
+        let said = p.script_taps_due(t1);
+        assert_eq!(said.len(), 2, "the next tap waits for the page: {said:?}");
+        assert!(
+            said[0].starts_with("script: line 3: browser/confirm-yes \"Yes\" isn't shown on ")
+                && said[0].ends_with("; going on"),
+            "{}",
+            said[0]
+        );
+        assert!(
+            said[1].starts_with("script: line 4: touched "),
+            "a control that is there is touched: {}",
+            said[1]
+        );
+        assert!(p.script_taps_due(t1).is_empty(), "waited for first");
+        let said = p.script_taps_due(t1 + SCRIPT_TAP_WAIT + Duration::from_millis(1));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("script: line 5: no control browser/confirm-no \"No\" on "),
+            "a plain tap still says what is missing: {}",
+            said[0]
+        );
+        assert!(p.script_taps.is_empty());
     }
 
     #[test]

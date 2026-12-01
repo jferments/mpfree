@@ -73,9 +73,16 @@ pub fn play(s: &mut Session, w: &Script, long_s: Option<f64>) -> Vec<String> {
                     left_out += l.len.saturating_sub(short);
                 }
             }
-            Step::Tap { widget, id, label } => {
+            Step::Tap {
+                widget,
+                id,
+                label,
+                if_shown,
+            } => {
                 if s.control(widget, id, label).is_some() {
                     s.press(widget, id, label);
+                } else if *if_shown {
+                    // `tap-if-shown`: nothing to touch is no fault.
                 } else {
                     let all = s.controls();
                     let name = |o: &mpfree_ui::PageTarget| {
