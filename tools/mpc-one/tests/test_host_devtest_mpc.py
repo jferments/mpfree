@@ -149,6 +149,13 @@ class DevtestTests(unittest.TestCase):
         with open(self.report) as fh:
             self.assertIn("RESULT: 7 runs played.", fh.read())
 
+    def test_a_tap_if_shown_counts_as_long_as_a_tap(self):
+        spec = importlib.util.spec_from_file_location("host_devtest_mpc", HELPER)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        self.assertAlmostEqual(tool.seconds("title t\ntap browser row A\ntap-if-shown browser confirm-yes Yes\n"),
+                               0.5)
+
     def test_a_failing_workflow_is_reported_and_the_rest_still_play(self):
         res = self.run_helper(FAKE_FAIL="beat,heavy-load")
         self.assertEqual(res.returncode, 1, res.stdout)

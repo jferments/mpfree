@@ -146,7 +146,7 @@ def seconds(text):
                 total += float(rest[0]) + 0.05
             elif verb == "pad":
                 total += (float(rest[2]) if len(rest) > 2 else 0.1) + 0.03
-            elif verb == "tap":
+            elif verb in ("tap", "tap-if-shown"):
                 total += 0.25
             elif verb in ("button", "qlink", "wheel", "pad-down", "pad-up", "button-down", "button-up", "gear"):
                 total += 0.1
