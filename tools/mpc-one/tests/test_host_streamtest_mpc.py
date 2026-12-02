@@ -31,6 +31,18 @@ FAKE_SSH = th.FAKE_SSH.replace(
     "program = 'exec \"$R/run/mpfree-app/mpfree\"'",
     "program = 'exec \"$R/run/mpfree-streamtest/mpfree\"'")
 assert FAKE_SSH != th.FAKE_SSH, "the fake ssh's program line moved in test_app_mpc.py"
+# The kernel log: the file FAKE_DMESG names, as dmesg prints it (BusyBox's sh would run its own dmesg applet).
+_RUN_LINE = "sys.exit(subprocess.run("
+assert FAKE_SSH.count(_RUN_LINE) == 1, "the fake ssh's run line moved in test_app_mpc.py"
+FAKE_SSH = FAKE_SSH.replace(_RUN_LINE, "script = script.replace('dmesg |', 'cat \"$FAKE_DMESG\" |')\n" + _RUN_LINE)
+
+# The kernel log the card's run reads: lines before the workflow's start (second 100) are left out.
+KERNEL_LOG = """[    5.123456] early, before the workflow
+[   99.999999] still before it
+[  100.250000] mpfree-sd-card-write: closing: sync, then the unmount
+[  101.500000] mpfree-sd-card-write: closing: checked; the controller lets go next
+[  101.600000] mmc1: card 59b4 removed
+"""
 
 # Stands in for mpfree play --script: logs its arguments (with paths relative to the fake root), checks the
 # workflow and an empty data folder are where the tool put them, writes what a run writes there (a take in the
@@ -89,7 +101,8 @@ class StreamtestTests(unittest.TestCase):
                     "MPFREE_APP_TEST": "1", "MPFREE_ACCEPT_STREAMTEST": "YES", "FAKE_STAGE": self.stage,
                     "FAKE_LOG": self.log, "FAKE_ROOT": self.root, "FAKE_REMOTE_PATH": remote, "FAKE_SCREEN": screen,
                     "FAKE_APP": app, "FAKE_ACVS": "inactive", "FAKE_PROGRAM": standin, "FAKE_FAIL": "",
-                    "MPFREE_STREAMTEST_NEED_KIB": "1"}
+                    "MPFREE_STREAMTEST_NEED_KIB": "1", "FAKE_DMESG": os.path.join(t, "dmesg.txt")}
+        th.write(os.path.join(t, "dmesg.txt"), KERNEL_LOG)
         self.key = os.path.join(t, "key")
         th.write(self.key, "fake key\n", 0o600)
         self.program = os.path.join(t, "build", "mpfree")
@@ -105,6 +118,7 @@ class StreamtestTests(unittest.TestCase):
         r = self.root
         th.write(f"{r}/proc/sys/kernel/osrelease", th.NEW + "\n")
         th.write(f"{r}/proc/sys/kernel/kexec_load_disabled", "1\n")
+        th.write(f"{r}/proc/uptime", "100.75 180.20\n")
         os.makedirs(f"{r}/sys/block/sda")
         self.mounts("/dev/sda4 /run/mpfree-data ext4 rw,noatime 0 0")
         disk = f"{r}/sys/devices/platform/ff500000.usb/usb1/1-1/1-1:1.0/host0/target0:0:0/0:0:0:0/block/sda"
@@ -284,8 +298,15 @@ class StreamtestTests(unittest.TestCase):
                      "SD card windows: none open (waited 2 s)",
                      "----- end of workflow card-takes (sound cores: default): exit code 0 -----",
                      "When the card went (Eject card", "pad player: active (started again)",
-                     "RESULT: 1 workflow played."):
+                     "RESULT: 1 workflow played.",
+                     # The kernel log from the workflow's start, after its log (the window's close steps).
+                     "the kernel log from 100 s since the MPC started (read-only): 3 lines",
+                     "kernel: [  100.250000] mpfree-sd-card-write: closing: sync, then the unmount",
+                     "kernel: [  101.600000] mmc1: card 59b4 removed"):
             self.assertIn(text, res.stdout)
+        self.assertNotIn("before the workflow", res.stdout)
+        self.assertNotIn("still before it", res.stdout)
+        self.assertLess(res.stdout.index("end of workflow card-takes"), res.stdout.index("kernel: [  100.25"))
         self.assertEqual(self.lines("mpfree: "), [self.run_line("card-takes")])
         self.assertTrue(os.path.exists(f"{self.root}/run/mpfree-app/sd-card-write.close"))
         with open(self.log) as fh:

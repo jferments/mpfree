@@ -576,7 +576,11 @@ if [ "$why" = out ]; then
   status closed "The card was taken out while open for writing: check it on a computer before the next save."
   exit 0
 fi
+# Each step of the close is said in the kernel log, so its time can be set beside the sound card's (the fourth
+# SD card round's re-run heard the sound stop for about 0.6 s at every close).
+say "closing: sync, then the unmount"
 unmount
+say "closing: unmounted; the first sector and fsck.exfat -n next"
 if gone_now; then
   close_window
   status closed "The card was taken out while it was being closed: check it on a computer before the next save."
@@ -596,6 +600,7 @@ fi
 if [ -z "$problem" ]; then
   fsck_card "after writing" || problem="its check after writing found problems (fsck.exfat -n, see the notes)"
 fi
+say "closing: checked; the controller lets go next"
 close_window
 rm -f "$S/sd-card-write-counters-now.txt"
 if [ -n "$problem" ]; then

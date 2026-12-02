@@ -4461,6 +4461,7 @@ fn follow_journal(tx: SyncSender<gui::ToUi>, kernel: Option<kernel_log::FromJour
 struct AudioTotals {
     periods: u64,
     xruns: u64,
+    stalls: u64,
     summaries: Vec<String>,
 }
 
@@ -15001,6 +15002,7 @@ fn player_session(
         if let Some(p) = audio_change {
             totals.periods += play.periods;
             totals.xruns += play.xruns;
+            totals.stalls += play.stalls.count;
             totals
                 .summaries
                 .push(format!("{periods} periods: {}", play.finish(out)?));
@@ -17246,7 +17248,9 @@ fn player_session(
             out.show(gui::ToUi::Timing(gui::Timing {
                 hits,
                 periods: totals.periods + play.periods,
-                underruns: totals.xruns + play.xruns,
+                // A stall drops periods as an underrun does: both are a
+                // dropout heard (System status's "The sound dropped out").
+                underruns: totals.xruns + play.xruns + totals.stalls + play.stalls.count,
                 voices: player.playing() + synth.active_voices(),
                 peak_db: 20.0 * window_peak.max(1e-6).log10(),
                 last_ms: lat.last as f32,
@@ -17686,16 +17690,27 @@ fn open_acva(out: &mut Out, periods: u32) -> Result<alsa::Pcm, String> {
     Ok(pcm)
 }
 
+/// How long the sound card may take nothing before the session stops
+/// ([`Playback::write`]). Closing the SD card held it for about 0.6 s on
+/// the MPC (the fourth SD card round's re-run, 1 Dec): the kernel waits
+/// 100 ms for room in the card's buffer, then the write fails with an
+/// input/output error, and the card took periods again by itself.
+const STALL_LIMIT: Duration = Duration::from_secs(2);
+
 /// A running ACVA stream: writes one period at a time, recovers from
-/// underruns, and keeps the timing of every period (a running mean and
-/// worst, [`Gaps`]).
+/// underruns, rides out a stall (the card taking nothing for a while,
+/// [`STALL_LIMIT`]), and keeps the timing of every period (a running mean
+/// and worst, [`Gaps`]).
 struct Playback {
     pcm: alsa::Pcm,
     /// Periods in the buffer.
     queued: u32,
     xruns: u64,
     late: u64,
+    /// Writes that failed with anything but an underrun.
     errors: u64,
+    /// Runs of failed writes: each a stall, its periods dropped.
+    stalls: Stalls,
     gaps: Gaps,
     notes: Vec<String>,
     started: Instant,
@@ -17747,6 +17762,7 @@ impl Playback {
             xruns: 0,
             late: 0,
             errors: 0,
+            stalls: Stalls::default(),
             gaps: Gaps::default(),
             notes: Vec::new(),
             started: Instant::now(),
@@ -17758,7 +17774,18 @@ impl Playback {
 
     fn write(&mut self, frames: &[i32; PERIOD * 2], i: u64) -> Result<(), String> {
         match self.pcm.write_frames(frames) {
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some(took) = self.stalls.ok(Instant::now()) {
+                    if self.notes.len() < 20 {
+                        self.notes.push(format!(
+                            "sound card: took periods again at period {i}, after {:.0} ms \
+                             ({:.3} s since the MPC started)",
+                            took.as_secs_f64() * 1e3,
+                            sys::since_boot()
+                        ));
+                    }
+                }
+            }
             Err(e) if e.raw_os_error() == Some(EPIPE) => {
                 self.xruns += 1;
                 if self.notes.len() < 20 {
@@ -17776,12 +17803,27 @@ impl Playback {
                         .map_err(|e| format!("refill after underrun: {e}"))?;
                 }
             }
+            // The card took nothing in the kernel's wait (100 ms for a
+            // buffer this short, then EIO): this period is dropped, and the
+            // next write tries again. Until 2 Dec the fourth such error in
+            // a session stopped it, and each close of the SD card made
+            // three. A card that takes nothing for STALL_LIMIT stops it.
             Err(e) => {
                 self.errors += 1;
-                if self.errors > 3 {
-                    return Err(format!("write failed: {e}"));
+                match self.stalls.failed(Instant::now()) {
+                    Ok(true) if self.notes.len() < 20 => self.notes.push(format!(
+                        "sound card: write error at period {i}: {e} \
+                         ({:.3} s since the MPC started)",
+                        sys::since_boot()
+                    )),
+                    Ok(_) => {}
+                    Err(took) => {
+                        return Err(format!(
+                            "write failed: the sound card took nothing for {:.1} s: {e}",
+                            took.as_secs_f64()
+                        ))
+                    }
                 }
-                self.notes.push(format!("write error at period {i}: {e}"));
             }
         }
         let now = Instant::now();
@@ -17813,10 +17855,43 @@ impl Playback {
             out.say(n);
         }
         let (avg, max) = self.gaps.mean_max();
-        Ok(format!("{} periods ({:.1} s), {} underruns, {} late periods (over 2 periods apart), {} other errors; \
-                    period gap mean {:.3} ms, max {:.3} ms (one period is {:.3} ms)",
-                   self.periods, self.started.elapsed().as_secs_f64(), self.xruns, self.late, self.errors,
+        Ok(format!("{} periods ({:.1} s), {} underruns, {} late periods (over 2 periods apart), {} other errors \
+                    in {} stalls; period gap mean {:.3} ms, max {:.3} ms (one period is {:.3} ms)",
+                   self.periods, self.started.elapsed().as_secs_f64(), self.xruns, self.late, self.errors, self.stalls.count,
                    avg * 1e3, max * 1e3, period_time().as_secs_f64() * 1e3))
+    }
+}
+
+/// The sound card's stalls ([`Playback::write`]): runs of writes that
+/// failed, each counted once, and since when the one going on has.
+#[derive(Default)]
+struct Stalls {
+    count: u64,
+    since: Option<Instant>,
+}
+
+impl Stalls {
+    /// A write failed at `now`: Ok(true) if it starts a stall, Ok(false) if
+    /// one goes on, and Err(how long) once the card has taken nothing for
+    /// longer than [`STALL_LIMIT`].
+    fn failed(&mut self, now: Instant) -> Result<bool, Duration> {
+        match self.since {
+            Some(since) if now.duration_since(since) > STALL_LIMIT => {
+                Err(now.duration_since(since))
+            }
+            Some(_) => Ok(false),
+            None => {
+                self.count += 1;
+                self.since = Some(now);
+                Ok(true)
+            }
+        }
+    }
+
+    /// A write went through at `now`: how long the stall it ends lasted, if
+    /// one went on.
+    fn ok(&mut self, now: Instant) -> Option<Duration> {
+        self.since.take().map(|since| now.duration_since(since))
     }
 }
 
@@ -18496,6 +18571,42 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stall of the sound card as closing the SD card made on the MPC
+    /// (writes failing for about 0.6 s, each after the kernel's 100 ms
+    /// wait) is ridden out and counted once; a second one in the same
+    /// session too (until 2 Dec the fourth failed write stopped the
+    /// session); a card that takes nothing for longer than the limit stops
+    /// it.
+    #[test]
+    fn a_sound_card_stall_is_ridden_out_and_one_that_lasts_stops_the_session() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut s = Stalls::default();
+        assert_eq!(s.failed(ms(0)), Ok(true));
+        for n in [104, 208, 312, 416] {
+            assert_eq!(s.failed(ms(n)), Ok(false));
+        }
+        assert_eq!(s.ok(ms(590)), Some(Duration::from_millis(590)));
+        assert_eq!(s.ok(ms(593)), None);
+        // The next close of the card: another stall, not an end.
+        assert_eq!(s.failed(ms(10_000)), Ok(true));
+        assert_eq!(s.failed(ms(10_300)), Ok(false));
+        assert_eq!(s.ok(ms(10_400)), Some(Duration::from_millis(400)));
+        assert_eq!(s.count, 2);
+        // A card that takes nothing at all.
+        assert_eq!(s.failed(ms(20_000)), Ok(true));
+        let mut n = 20_000;
+        let took = loop {
+            n += 100;
+            match s.failed(ms(n)) {
+                Ok(started) => assert!(!started),
+                Err(took) => break took,
+            }
+        };
+        assert!(took > STALL_LIMIT && took <= STALL_LIMIT + Duration::from_millis(100));
+        assert_eq!(s.count, 3);
+    }
 
     /// Sampler step 15f: a kit layer's track records a hit as the kit's
     /// pad of the layer's bank, and a key as the pad that sends it; on a

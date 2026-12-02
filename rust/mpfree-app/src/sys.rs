@@ -5,7 +5,8 @@
 //! own definitions for the target, which only reads how full the drive
 //! the audio tracks record to is ([`drive_room`]); and posix_fadvise, which
 //! only drops a file's clean pages from the cache, for Test SD card
-//! ([`drop_cache`], card_test.rs).
+//! ([`drop_cache`], card_test.rs); and clock_gettime, which only reads the
+//! clock the kernel log's times count on ([`since_boot`]).
 //!
 //! Every ioctl request number and structure size here is for the MPC One's
 //! 32-bit ARM (armv7, EABI5 hard-float). They were checked against the
@@ -204,6 +205,20 @@ pub fn drive_room(dir: &Path) -> Option<(bool, u64, u64)> {
     // 64-bit here, as disktest's `free_bytes` reads them.
     let frag = s.f_frsize as u64;
     Some((writable, s.f_bavail as u64 * frag, s.f_blocks as u64 * frag))
+}
+
+/// Seconds since the MPC started, on the clock the kernel log's own times
+/// count (`CLOCK_MONOTONIC`), so a line of ours can be set beside the
+/// kernel's (the sound card's stalls, main.rs `Playback::write`). Only
+/// reads the clock; 0.0 if it can't be read.
+pub fn since_boot() -> f64 {
+    // SAFETY: a timespec is plain integers, so all zeros is a valid one.
+    let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: t is a valid timespec to fill.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) } != 0 {
+        return 0.0;
+    }
+    t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
 }
 
 /// Drops the file's clean pages from the page cache
