@@ -69,13 +69,16 @@ tap browser place SD card
 tap browser button Eject card
 wait 0.5
 tap eject-card button Move recording to the stick and eject
-wait 5
+# The eject took 15 s on the MPC (the fourth round's re-run: MPFree lets go of
+# the takes' files, then the card is unmounted and checked), the takes
+# recording on the stick all the while.
+wait 20
 expect sd card: ejecting; the takes recording on it carry on on the stick
 expect take carries on on the USB stick, as the SD card went
 expect sd card: ejected
-# Ten more seconds of the eight recording, on the stick now; then Stop.
+# A little more of the eight recording, on the stick; then Stop.
 mark record-stick
-wait 10
+wait 2
 button STOP
 wait 2
 # Use the card again: it opens for saving, takes record on it again, and each

@@ -120,7 +120,7 @@ The watcher (`rust/mpfree-app/src/status_watch.rs`) looks each time the audio lo
 
 | Kind | Comes from | Where |
 |---|---|---|
-| `sound/dropout` | the sound card's underruns (`Timing::underruns`), what they went up by | watcher |
+| `sound/dropout` | the sound card's underruns and stalls (`Timing::underruns`: a stall, the card taking nothing for a while as when the SD card closes, counts once), what they went up by | watcher |
 | `sound/note-may-hang` | note endings the queues found no room for (`AudioNumbers::ends_lost`) | watcher |
 | `sound/near-limit` | the whole period's last window Tight or Over against its budget (`engines::near_limit`, the CPU chip's colour) | watcher |
 | `memory/low` | free memory (MemAvailable) under 1.5 times the 256 MB floor, or RAM over 85 %; back once 32 MB more is free and RAM is 3 points under | watcher, from the screen thread's look at `/proc/meminfo` every 2 s |
