@@ -105,6 +105,9 @@ mark paste
 tap header tab Play
 button BROWSE
 tap browser place Projects
+# With the card open, Projects lists its projects too: the list settles before
+# a row is tapped (in the re-run of 1 Dec the two taps here opened nothing).
+wait 1
 tap browser row Night Market
 tap browser row Night Market
 tap-if-shown browser confirm-yes Yes
@@ -113,6 +116,7 @@ expect project: Night Market is in
 tap header tab Play
 button BROWSE
 tap browser place Projects
+wait 1
 tap browser row Night Market
 tap browser button Copy
 tap browser place SD card

@@ -60,6 +60,8 @@ Each problem below starts with its colour. A **Note** is listed on the System st
 
 **Red.** MPFree couldn't finish the sound in time, so you heard a short gap. **Try:** play fewer sounds at once, or turn off an effect you don't need.
 
+It also shows when the MPC's sound stopped for a moment by itself. That happens for about half a second each time MPFree closes the SD card, with **Eject card** or **Check card**, so eject the card when a gap won't matter.
+
 ### Part of the sound was skipped
 
 **Red.** One of the MPC's cores was late with its part of the sound, so that part was left out for a moment. **Try:** play fewer sounds at once, or turn off an effect you don't need.
