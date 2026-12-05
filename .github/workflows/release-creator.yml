@@ -244,7 +244,7 @@ jobs:
           (cd "$MPFREE_CREATOR_PROGRAMS" && sha256sum -c SHA256SUMS)
           cargo test --manifest-path rust/mpfree-creator/Cargo.toml --release --locked
           cargo build --manifest-path rust/mpfree-creator/Cargo.toml --release --locked
-      - name: Check it, and pack it as one executable in a .tar.gz (tar keeps it executable)
+      - name: Check it (the programs inside, the oldest glibc it needs, the command line runs)
         run: |
           version='${{ needs.programs.outputs.version }}'
           exe=rust/mpfree-creator/target/release/mpfree-creator
