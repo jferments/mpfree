@@ -68,7 +68,7 @@ pub(crate) fn bad(msg: impl Into<String>) -> io::Error {
 }
 
 /// The creator's name and version, for made-by.txt and the window.
-pub const CREATOR: &str = concat!("MPFree USB creator ", env!("CARGO_PKG_VERSION"));
+pub const CREATOR: &str = concat!("MPFree Installer ", env!("CARGO_PKG_VERSION"));
 
 #[cfg(test)]
 mod tests {

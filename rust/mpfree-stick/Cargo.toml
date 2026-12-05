@@ -1,6 +1,6 @@
 [package]
 name = "mpfree-stick"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
 description = "The MPFree USB creator's core: an MPFree boot stick from the owner's own Akai update file"
@@ -24,9 +24,17 @@ fatfs = "0.3"
 # Developer SSH (off by default): the stick's own host key.
 ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "getrandom"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# O_EXCL, so a stick still in use is never written.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+# O_EXCL, so a stick still in use is never written (Linux); how full a
+# stick's mounted drives are (statvfs), for the list of sticks.
 libc = "0.2"
+
+[features]
+# CI only: lets the disk list include disks the system calls disk images,
+# when MPFREE_STICK_TEST_DISK_IMAGES=1 (disks::test_images), so a whole stick
+# can be written through each system's real disk code without a USB stick.
+# Never in a release build.
+disk-image-tests = []
 
 [target.'cfg(windows)'.dependencies]
 # Locking and dismounting the stick's volumes before writing it.

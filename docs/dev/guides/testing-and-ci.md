@@ -127,8 +127,8 @@ and PlantGen's builds share it). A keep step is `continue-on-error`: when
 the store can't take the files, the run still passes, with a warning, and
 its summary still has the hashes.
 
-GitHub's own machines (the USB creator's Linux, Windows and macOS builds)
-can't reach the store, so the release workflow hands files over through its
+GitHub's own machines (the installer's Linux, Windows and macOS builds, and
+the [installer disks](#installer-disks) workflow) can't reach the store, so the release workflow hands files over through its
 draft release ([`tools/ci/release_assets.js`](../../../tools/ci/release_assets.js),
 below). A new workflow keeps its files with `store.py`, never with
 `actions/upload-artifact` or `actions/cache`.
@@ -137,9 +137,31 @@ The tests: `python3 tools/ci/test_store.py`, and
 `node --test tools/ci/test_release_assets.js` (against a fake GitHub), both in
 the `syntax` job.
 
-### The USB creator's release workflow
+### The installer's release workflow
 
-[`.github/workflows/release-creator.yml`](../../../.github/workflows/release-creator.yml) is not CI: it runs only by hand (**Run workflow**) or on a `creator-vX.Y.Z` tag, and makes a draft release of the USB creator for Linux, Windows and macOS ([Releases](../design/usb-creator.md#releases)). MPFree's programs for the MPC, its free drum kits (`mpfree-free-kits`, which fetches the samples `rust/mpfree-factory/free-kits.txt` pins from GitHub and keeps them in the runner's tool cache, `_work/_tool/mpfree-free-kits`) and the draft itself use the self-hosted runners; the creator is built on GitHub's own Ubuntu 22.04, Windows and macOS runners, which count against the account's Actions minutes (about 180 counted minutes a release). Each build runs the creator's tests on its own system and lists that machine's USB disks, the only place the Windows and macOS disk code runs before a real stick. Between releases, [`tools/build-usb-creator.sh`](build-usb-creator.md) builds the same Linux creator from the same build lines on a developer's own computer.
+[`.github/workflows/release-creator.yml`](../../../.github/workflows/release-creator.yml) (**MPFree Installer release**) is not CI: it runs only by hand (**Run workflow**) or on a `vX.Y.Z` tag, and makes a draft release of MPFree Installer (the USB creator): a Windows `.exe`, a macOS `.dmg`, a Linux AppImage and a `.deb` ([Releases](../design/usb-creator.md#releases)). MPFree's programs for the MPC, its free drum kits (`mpfree-free-kits`, which fetches the samples `rust/mpfree-factory/free-kits.txt` pins from GitHub and keeps them in the runner's tool cache, `_work/_tool/mpfree-free-kits`) and the draft itself use the self-hosted runners; the installer is built on GitHub's own Ubuntu 22.04, Windows and macOS runners, free since the repository went public. Each build runs the installer's tests on its own system and lists that machine's USB disks; the Linux job installs its `.deb` and runs it. Between releases, [`tools/build-usb-creator.sh`](build-usb-creator.md) builds the same Linux installer from the same build lines on a developer's own computer.
+
+### Installer disks
+
+[`.github/workflows/installer-disks.yml`](../../../.github/workflows/installer-disks.yml) writes a whole MPFree stick through the installer's own disk code ([`disks.rs`](../../../rust/mpfree-stick/src/disks.rs)) on GitHub's hosted Linux, macOS and Windows runners (free for a public repository), the only test of the Windows and macOS writers short of a real stick. Each job attaches an empty 16 GiB disk image as a disk (Linux: `losetup --partscan`; macOS: `hdiutil attach -nomount` of a raw image; Windows: a `.vhd` through `diskpart`, 512-byte sectors) and runs [`tests/disk_image.rs`](../../../rust/mpfree-stick/tests/disk_image.rs) with the system's rights to write disks, as the installer's password prompt gives them (root through `sudo` on Linux and macOS; the Windows runner is an administrator). From the made-up update the other tests use, never Akai's file, the test:
+
+1. finds the image in the disk list, named **Disk image** (it writes nothing else);
+2. clears the image's tables, then checks an update (`--keep-data`) of it is refused with nothing written;
+3. writes a whole stick (`write`, as the window runs it), read back as written, and `inspect`s it;
+4. writes partition 4 as a stick's first start leaves it, through the disk code again (so the system's own mounts of the new stick are let go of first);
+5. updates the stick (`--keep-data`) and checks partition 4 is kept byte for byte.
+
+The disk list includes disk images only in a build with `mpfree-stick`'s `disk-image-tests` feature and `MPFREE_STICK_TEST_DISK_IMAGES=1` (`disks::test_images`); a release is built without the feature. The workflow runs on pull requests (drafts too) and pushes to `main` that change `mpfree-stick`, `mpfree-diskimage`, the installer or `rust/Cargo.lock`, and by hand. It is not a required check, so the merge desk's trains never wait on GitHub's queue. The `lint` job checks `mpfree-stick` with the feature for all three systems.
+
+To run it on a Linux computer, with a loop device of your own (as root; it erases only the image):
+
+```sh
+truncate -s 16G /tmp/stick.img
+dev=$(sudo losetup --find --show --partscan /tmp/stick.img)
+cargo test --manifest-path rust/Cargo.toml -p mpfree-stick --features disk-image-tests --test disk_image --no-run
+sudo env MPFREE_STICK_TEST_DISK="$dev" MPFREE_STICK_TEST_DISK_IMAGES=1 rust/target/debug/deps/disk_image-* --nocapture
+sudo losetup -d "$dev"
+```
 
 ### MPFree's kernel build
 

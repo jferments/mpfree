@@ -1,6 +1,8 @@
-//! The MPFree USB creator: a small window that makes an MPFree boot stick
-//! for the MPC One (Gen 1) from the owner's own Akai update file, on Linux,
-//! macOS and Windows. No terminal, and no Akai files shipped.
+//! MPFree Installer (the crate keeps its first name, the USB creator): a
+//! small window that makes an MPFree boot stick for the MPC One (Gen 1) from
+//! the owner's own Akai update file, on Linux, macOS and Windows. No
+//! terminal, and no Akai files shipped. It never connects to the network
+//! itself: Get it from Akai and the newer-version link open the browser.
 //!
 //! The window itself never writes a disk. For each step that does (making
 //! the stick, switching it to remove MPFree) or reads one (copying the
@@ -24,6 +26,15 @@ use std::time::{Duration, Instant};
 
 const MANUAL: &str =
     "https://github.com/jferments/mpfree/blob/main/docs/user/src/getting-started/installing.md";
+/// The newest release: where a newer installer is, if there is one.
+const RELEASES: &str = "https://github.com/jferments/mpfree/releases/latest";
+/// Akai's download page for MPC firmware, where the MPC One's USB update
+/// (a .img file) is (Akai's update walkthrough links it, 30 Nov 2026).
+const AKAI: &str = "https://www.akaipro.com/downloads-and-support/downloads/firmware/mpc/";
+/// The window's name, on its title bar, the Dock, the taskbar.
+const NAME: &str = "MPFree Installer";
+/// The app's icon (packaging/icon.py draws it).
+const ICON: &[u8] = include_bytes!("../packaging/mpfree-installer.png");
 
 /// What to do on the MPC with a stick it has not started MPFree from yet.
 /// What the done page says the first start does, from the two boxes.
@@ -66,15 +77,21 @@ fn main() -> eframe::Result {
         .as_ref()
         .map(|u| u.dir.clone())
         .or_else(mpfree_stick::cli::default_programs);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(NAME)
+        // Matches the .desktop file's name, so Linux desktops show its icon.
+        .with_app_id("mpfree-installer")
+        .with_inner_size([720.0, 860.0])
+        .with_min_inner_size([540.0, 600.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("MPFree USB creator")
-            .with_inner_size([720.0, 860.0])
-            .with_min_inner_size([540.0, 600.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
-        "MPFree USB creator",
+        NAME,
         options,
         Box::new(|cc| {
             style(&cc.egui_ctx);
@@ -264,7 +281,7 @@ fn why_it_ended(code: Option<i32>, printed: &[String]) -> String {
     }
     match code {
         Some(126) => "The administrator password was not accepted, or the prompt was closed. Try again.".into(),
-        Some(127) => "This computer did not allow the creator to use the stick (pkexec refused). Check that you are an administrator on this computer.".into(),
+        Some(127) => "This computer did not allow the installer to use the stick (pkexec refused). Check that you are an administrator on this computer.".into(),
         _ => {
             let last = printed
                 .iter()
@@ -367,7 +384,7 @@ fn privileged(exe: &Path, args: &[String]) -> std::io::Result<Child> {
             .map_err(|e| {
                 std::io::Error::new(
                     e.kind(),
-                    format!("pkexec: {e} (start the creator with sudo instead)"),
+                    format!("pkexec: {e} (start the installer with sudo instead)"),
                 )
             })
     }
@@ -383,7 +400,7 @@ fn privileged(exe: &Path, args: &[String]) -> std::io::Result<Child> {
     }
     cmd.push_str(" > /dev/null 2>&1");
     let script = format!(
-        "do shell script \"{}\" with prompt \"The MPFree USB creator needs your password to use the USB stick.\" with administrator privileges",
+        "do shell script \"{}\" with prompt \"MPFree Installer needs your password to use the USB stick.\" with administrator privileges",
         cmd.replace('\\', "\\\\").replace('"', "\\\"")
     );
     Command::new("/usr/bin/osascript")
@@ -519,6 +536,15 @@ struct Creator {
     jobs_started: u32,
     /// Debug builds' previews: a made-up stick that the disk list keeps.
     preview_disks: bool,
+    /// Update files found on the last look (in the background, every few
+    /// seconds until a good one is found), so a download shows up by itself.
+    updates_rx: Option<mpsc::Receiver<Vec<PathBuf>>>,
+    updates_at: Instant,
+    /// Someone is typing where the update file is: a look doesn't replace it.
+    typing: bool,
+    /// Sticks the system shows a drive named MPFREE on, whose update the
+    /// stick itself refused: not MPFree's, so they are erased only with the tick.
+    not_mpfree: Vec<String>,
 }
 
 impl Creator {
@@ -546,6 +572,10 @@ impl Creator {
             backup_to: home().join("MPFree backups").display().to_string(),
             programs,
             jobs_started: 0,
+            updates_rx: None,
+            updates_at: Instant::now(),
+            typing: false,
+            not_mpfree: Vec::new(),
         };
         if let Some((p, _)) = ssh::default_public_key(&home()) {
             c.prefs.ssh_key = p.display().to_string();
@@ -579,6 +609,12 @@ impl Creator {
                     sector: 512,
                     mounted: Vec::new(),
                     mpfree: true,
+                    drives: vec![disks::Drive {
+                        label: "MPFREE".into(),
+                        at: "/media/jay/MPFREE".into(),
+                        used: Some((1_200_000, 133_000_000)),
+                    }],
+                    place: "USB port 2-1".into(),
                 }];
                 c.chosen = Some("/dev/sdz".into());
                 c.preview_disks = true;
@@ -592,6 +628,55 @@ impl Creator {
         self.disks
             .iter()
             .find(|d| Some(&d.id) == self.chosen.as_ref())
+    }
+
+    /// Whether `d` looks like an MPFree stick (so step 3 offers to update
+    /// it, keeping its data, with no erase tick), unless an update of it was
+    /// refused because it isn't one.
+    fn is_mpfree(&self, d: &DiskInfo) -> bool {
+        d.mpfree && !self.not_mpfree.contains(&d.id)
+    }
+
+    /// Whether the update file in step 1 is one to make a stick from.
+    fn update_good(&self) -> bool {
+        self.update
+            .as_ref()
+            .is_some_and(|u| u.problem.is_none() && u.supported.is_some())
+    }
+
+    /// Until step 1 has a good update file, looks in Downloads (and the
+    /// other usual places) again every few seconds, in the background, so a
+    /// download from Akai's page shows up by itself once it finishes.
+    fn refresh_updates(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.updates_rx {
+            if let Ok(found) = rx.try_recv() {
+                self.updates_rx = None;
+                if found != self.others {
+                    let best = best_update(&found);
+                    self.others = found;
+                    if !self.typing && !self.update_good() {
+                        if let Some(u) = best.filter(|u| u.problem.is_none()) {
+                            self.update_text = u.path.display().to_string();
+                            self.update = Some(u);
+                        }
+                    }
+                }
+            }
+        }
+        if self.updates_rx.is_none()
+            && self.job.is_none()
+            && !self.update_good()
+            && self.updates_at.elapsed() > Duration::from_secs(3)
+        {
+            let (tx, rx) = mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(find_updates());
+                ctx.request_repaint();
+            });
+            self.updates_rx = Some(rx);
+            self.updates_at = Instant::now();
+        }
     }
 
     /// The update file to use: a file, or a folder holding it (typed or
@@ -635,6 +720,10 @@ impl Creator {
                         self.chosen = None;
                     }
                 }
+                // A stick taken out and put back is looked at afresh.
+                let disks = &self.disks;
+                self.not_mpfree
+                    .retain(|id| disks.iter().any(|d| &d.id == id));
             }
         }
         if self.disks_rx.is_none()
@@ -711,9 +800,9 @@ impl Creator {
         }
         if self.prefs.fresh_data {
             args.push("--fresh-data".into());
-        } else if self.chosen_disk().is_some_and(|d| d.mpfree) {
+        } else if self.chosen_disk().is_some_and(|d| self.is_mpfree(d)) {
             // "Keep my backup, settings and files": stop rather than erase a
-            // partition 4 this version can't keep.
+            // partition 4 this version can't keep, or a stick that isn't MPFree's.
             args.push("--keep-data".into());
             if self.prefs.new_backup {
                 args.push("--new-backup".into());
@@ -736,7 +825,7 @@ impl Creator {
     /// Whether the stick gets a new partition 4, so a first start that asks
     /// what to bring in: a new stick, or one erased and started over.
     fn new_data(&self) -> bool {
-        self.prefs.fresh_data || !self.chosen_disk().is_some_and(|d| d.mpfree)
+        self.prefs.fresh_data || !self.chosen_disk().is_some_and(|d| self.is_mpfree(d))
     }
 
     /// The first start's two boxes, ticked unless the musician leaves one out.
@@ -790,16 +879,22 @@ impl Creator {
                     .strong()
                     .color(look::ACCENT),
             );
-            ui.label(RichText::new("USB creator").size(20.0).color(look::DIM));
+            ui.label(RichText::new("Installer").size(20.0).color(look::DIM));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Preferences").clicked() {
                     self.prefs_open = true;
                 }
                 ui.hyperlink_to("Help", MANUAL);
+                // No check of its own: the installer makes no network
+                // connection. The link opens the newest release in the browser.
+                ui.hyperlink_to("Newer version?", RELEASES)
+                    .on_hover_text(format!(
+                        "You have {CREATOR}. The newest is on MPFree's releases page."
+                    ));
             });
         });
         ui.label(
-            RichText::new("Makes the MPFree stick for your MPC One from Akai's own update file. Tested on the MPC One (Gen 1) only.")
+            RichText::new("Puts MPFree on a USB stick for your MPC One, made from Akai's own update file. Tested on the MPC One (Gen 1) only.")
                 .color(look::DIM),
         );
         ui.add_space(10.0);
@@ -846,6 +941,12 @@ impl Creator {
             }
             ui.add_enabled_ui(!small, |ui| {
                 ui.radio_value(&mut self.chosen, Some(d.id.clone()), text);
+                // What tells it apart: its drives and where it is plugged in.
+                ui.indent(&d.id, |ui| {
+                    for line in d.details() {
+                        ui.label(RichText::new(line).small().color(look::DIM));
+                    }
+                });
             });
         }
     }
@@ -912,7 +1013,7 @@ impl Creator {
             status(
                 ui,
                 Tone::Bad,
-                "This copy of the creator is missing MPFree's programs for the MPC (the stick-programs folder next to it). Download the creator again.",
+                "This copy of the installer is missing MPFree's programs for the MPC (the stick-programs folder next to it). Download the installer again.",
             );
             ui.add_space(10.0);
         }
@@ -925,6 +1026,14 @@ impl Creator {
                 .is_some_and(|u| u.problem.is_none() && u.supported.is_some());
             step_head(ui, 1, "Akai's update file", found);
             ui.label("Update your MPC One to firmware 3.10.1 with Akai's instructions first. Then pick the update file you downloaded from Akai (the USB update, a .img file), or drop it on this window.");
+            if !found {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Get it from Akai").clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(AKAI));
+                    }
+                    ui.label(RichText::new("Opens Akai's download page in your browser. Choose the MPC One's USB update (a .img file); once it is in Downloads, it shows up here by itself.").color(look::DIM));
+                });
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let r = ui.add(
@@ -932,6 +1041,7 @@ impl Creator {
                         .hint_text("The update file, or the folder it is in")
                         .desired_width(ui.available_width() - 130.0),
                 );
+                self.typing = r.has_focus();
                 if r.lost_focus() && !self.update_text.trim().is_empty() {
                     let p = PathBuf::from(self.update_text.trim());
                     self.set_update(p);
@@ -1001,7 +1111,7 @@ impl Creator {
             self.disk_picker(ui);
         });
         ui.add_space(12.0);
-        let has_mpfree = self.chosen_disk().is_some_and(|d| d.mpfree);
+        let has_mpfree = self.chosen_disk().is_some_and(|d| self.is_mpfree(d));
         card(ui, |ui| {
             if has_mpfree {
                 step_head(ui, 3, "Update MPFree on this stick", false);
@@ -1233,8 +1343,8 @@ impl Creator {
         }
         let Some(stick) = self
             .chosen_disk()
-            .filter(|d| d.mpfree)
-            .or_else(|| self.disks.iter().find(|d| d.mpfree))
+            .filter(|d| self.is_mpfree(d))
+            .or_else(|| self.disks.iter().find(|d| self.is_mpfree(d)))
             .map(|d| d.id.clone())
         else {
             return;
@@ -1412,7 +1522,8 @@ impl Creator {
         }
         let disk = self.chosen_disk();
         let name = disk.map(|d| d.describe()).unwrap_or_default();
-        let has_mpfree = disk.is_some_and(|d| d.mpfree);
+        let details = disk.map(|d| d.details()).unwrap_or_default();
+        let has_mpfree = disk.is_some_and(|d| self.is_mpfree(d));
         let keep = has_mpfree && !self.prefs.fresh_data;
         let mut go = false;
         let r = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
@@ -1424,6 +1535,12 @@ impl Creator {
             }
             ui.add_space(6.0);
             ui.label(RichText::new(&name).strong().color(look::ACCENT));
+            for line in &details {
+                ui.label(RichText::new(line).color(look::DIM));
+            }
+            if !keep {
+                ui.label(RichText::new("Check it is the stick you mean: take out any other USB drive if you're not sure.").color(look::DIM));
+            }
             ui.add_space(6.0);
             if keep {
                 ui.label("MPFree on the stick is replaced by this version.");
@@ -1692,11 +1809,23 @@ impl eframe::App for Creator {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.refresh_disks(&ctx);
+        self.refresh_updates(&ctx);
         if let Some(job) = &mut self.job {
             if let Some(result) = job.poll() {
                 let kind = job.kind;
                 if kind == JobKind::Make && result.is_ok() {
                     self.page = Page::Done;
+                }
+                // An update refused because the stick isn't MPFree's: step 3
+                // now offers to erase it, with the tick.
+                if kind == JobKind::Make
+                    && result
+                        .as_ref()
+                        .is_err_and(|e| e.contains(mpfree_stick::stick::NOT_AN_MPFREE_STICK))
+                {
+                    if let Some(id) = self.chosen.clone() {
+                        self.not_mpfree.push(id);
+                    }
                 }
                 self.outcome = Some((kind, result));
                 self.last_log = std::mem::take(&mut job.log);

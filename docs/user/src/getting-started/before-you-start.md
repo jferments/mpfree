@@ -42,7 +42,7 @@ Tap a button, or turn the data wheel to it and push the wheel.
 **Holding the power button down** for a few seconds still switches the MPC off at once, without asking and without saving. Use it only if MPFree stops answering, or if the card says it can't shut down from here.
 
 > [!WARNING]
-> MPFree is early test software. The stick is made with the MPFree USB creator from your own copy of Akai's update file: [Installing MPFree](installing.md) shows how. There are no downloads for musicians yet; that page will say where to get the creator when there is a release.
+> MPFree is early test software. The stick is made with MPFree Installer from your own copy of Akai's update file: [Installing MPFree](installing.md) shows how, and where to download it. The first release is a beta, still being tried on an MPC before it is published.
 
 ## What works today
 

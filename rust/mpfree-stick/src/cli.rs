@@ -22,7 +22,8 @@ MPFree has only been tested on the MPC One (Gen 1). Nothing here reads or writes
   mpfree-stick write UPDATE --device DISK --yes-erase DISK [OPTIONS] [--fresh-data | --keep-data]
       Makes the stick. Erases partitions 1, 2, 3 and 5 and the partition table. Partition 4 (your
       settings, files and backups) is kept if the stick already has MPFree on it, unless --fresh-data.
-      With --keep-data, nothing is written if partition 4 holds data this version can't keep.
+      With --keep-data, nothing is written unless partition 4 is MPFree's (kept, or new and never
+      started): not if it holds data this version can't keep, nor on a stick that isn't MPFree's.
       DISK may be an image file of 16 GB or more, for trying it out, or mpfree (twice) to make the one
       MPFree stick that is in again: it says which disk that is before it writes.
   mpfree-stick build UPDATE --out FILE [OPTIONS]
@@ -925,6 +926,17 @@ fn main_inner(words: Vec<String>, out: &mut Out) -> io::Result<String> {
                      can keep, so nothing was written. Copy the backup to this computer first, \
                      then make the stick again with \"Erase everything and start over\"",
                 ));
+            }
+            // Nor does it erase a stick that isn't MPFree's: the window offers an
+            // update by what the system shows without administrator rights (a
+            // drive named MPFREE, on macOS and Windows), and an update asks for
+            // no erase tick. Only MPFree's data partition, or a new one never
+            // started, may be written over without it.
+            if keep && stick::existing_data(&target).is_none() && !stick::marked_data(&target) {
+                return Err(io::Error::other(format!(
+                    "{}. To put MPFree on it, make the stick again and tick \"Yes, erase this stick\"",
+                    stick::NOT_AN_MPFREE_STICK
+                )));
             }
             out.say(Msg::Note(format!(
                 "writing {dev} ({:.1} GB)",

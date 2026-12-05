@@ -8,6 +8,10 @@
 //! MPFree's own kits).
 //! Without it, nothing is embedded, and the creator looks for a
 //! `stick-programs` folder next to itself, as a developer's build always has.
+//!
+//! A Windows build with Microsoft's toolchain (the release's) also gets its
+//! icon (`packaging/mpfree-installer.ico`) and version information, so
+//! Explorer shows MPFree Installer's own mark and name.
 
 use std::path::Path;
 
@@ -49,4 +53,58 @@ fn main() {
     }
     code.push_str("];\n");
     std::fs::write(&out, code).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    windows_resources();
+}
+
+/// The .exe's icon and version information, compiled by MSVC's rc.exe (as
+/// on GitHub's Windows runner). Other toolchains for Windows (CI's clippy
+/// for windows-gnu, on Linux) build without them.
+fn windows_resources() {
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") != "windows" || var("CARGO_CFG_TARGET_ENV") != "msvc" {
+        return;
+    }
+    // CARGO_MANIFEST_DIR is a plain absolute path (canonicalize would give
+    // Windows' \\?\ form, which rc.exe doesn't read).
+    let icon = Path::new(&var("CARGO_MANIFEST_DIR"))
+        .join("packaging")
+        .join("mpfree-installer.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let version = var("CARGO_PKG_VERSION");
+    let mut n: Vec<u16> = version.split('.').filter_map(|p| p.parse().ok()).collect();
+    n.resize(4, 0);
+    let rc = format!(
+        "1 ICON \"{icon}\"\n\
+         1 VERSIONINFO\n\
+         FILEVERSION {a},{b},{c},{d}\n\
+         PRODUCTVERSION {a},{b},{c},{d}\n\
+         BEGIN\n\
+           BLOCK \"StringFileInfo\"\n\
+           BEGIN\n\
+             BLOCK \"040904B0\"\n\
+             BEGIN\n\
+               VALUE \"FileDescription\", \"MPFree Installer\"\n\
+               VALUE \"ProductName\", \"MPFree Installer\"\n\
+               VALUE \"FileVersion\", \"{version}\"\n\
+               VALUE \"ProductVersion\", \"{version}\"\n\
+               VALUE \"LegalCopyright\", \"MIT licence\"\n\
+             END\n\
+           END\n\
+           BLOCK \"VarFileInfo\"\n\
+           BEGIN\n\
+             VALUE \"Translation\", 0x409, 1200\n\
+           END\n\
+         END\n",
+        icon = icon.display().to_string().replace('\\', "\\\\"),
+        a = n[0],
+        b = n[1],
+        c = n[2],
+        d = n[3],
+    );
+    let path =
+        Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("mpfree-installer.rc");
+    std::fs::write(&path, rc).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    embed_resource::compile(&path, embed_resource::NONE)
+        .manifest_optional()
+        .unwrap_or_else(|e| panic!("the .exe's icon: {e}"));
 }

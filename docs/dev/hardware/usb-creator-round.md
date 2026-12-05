@@ -173,7 +173,7 @@ cd /home/jesse/code/mpfree-hardware-survey && python3 tools/mpc-one/results.py r
     ```
 
 - `setup-log` prints what `autorun.sh` did in C5. Expect `RESULT: MPFree's startup hook is installed. Restarting the MPC in 5 s; leave the stick in.`, then `switching developer mode off with Akai's /usr/lib/az0x/user-access/disable.sh, which restarts the MPC`. A line `… disable.sh ended (exit 0); restarting in 20 s if it has not already` after it is expected too: Akai's script asks for the restart and returns while the MPC shuts down.
-- `inspect` shows the stick the window made (`made: MPFree stick, made by MPFree USB creator 0.1.0; …; developer SSH: off`), `setup mode: install`, and `backup: mpc-one-emmc-<UTC>` from C6.
+- `inspect` shows the stick the window made (`made: MPFree stick, made by MPFree Installer 0.2.0; …; developer SSH: off`), `setup mode: install`, and `backup: mpc-one-emmc-<UTC>` from C6.
 - `logs` prints every boot's files from the stick's log partition, with MAC addresses and USB serial numbers hidden.
 - `copy-backup` copies that backup into a `.part` folder in `~/mpfree-backups`, checks every image against its `SHA256SUMS`, then names the folder and makes it yours. It ends `done the backup is in /home/jesse/mpfree-backups/mpc-one-emmc-…`.
 - `compare-emmc-backups.py --dir` compares it with the newest backup before it (the 3.10.1 round's Q4, made over SSH). The partition table, `uboot-spl`, `uboot`, the splashes, `rootfs` and both boot areas must be the same, and `env` normally is; `content` and `data` differ, because Akai's system writes them in use, and C2, C3 and C5 changed files on `data`. It exits 0 when everything that must be the same is.
@@ -215,8 +215,8 @@ These replace C4 when you have a Windows PC or a Mac to hand: the stick they mak
 
 The creators come from one of two places:
 
-- **The draft release**, from the [release workflow](../design/usb-creator.md#releases): on GitHub, **Actions > USB creator release > Run workflow** on `main`, with the Windows and macOS boxes ticked. That uses GitHub's hosted runners, about 180 counted minutes of the account's monthly allowance, which ran out on 2026-11-11 and returns with the next billing month. The draft, `creator-v0.1.0`, is under **Releases**. Its Windows creator is unsigned.
-- **For Windows, block W0 on the workstation**, with no GitHub minutes. It cross-builds the Windows creator with zig and signs it with a test certificate. It is the same Rust code as the release's, linked with zig's MinGW C runtime instead of Microsoft's, so it tests the creator, not the release job. There is no such route for the Mac: it needs the draft release.
+- **The draft release**, from the [release workflow](../design/usb-creator.md#releases): on GitHub, **Actions > MPFree Installer release > Run workflow** on `main`, with the Windows and macOS boxes ticked (GitHub's hosted runners, free since the repository went public). The draft, `v0.2.0`, is under **Releases**, with MPFree Installer for each system (2026-11-30: a Windows `.exe`, a macOS `.dmg`, a Linux AppImage and `.deb`; before, the files were named `MPFree-USB-Creator-0.1.0-…`). Its Windows installer is unsigned.
+- **For Windows, block W0 on the workstation**, without GitHub. It cross-builds the Windows creator with zig and signs it with a test certificate. It is the same Rust code as the release's, linked with zig's MinGW C runtime instead of Microsoft's, so it tests the creator, not the release job. There is no such route for the Mac: it needs the draft release.
 
 **Block W0a: the signing tools and a test certificate, once** (workstation only; one sudo prompt). It installs `osslsigncode`, adds Rust's Windows target and makes a self-signed code-signing certificate in `~/.local/share/mpfree-signing`, unless one is there already. openssl asks twice for a passphrase, which locks the key. The key never leaves the workstation. The build also needs the 3.10.1 round's [block G1a](firmware-3.10.1-qualification.md) tools, as C0 does.
 
@@ -239,10 +239,10 @@ cd /home/jesse/code/mpfree-hardware-survey && python3 tools/mpc-one/results.py r
 **Block W0c: sign it** (workstation only; asks for the key's passphrase):
 
 ```bash
-cd /home/jesse/code/mpfree-hardware-survey && out=/home/jesse/mpfree-work/windows-creator/MPFree-USB-Creator-0.1.0-windows-x64.exe && tmp=$(mktemp -u /home/jesse/mpfree-work/windows-creator/signing-XXXXXX.exe) && osslsigncode sign -certs /home/jesse/.local/share/mpfree-signing/test-signing.crt -key /home/jesse/.local/share/mpfree-signing/test-signing.key -askpass -h sha256 -n "MPFree USB Creator" -i https://github.com/jferments/mpfree -in rust/mpfree-creator/target/x86_64-pc-windows-gnu/release/mpfree-creator.exe -out "$tmp" && mv -f "$tmp" "$out" && python3 tools/mpc-one/results.py run sign-windows -- bash -c "osslsigncode verify -CAfile /home/jesse/.local/share/mpfree-signing/test-signing.crt -in $out && sha256sum $out"
+cd /home/jesse/code/mpfree-hardware-survey && out=/home/jesse/mpfree-work/windows-creator/MPFree-Installer-0.2.0-windows-x64.exe && tmp=$(mktemp -u /home/jesse/mpfree-work/windows-creator/signing-XXXXXX.exe) && osslsigncode sign -certs /home/jesse/.local/share/mpfree-signing/test-signing.crt -key /home/jesse/.local/share/mpfree-signing/test-signing.key -askpass -h sha256 -n "MPFree Installer" -i https://github.com/jferments/mpfree -in rust/mpfree-creator/target/x86_64-pc-windows-gnu/release/mpfree-creator.exe -out "$tmp" && mv -f "$tmp" "$out" && python3 tools/mpc-one/results.py run sign-windows -- bash -c "osslsigncode verify -CAfile /home/jesse/.local/share/mpfree-signing/test-signing.crt -in $out && sha256sum $out"
 ```
 
-Expect `Signature verification: ok`, `Number of verified signatures: 1` and `Succeeded`, then the signed file's hash, which W1a checks on Windows. `Timestamp is not available` is expected too: the test signature has no timestamp, so Windows treats it as valid only while the certificate is (a year). osslsigncode won't write over a file, hence the temporary name. A wrong passphrase stops it with nothing written: run it again. Copy `~/mpfree-work/windows-creator/MPFree-USB-Creator-0.1.0-windows-x64.exe` into the PC's **Downloads**.
+Expect `Signature verification: ok`, `Number of verified signatures: 1` and `Succeeded`, then the signed file's hash, which W1a checks on Windows. `Timestamp is not available` is expected too: the test signature has no timestamp, so Windows treats it as valid only while the certificate is (a year). osslsigncode won't write over a file, hence the temporary name. A wrong passphrase stops it with nothing written: run it again. Copy `~/mpfree-work/windows-creator/MPFree-Installer-0.2.0-windows-x64.exe` into the PC's **Downloads**.
 
 **W0 outside a round.** When the clone is on another round's branch, build in a separate folder at `main`, with its own results folder, so that branch and its results stay as they are. Start with:
 
@@ -255,18 +255,18 @@ Then, in the same terminal, run C0's `build-arm`, `build-helpers`, `build-kits` 
 **Block W1a: check the file on Windows** (read-only; PowerShell):
 
 ```powershell
-cd $HOME\Downloads; Get-FileHash .\MPFree-USB-Creator-0.1.0-windows-x64.exe; Get-AuthenticodeSignature .\MPFree-USB-Creator-0.1.0-windows-x64.exe | Format-List Status, StatusMessage, SignerCertificate
+cd $HOME\Downloads; Get-FileHash .\MPFree-Installer-0.2.0-windows-x64.exe; Get-AuthenticodeSignature .\MPFree-Installer-0.2.0-windows-x64.exe | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 - The hash should be W0c's, or the draft's `SHA256SUMS` line.
 - W0's file: `Status: UnknownError`, with "…root certificate which is not trusted", signer `CN=MPFree test signing`. Windows read the signature and found it intact, but doesn't trust a test certificate. `NotSigned` or `HashMismatch` means the file changed on the way: stop there.
 - The draft release's file: `NotSigned`, until the release is signed.
 
-Then put the stick in and run `& .\MPFree-USB-Creator-0.1.0-windows-x64.exe --cli disks 2>&1 | Out-String`. The creator is a windowed program, so PowerShell shows its output only through `Out-String`. Expect the stick with its size, then `done 1 USB disk(s)`.
+Then put the stick in and run `& .\MPFree-Installer-0.2.0-windows-x64.exe --cli disks 2>&1 | Out-String`. The creator is a windowed program, so PowerShell shows its output only through `Out-String`. Expect the stick with its size, then `done 1 USB disk(s)`.
 
-**Block W1: Windows** (**state-changing, on the stick only**: erases it; one "Do you want to allow this app to make changes?" prompt). Double-click `MPFree-USB-Creator-0.1.0-windows-x64.exe`. Windows shows "Windows protected your PC": click **More info**, then **Run anyway**. Follow C4's steps 1 to 4; step 1 should find the update in Downloads by itself. Note any console window that flashes up, and anything that stops. Then **Eject** the stick in Explorer.
+**Block W1: Windows** (**state-changing, on the stick only**: erases it; one "Do you want to allow this app to make changes?" prompt). Double-click `MPFree-Installer-0.2.0-windows-x64.exe`. Windows shows "Windows protected your PC": click **More info**, then **Run anyway**. Follow C4's steps 1 to 4; step 1 should find the update in Downloads by itself. Note any console window that flashes up, and anything that stops. Then **Eject** the stick in Explorer.
 
-**Block W2: macOS** (**state-changing, on the stick only**: erases it; one password prompt). Download `MPFree-USB-Creator-0.1.0-macos.zip`, open it, and move **MPFree USB Creator** to Applications. Open it; macOS refuses the first time. Open **System Settings > Privacy & Security**, click **Open Anyway** next to its name and enter your password. Follow C4's steps 1 to 4. If it says it could not unmount the stick, close any Finder window showing it and try again. Then eject the stick in Finder.
+**Block W2: macOS** (**state-changing, on the stick only**: erases it; one password prompt). Download `MPFree-Installer-0.2.0-macos.dmg`, open it, and drag **MPFree Installer** onto the Applications folder beside it. Open it from Applications; macOS refuses the first time. Open **System Settings > Privacy & Security**, click **Open Anyway** next to its name and enter your password. Follow C4's steps 1 to 4. If it says it could not unmount the stick, close any Finder window showing it and try again. Then eject the stick in Finder.
 
 **Then, on the workstation** (read-only on the stick; one password prompt), before C5:
 
@@ -274,7 +274,7 @@ Then put the stick in and run `& .\MPFree-USB-Creator-0.1.0-windows-x64.exe --cl
 cd /home/jesse/code/mpfree-hardware-survey && python3 tools/mpc-one/results.py run stick-made-elsewhere -- sudo rust/target/release/mpfree-stick inspect --device mpfree
 ```
 
-It should list partitions 1 to 5, `made: MPFree stick, made by MPFree USB creator 0.1.0; …; developer SSH: off` and `setup mode: install`. A stick that inspects cleanly here goes on to C5.
+It should list partitions 1 to 5, `made: MPFree stick, made by MPFree Installer 0.2.0; …; developer SSH: off` and `setup mode: install`. A stick that inspects cleanly here goes on to C5.
 
 **Seen on 2026-11-17** (W0 outside a round, at `main` `a96a6f5`, then W1 on the owner's Windows 11 Home PC, 64-bit, AMD Ryzen 5). C0's `build-fetch` first stopped at `no such command: zigbuild`, as its note says; G1a's tools (cargo-zigbuild 0.24.1, ziglang 0.17.1) fixed it. W0b's five programs matched C0's hashes, the creator was `PE32+ … (GUI), x86-64` with only Windows' own DLLs, and W0c's signature verified against the test certificate. W1 made the stick on Windows with no other step; `stick-made-on-windows` (the inspect step) showed the creator, developer SSH off and `setup mode: install`; and the stick's first start backed the MPC up (`mpc-one-emmc-20261117T173519Z`) and started MPFree. W1a's PowerShell output wasn't kept. Not tried yet: a release draft's own Windows build, and the Mac (W2).
 

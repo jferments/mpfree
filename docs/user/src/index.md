@@ -1,7 +1,7 @@
 <!--
 status: changing
 covers: README.md
-checked: 2026-11-23 c8ed9ea
+checked: 2026-11-30 2b90fd20
 -->
 
 # Welcome
@@ -13,7 +13,7 @@ MPFree is free, open-source software that turns an Akai MPC One into a new instr
 This manual is for musicians and producers. It assumes you have never used an MPC before. If you have, look for the boxes marked **Coming from an MPC**: they say where MPFree works differently from the factory software, and they are all collected in the appendix [Coming from an MPC](reference/coming-from-an-mpc.md).
 
 > [!WARNING]
-> MPFree is early, test software. It runs from a USB stick and leaves the MPC's own system untouched, but there is no public release yet and much of what this manual describes is still being designed. Pages that may change carry a banner at the top.
+> MPFree is early, test software. It runs from a USB stick that MPFree Installer makes, and leaves the MPC's own system untouched, but the first release is a beta still being tried on an MPC, and much of what this manual describes is still being designed. Pages that may change carry a banner at the top.
 
 ## How this manual is organised
 
