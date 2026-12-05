@@ -558,6 +558,22 @@ jobs:
             const dir = process.env.DIR;
             const tag = `v${version}`;
             const sums = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8');
+            // Only the files this run made (Run workflow can leave out Windows and macOS).
+            const have = new Set(fs.readdirSync(dir));
+            const files = [
+              ['Windows', 'Windows 10 or 11 (64-bit)', `MPFree-Installer-${version}-windows-x64.exe`,
+               '- Windows: it is not signed yet, so Windows shows "Windows protected your PC". Click More info, then Run anyway.'],
+              ['macOS', 'Mac with macOS 11 or newer (Apple silicon or Intel)', `MPFree-Installer-${version}-macos.dmg`,
+               '- Mac: it is not signed by Apple yet, so the first time macOS refuses to open it. Open System Settings > Privacy & Security, scroll down, click Open Anyway (it shows for about an hour after you tried) and enter your password. After that it opens normally.'],
+              ['Linux', 'Ubuntu 22.04 or newer, Debian 12, Linux Mint 21 or newer', `mpfree-installer_${version}_amd64.deb`,
+               '- Linux .deb: double-click it and install it; MPFree Installer is then in your apps.'],
+              ['Linux', 'Any other 64-bit Linux', `MPFree-Installer-${version}-x86_64.AppImage`,
+               '- Linux AppImage: allow it to run (right-click > Properties > Allow executing file as program, or chmod +x), then double-click it.'],
+            ];
+            const present = files.filter(f => have.has(f[2]));
+            const rows = present.map(([, who, file]) => `| ${who} | ${file} |`);
+            const firsts = present.map(f => f[3]);
+            const missing = ['Windows', 'macOS'].filter(s => !present.some(f => f[0] === s));
             const manual = 'https://github.com/jferments/mpfree/blob/main/docs/user/src/getting-started/installing.md';
             const body = [
               `MPFree ${version} (beta), with MPFree Installer: it puts MPFree on a USB stick for your MPC One (Gen 1), made from your own copy of Akai's MPC 3.10.1 USB update. Nothing of Akai's is in these files.`,
@@ -568,17 +584,12 @@ jobs:
               '',
               '| Your computer | The file |',
               '|---|---|',
-              `| Windows 10 or 11 (64-bit) | MPFree-Installer-${version}-windows-x64.exe |`,
-              `| Mac with macOS 11 or newer (Apple silicon or Intel) | MPFree-Installer-${version}-macos.dmg |`,
-              `| Ubuntu 22.04 or newer, Debian 12, Linux Mint 21 or newer | mpfree-installer_${version}_amd64.deb |`,
-              `| Any other 64-bit Linux | MPFree-Installer-${version}-x86_64.AppImage |`,
+              ...rows,
+              ...(missing.length ? ['', `Not in this release yet: ${missing.join(', ')}.`] : []),
               '',
               '**The first time you open it**',
               '',
-              '- Windows: it is not signed yet, so Windows shows "Windows protected your PC". Click More info, then Run anyway.',
-              '- Mac: it is not signed by Apple yet, so the first time macOS refuses to open it. Open System Settings > Privacy & Security, scroll down, click Open Anyway (it shows for about an hour after you tried) and enter your password. After that it opens normally.',
-              '- Linux .deb: double-click it and install it; MPFree Installer is then in your apps.',
-              '- Linux AppImage: allow it to run (right-click > Properties > Allow executing file as program, or chmod +x), then double-click it.',
+              ...firsts,
               '',
               "It carries MPFree's own drum kits and three free kits of real drums made from public-domain (CC0) libraries: Big Rusty Drums and Swirly Drums by Karoryfer Samples, and VCSL Percussion from Versilian Studios' VCSL. free-kits-credits.txt says which recording each pad comes from.",
               '',
