@@ -481,6 +481,32 @@ class DiskTestTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("pad player: active (started again)", res.stdout)
 
+    def test_the_sticks_own_tests_let_go_of_a_held_card_first(self):
+        # mpfree-disktest refuses while any MMC device is there; the pad player holding the card (B2c) lets go
+        # first, and starts again at the end, also after a failed run.
+        os.makedirs(f"{self.root}/run/mpfree-app", exist_ok=True)
+        for extra, env in (([], {}), (["--read-only"], {"MPFREE_ACCEPT_DISKTEST": "READ-ONLY"}),
+                           (["--heat"], {"FAKE_DISKTEST_RC": "1"})):
+            with self.subTest(extra=extra):
+                th.write(self.log, "")
+                for f in ("sd-card-write.close",):
+                    if os.path.exists(f"{self.root}/run/mpfree-app/{f}"):
+                        os.remove(f"{self.root}/run/mpfree-app/{f}")
+                res = self.run_helper(extra=extra, FAKE_WINDOW="1", **env)
+                for text in ("the pad player lets go of the SD card first", "pad player: was active, now inactive",
+                             "SD card windows: none open", "pad player: active (started again)"):
+                    self.assertIn(text, res.stdout)
+                with open(self.log) as fh:
+                    log = fh.read()
+                self.assertLess(log.index("systemctl: stop mpfree-test-app.service"), log.index("disktest: "))
+                self.assertLess(log.index("disktest: "), log.index("systemctl: start mpfree-test-app.service"))
+        # No window open: the pad player is left as it is (only is-active asked).
+        th.write(self.log, "")
+        res = self.run_helper()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertNotIn("lets go of the SD card", res.stdout)
+        self.assertTrue(all(c.startswith("is-active ") for c in self.lines("systemctl: ")), self.lines("systemctl: "))
+
     def test_repair_card_asks_the_sd_card_test_for_a_repair_in_the_mpc(self):
         res = self.run_helper(extra=["--sd-card", "--repair-card"])
         self.assertEqual(res.returncode, 0, res.stdout)

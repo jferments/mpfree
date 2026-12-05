@@ -31,6 +31,7 @@ needs stream-audio                  takes play from their files for this run (th
 needs sd-card                       takes record on the SD card; the steps start once they do
 wait 1.5                            seconds
 tap header tab Sequencer            widget, id, then the label exactly as the page has it
+tap-if-shown browser confirm-yes Yes as tap, but a control that isn't there is no fault: the run says so and goes on
 button PLAY                         a hardware button by the mapper's name
 button SHIFT + NOTE REPEAT          the first held while the second is pressed
 button-down ERASE / button-up ERASE one edge (for a chord with the pads)
@@ -48,7 +49,7 @@ expect-not refused                  no line holding this since the last mark
 expect-on-mpc track 1: plays FM     as expect, checked on the MPC only (see below)
 ```
 
-A tap, an expect, a mark or the title may quote the app's own characters (`Speed 2×`, `‹ Back`, `TRACK MUTE · bank A`); everything else is ASCII. A script is at most 30 minutes long, and CI keeps each workflow at 10 minutes or less.
+`tap-if-shown` is for a sheet that may or may not come, such as Open's "Unsaved changes" in the SD card round's workflows; a step that must happen stays a `tap`, so a missing control still shows in the run. A tap, an expect, a mark or the title may quote the app's own characters (`Speed 2×`, `‹ Back`, `TRACK MUTE · bank A`); everything else is ASCII. A script is at most 30 minutes long, and CI keeps each workflow at 10 minutes or less.
 
 **What an expect sees.** In CI an expect sees the control side's lines and what the screen said (`Player::say` and the Sample page's lines) since the last mark. On the MPC, [`devtest_report.py`](../../../tools/mpc-one/devtest_report.py) checks each expect against the run's log from its mark to the next mark, because the app's threads write their lines a little after the step that caused them. It leaves out the `status:` block each mark prints, as CI's session never has it: its totals say `0 underruns`, so `expect-not underrun` would always be seen there. The report counts each part's underruns from those totals instead. The text is matched anywhere in a line, so `expect : End ` matches `sample: kit 1 (…) pad A5 …: End 4.891 s -> 4.868 s` whatever sound the kit has.
 
@@ -133,7 +134,7 @@ The other device checks are left out of a hands-off round unless an owner names 
 
 A workflow for the stick test D3 goes in `tools/mpc-one/streamtest/workflows/` instead, says `needs stream-audio` (its takes record to files and play from them, for that run only), and is listed in `stream_workflows!`. CI plays it in a session that streams, with every wait over 1 s played as 1 s; `MPFREE_SCRIPT` does the same for a file that needs stream-audio. The device round's workflows never need it: their data folders are in RAM.
 
-**The SD card.** A scripted run leaves the SD card's write window alone (`Slot::read_only`): its takes go to its data folder, and a card in the slot opens read-only, for browsing. Only a workflow that says `needs sd-card` asks for the write window, as the pad player does; its steps start once its takes record on the card (it waits up to 5 minutes for the window's check, `script::CARD_WAIT_S`, and fails the run if they don't). `card-takes.mpw` is the one today (the SD card round's B2 checks 1 and 4). `host_streamtest_mpc.py --sd-card` plays only the workflows that need the card, and without `--sd-card` only the others. In CI the smoke session plays it against a stand-in for the stick's two windows, a folder as the card, at the real pace.
+**The SD card.** A scripted run leaves the SD card's write window alone (`Slot::read_only`): its takes go to its data folder, and a card in the slot opens read-only, for browsing. Only a workflow that says `needs sd-card` asks for the write window, as the pad player does; its steps start once its takes record on the card (it waits up to 5 minutes for the window's check, `script::CARD_WAIT_S`, and fails the run if they don't). Three do: `card-takes.mpw` (the SD card round's B2 checks 1 and 4: takes on the card, Eject card, Use the card again), `card-saves.mpw` (B3: Save as onto the card, BROWSE's Projects, Save with the card out, a paste and Delete for good inside the card's MPFree folder) and `card-test.mpw` (B4: Check card from Storage, Test SD card, and one stopped). `host_streamtest_mpc.py --sd-card` plays only the workflows that need the card, and without `--sd-card` only the others; after each one it puts the kernel log from the workflow's start into the report (`dmesg`, read-only), where the card's write window says each step of its close. In CI the smoke session plays them against a stand-in for the stick's two windows, a folder as the card, at the real pace (a wait over a second plays as one, and Test SD card runs a quick plan of about 4 s).
 
 ## What comes next
 

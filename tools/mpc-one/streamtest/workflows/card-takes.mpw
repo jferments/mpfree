@@ -17,6 +17,11 @@ button BROWSE
 tap browser place Projects
 tap browser row Night Market
 tap browser row Night Market
+# The second round (1 Dec 2026) found the new project counted as unsaved here
+# on the MPC, so Open asked "Unsaved changes" and the sheet stayed up for the
+# whole run. Yes opens Night Market over it (the new project holds nothing);
+# the log's "project: unsaved from here:" line says what made it unsaved.
+tap-if-shown browser confirm-yes Yes
 wait 1
 expect project: Night Market is in
 mark tracks
@@ -64,13 +69,16 @@ tap browser place SD card
 tap browser button Eject card
 wait 0.5
 tap eject-card button Move recording to the stick and eject
-wait 5
+# The eject took 15 s on the MPC (the fourth round's re-run: MPFree lets go of
+# the takes' files, then the card is unmounted and checked), the takes
+# recording on the stick all the while.
+wait 20
 expect sd card: ejecting; the takes recording on it carry on on the stick
 expect take carries on on the USB stick, as the SD card went
 expect sd card: ejected
-# Ten more seconds of the eight recording, on the stick now; then Stop.
+# A little more of the eight recording, on the stick; then Stop.
 mark record-stick
-wait 10
+wait 2
 button STOP
 wait 2
 # Use the card again: it opens for saving, takes record on it again, and each
@@ -89,6 +97,8 @@ expect-not couldn't come back from the SD card
 expect-not was cut off while it recorded
 expect-not couldn't be checked
 expect-not Takes from last time were recovered
+# No read or write errors counted for the card after its Eject (B4b).
+expect-not until it's checked, and takes record on the stick
 # The eight takes play back from their files, with the song.
 mark play-back
 tap header tab Arrange

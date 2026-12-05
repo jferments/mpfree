@@ -12,14 +12,15 @@ itself.
 
 Without --sd-card it plays the workflows that don't need the SD card, and those leave it alone: their mpfree
 never asks for the card's write window (script.rs, SD_CARD), so their takes go to partition 4. With --sd-card it
-plays only the workflows that say `needs sd-card` (card-takes.mpw, the SD card round's B2 checks): their takes
-record on the card, in its MPFree folder, through the write window the pad player uses (it checks the card
-before it opens it and closes it cleanly). sd-card-round.py runs it both ways.
+plays only the workflows that say `needs sd-card` (card-takes.mpw, card-saves.mpw and card-test.mpw, the SD card
+round's): their takes record on the card, in its MPFree folder, through the write window the pad player uses (it
+checks the card before it opens it and closes it cleanly). sd-card-round.py runs it both ways, and each of the
+card's workflows as a step of its own (MPFREE_STREAMTEST_ONLY).
 
   1. Workstation, read-only: checks that the program
      (rust/target/armv7-unknown-linux-gnueabihf/release/mpfree, built from the same commit as the workflows) is a
      static ARM EABI5 hard-float executable, lists the workflows with their hashes, and finds the test build.
-  2. Test build, read-only: host_app_mpc.py's checks (the test build's release, no MMC device, kexec off, /
+  2. Test build, read-only: host_app_mpc.py's checks (the test build's release, no MMC device but the SD card's, kexec off, /
      read-only, /run has room and allows programs, Akai's app is not running, who holds the sound, MIDI, touch
      and screen devices), the stick's kits (/run/mpfree-kits/kits.bin), and partition 4: mounted at
      /run/mpfree-data, ext4, read-write, partition 4 of a USB disk, with at least 4 GiB free.
@@ -33,7 +34,9 @@ before it opens it and closes it cleanly). sd-card-round.py runs it both ways.
      --data /run/mpfree-data/mpfree-streamtest/data-NAME --gain-db -12`. Each plays its steps by itself, says
      each step and every 30 s its totals in its log (the audio tracks' line counts what played from the files and
      what went silent because the stick was late), and stops a few seconds after its last step. Its whole log
-     goes into this report. Then its data folder is deleted, and the free space said. A workflow that fails is
+     goes into this report. With --sd-card, the kernel log's lines from the workflow's start follow it
+     (dmesg, read-only): the SD card window says each step of its close there, on the clock mpfree's "sound
+     card:" lines name. Then its data folder is deleted, and the free space said. A workflow that fails is
      reported and the next one starts. Then one question: did anything click, drop out or sound wrong.
 
 What it changes:
@@ -47,7 +50,11 @@ What it changes:
     the write window: each take the workflows record, in MPFree/.work/audiotracks while it records (about 50 MB
     for card-takes), and the card's marker file MPFree/.mpfree-card (made once, if missing). Their takes stay on
     the card: the pad player's next start keeps them in MPFree/Recordings, where the Browser or a computer can
-    delete them. Undo: delete MPFree/.work, MPFree/Recordings and MPFree/.mpfree-card on a computer.
+    delete them. card-saves saves the project "Card round" in MPFree/Projects and pastes a copy of a demo song in
+    MPFree, and deletes both again with the Browser's Delete for good (each right after a tap on its row by
+    name); card-test's Test SD card writes about 600 MB in MPFree/.work/card-test and deletes it at its end, also
+    when stopped. Undo: delete MPFree/.work, MPFree/Recordings, MPFree/Projects/Card round and
+    MPFree/.mpfree-card on a computer.
   - Nothing here writes to the eMMC (the test build cannot see it) or the U-Boot environment.
 
 To go back after a cut (power off or the stick pulled mid-run): run this again (it deletes the folder first), or
@@ -174,6 +181,25 @@ rm -rf "$R/run/mpfree-data/mpfree-streamtest"
 if [ -e "$R/run/mpfree-data/mpfree-streamtest" ]; then echo "/run/mpfree-data/mpfree-streamtest: NOT deleted"; exit 1; fi
 df -k "$R/run/mpfree-data" | tail -n 1 | while read -r a b c d rest; do echo "/run/mpfree-data/mpfree-streamtest: deleted; partition 4: $d KiB free"; done
 """
+# Read-only: the kernel's clock now, in whole seconds since the MPC started (the kernel log's times).
+UPTIME = r"""R=''
+read -r up rest < "$R/proc/uptime" && echo "${up%%.*}"
+"""
+# Read-only: the kernel log's lines from second @@FROM@@ on, at most @@MAX@@. With --sd-card the window says each
+# step of the card's close there, so a stall of the sound card the workflow's log times (mpfree's "sound card:"
+# lines, on the same clock) can be set beside them.
+KERNEL_LOG = r"""R=''
+n=0
+dmesg | while IFS= read -r line; do
+  t=${line#\[}; t=${t%%]*}; t=${t##* }; s=${t%%.*}
+  case "$s" in ''|*[!0-9]*) continue ;; esac
+  [ "$s" -ge @@FROM@@ ] || continue
+  n=$((n + 1))
+  [ "$n" -le @@MAX@@ ] || { echo "(more lines left out)"; break; }
+  echo "$line"
+done
+"""
+KERNEL_LINES = 400
 # After an interruption: ends a workflow's mpfree still running from this folder (its ssh is gone), so its data
 # folder can go and the pad player can have the sound card back. Only that program; nothing else is signalled.
 END_RUN = r"""R=''
@@ -185,13 +211,24 @@ sleep 2
 """
 
 
-def play(mpc, out, name):
-    """One workflow run, its log streamed into the report between two marker lines, then its data folder
-    deleted. Returns (exit code, whether the folder went)."""
+def play(mpc, out, name, card=False):
+    """One workflow run, its log streamed into the report between two marker lines, then (with the card) the
+    kernel log's lines from its start, then its data folder deleted. Returns (exit code, whether the folder
+    went)."""
+    if card:
+        urc, up = mpc.run(UPTIME, test=True)
+        start = up.strip() if urc == 0 and up.strip().isdigit() else ""
     # The device round's markers, so tools/mpc-one/devtest_report.py reads these runs too.
     out.say(f"  ----- workflow {name} (sound cores: default) -----")
     rc, _ = app.stream(mpc, kexec.fill(RUN, NAME=name), RUN_TIMEOUT, out)
     out.say(f"  ----- end of workflow {name} (sound cores: default): exit code {rc} -----")
+    if card and start:
+        krc, text = mpc.run(kexec.fill(KERNEL_LOG, FROM=start, MAX=str(KERNEL_LINES)), test=True)
+        lines = text.splitlines() if krc == 0 else []
+        out.say(f"  the kernel log from {start} s since the MPC started (read-only): "
+                + (f"{len(lines)} lines" if krc == 0 else f"not read, exit code {krc}"))
+        for line in lines:
+            out.say(f"  kernel: {line}")
     crc, text = mpc.run(kexec.fill(CLEAR_RUN, NAME=name), test=True)
     out.say(f"  {text.strip() or f'data folder: no answer, exit code {crc}'}")
     return rc, crc == 0
@@ -314,7 +351,7 @@ def main(argv):
         if app.ready(out, f"{len(listed)} workflows, about {minutes:.0f} minutes; hands off the MPC.") != "go":
             raise Stop("stopped by you")
         for name, _, _, _ in listed:
-            rc, cleared = play(mpc, out, name)
+            rc, cleared = play(mpc, out, name, args.sd_card)
             played += 1
             if rc != 0:
                 failed.append(f"{name} (exit code {rc})")
