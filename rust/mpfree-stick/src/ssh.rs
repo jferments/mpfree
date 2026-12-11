@@ -1,5 +1,5 @@
-//! Developer SSH (off unless the owner turns it on in Preferences >
-//! Developer options): the stick's own host key, the owner's public key(s),
+//! Developer SSH (off unless the owner turns it on in the installer's
+//! Advanced section): the stick's own host key, the owner's public key(s),
 //! and, for owners without one, a new key pair of their own.
 
 use crate::bad;

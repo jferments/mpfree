@@ -73,9 +73,9 @@ Put the USB stick into the computer, then open the installer:
 rust/target/usb-creator/mpfree-creator
 ```
 
-1. **Akai's update file:** the installer looks in your Downloads, Desktop and Documents folders and shows the file it found, with a green tick and **MPC 3.10.1 (MPC One, Gen 1)**. **Get it from Akai** opens Akai's download page, and a download shows up by itself once it lands in Downloads. If your file is somewhere else, drag it onto the window, or type the full path of the file or its folder and press Enter.
-2. **Your USB stick:** choose your stick. The installer lists only USB sticks, never your computer's own disks, with the drives on each and where it is plugged in.
-3. **Make the stick:** leave the two boxes under **On the first start** ticked. Click **Make the stick**, tick **Yes, erase this stick**, click **Erase and make the stick**, and give your password.
+1. **Get Akai's update file:** the installer looks in your Downloads, Desktop and Documents folders and says **Found Akai's 3.10.1 update** with a green tick. **Get it from Akai** opens Akai's download page, and a download shows up by itself once it lands in Downloads. If your file is somewhere else, open **Use a different file** and drag it onto the window, or type the full path of the file or its folder and press Enter.
+2. **Pick your USB stick:** click your stick. The installer lists only USB sticks, never your computer's own disks, with the drives on each and where it is plugged in.
+3. **Make the stick:** leave the two boxes under **When the MPC first starts MPFree** ticked. Click **Make the stick**, tick **Yes, erase this stick**, click **Erase and make the stick**, and give your password. Leave **Advanced**, at the bottom, closed: its settings are for MPFree's developers, dangerous and untested.
 
 After a few minutes the installer says **The stick is ready**. Eject the stick and take it out.
 
@@ -98,7 +98,7 @@ tools/build-usb-creator.sh
 rust/target/usb-creator/mpfree-creator
 ```
 
-In the installer, choose the same stick. It sees MPFree on it, and step 3 becomes **Update MPFree on this stick**. Leave **Keep my backup, settings and files** chosen, click **Update MPFree**, and give your password. Your settings, work and backup stay on the stick, so there is no long first start, and you don't need developer mode again.
+In the installer, choose the same stick. It sees MPFree on it, and step 3 becomes **Update MPFree**. Leave **Update and keep my stuff** chosen, click **Update MPFree**, and give your password. Your settings, work and backup stay on the stick, so there is no long first start, and you don't need developer mode again.
 
 ## What you can do with it
 

@@ -924,7 +924,7 @@ fn main_inner(words: Vec<String>, out: &mut Out) -> io::Result<String> {
                 return Err(io::Error::other(
                     "this stick's saved data (partition 4) is not in a form this version of MPFree \
                      can keep, so nothing was written. Copy the backup to this computer first, \
-                     then make the stick again with \"Erase everything and start over\"",
+                     then make the stick again with \"Erase it and start fresh\"",
                 ));
             }
             // Nor does it erase a stick that isn't MPFree's: the window offers an

@@ -35,25 +35,43 @@ const AKAI: &str = "https://www.akaipro.com/downloads-and-support/downloads/firm
 const NAME: &str = "MPFree Installer";
 /// The app's icon (packaging/icon.py draws it).
 const ICON: &[u8] = include_bytes!("../packaging/mpfree-installer.png");
+/// MPFree's own type, as on the MPC's screen (rust/mpfree-ui/fonts: Inter,
+/// Latin subsets, SIL Open Font License, which the files carry in their
+/// name tables): Regular for text, SemiBold for titles and buttons.
+const INTER: &[u8] = include_bytes!("../../mpfree-ui/fonts/Inter-Regular-Latin.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../mpfree-ui/fonts/Inter-SemiBold-Latin.ttf");
 
-/// What to do on the MPC with a stick it has not started MPFree from yet.
-/// What the done page says the first start does, from the two boxes.
-fn first_start_text(no_backup: bool, no_akai_kits: bool) -> &'static str {
-    match (no_backup, no_akai_kits) {
-        (false, false) => "MPFree backs up your MPC's internal storage onto the stick, then copies its drum kits and samples into MPFree. It can take 20 to 30 minutes, once. The screen shows how far it is and how long is left. Keep the stick in and the MPC on.",
-        (false, true) => "MPFree backs up your MPC's internal storage onto the stick. It can take 10 to 20 minutes, once. The screen shows how far it is and how long is left. Keep the stick in and the MPC on. Akai's kits and samples can be brought in later, in Prefs > Backup and Akai kits.",
-        (true, false) => "MPFree copies your MPC's drum kits and samples into MPFree, reading them from the MPC without changing it. It takes about 10 minutes, once. The screen shows how far it is and how long is left. Keep the stick in and the MPC on. A backup of your MPC can be made later, in Prefs > Backup and Akai kits.",
-        (true, true) => "MPFree starts about a minute after the MPC restarts. A backup of your MPC and Akai's kits and samples can be brought in later, in Prefs > Backup and Akai kits.",
+/// Text in Inter SemiBold (egui's own "strong" only brightens the colour).
+trait Bold {
+    fn bold(self) -> Self;
+}
+
+impl Bold for RichText {
+    fn bold(self) -> Self {
+        self.family(egui::FontFamily::Name("bold".into()))
     }
 }
 
-const NEW_STICK_STEPS: [&str; 6] = [
-    "Eject the stick from this computer.",
-    "Turn the MPC on without the stick. Akai's software starts as usual.",
-    "Switch on the developer panel (MENU > Preferences > Enhancements), then hold SHIFT, press MENU, choose Developer and switch developer mode on. This is needed once.",
-    "Put the stick into the MPC's USB port. When the MPC asks whether to run the script on the stick (autorun.sh), tap Yes. If it hasn't asked after a minute, turn the MPC off and on again with the stick in: it asks once Akai's software is up.",
-    "A few seconds later the script adds MPFree's start-up helper, switches developer mode off again and restarts the MPC, which then starts MPFree from the stick.",
-    "The next time you use Akai's software (stick out), check that developer mode is off: SHIFT + MENU > Developer.",
+/// What the done page says the first start does, from the two boxes.
+fn first_start_text(no_backup: bool, no_akai_kits: bool) -> &'static str {
+    match (no_backup, no_akai_kits) {
+        (false, false) => {
+            "MPFree backs up your MPC and copies in Akai's kits. This takes 20 to 30 minutes, once."
+        }
+        (false, true) => "MPFree backs up your MPC. This takes 10 to 20 minutes, once.",
+        (true, false) => "MPFree copies in Akai's kits. This takes about 10 minutes, once.",
+        (true, true) => "MPFree is ready to play about a minute after the MPC restarts.",
+    }
+}
+
+/// What to do on the MPC with a stick it has not started MPFree from yet.
+/// Short on purpose: the manual's Installing page has every detail.
+const NEW_STICK_STEPS: [&str; 5] = [
+    "Eject the stick and turn the MPC on without it.",
+    "Turn on the developer panel: MENU > Preferences > Enhancements.",
+    "Turn on developer mode: hold SHIFT, press MENU, choose Developer and switch it on.",
+    "Put the stick in the MPC. When it asks to run autorun.sh, tap Yes. (If it doesn't ask within a minute, restart the MPC with the stick in.)",
+    "The MPC turns developer mode off again and restarts into MPFree.",
 ];
 const MIN_STICK: u64 = mpfree_stick::stick::MIN_STICK;
 
@@ -83,6 +101,11 @@ fn main() -> eframe::Result {
         .with_app_id("mpfree-installer")
         .with_inner_size([720.0, 860.0])
         .with_min_inner_size([540.0, 600.0]);
+    // Debug builds' previews: tall enough for a screenshot of a whole page.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("MPFREE_CREATOR_PREVIEW").is_some() {
+        viewport = viewport.with_inner_size([720.0, 1340.0]);
+    }
     if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON) {
         viewport = viewport.with_icon(Arc::new(icon));
     }
@@ -116,6 +139,36 @@ fn local_backups(dir: &Path) -> usize {
                 .count()
         })
         .unwrap_or(0)
+}
+
+/// A stick's name and size, as the list shows it.
+fn stick_name(d: &DiskInfo) -> String {
+    let name = if d.name.trim().is_empty() {
+        "USB stick"
+    } else {
+        d.name.trim()
+    };
+    format!("{name}, {:.0} GB", d.bytes as f64 / 1e9)
+}
+
+/// One short line that tells a stick apart: the names of the drives on it
+/// and the USB port it is in (the question before erasing has it all).
+fn stick_details(d: &DiskInfo) -> String {
+    let drives: Vec<&str> = d
+        .drives
+        .iter()
+        .map(|v| v.label.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut s = if drives.is_empty() {
+        "No drive this computer can read".to_string()
+    } else {
+        format!("Shows as {}", drives.join(", "))
+    };
+    if !d.place.is_empty() {
+        s.push_str(&format!(" · {}", d.place));
+    }
+    s
 }
 
 fn home() -> PathBuf {
@@ -473,10 +526,10 @@ enum Route {
 
 impl Route {
     const ALL: [(Route, &'static str, &'static str); 4] = [
-        (Route::SoftReboot, "Soft-reboot (MPFree's own)", "The MPC restarts into the stick's system. What MPFree supports."),
-        (Route::KexecFile, "Akai's kernel by kexec-file", "The MPC restarts into its own kernel with the stick as its root, and soft-reboots if that is refused (--kexec-file)."),
-        (Route::LoadpinOff, "Akai's kernel, LoadPin off", "As above, with loadpin.enforce=0 on that kernel's command line (--kexec-file --loadpin-off)."),
-        (Route::Chain, "Chain to the stick's own kernel", "As above, then the stick's system restarts once more into its own kernel and a device tree made for this MPC: the eMMC and SD card hidden in it, Ethernet's PHY ID (--chain). One try per power-on."),
+        (Route::SoftReboot, "Soft-reboot (the normal way)", "The MPC restarts into the stick's system. The only way MPFree supports."),
+        (Route::KexecFile, "Akai's kernel by kexec-file (untested)", "Akai's kernel with the stick as its root; soft-reboots if refused (--kexec-file)."),
+        (Route::LoadpinOff, "Akai's kernel, LoadPin off (untested)", "As above, with loadpin.enforce=0 (--kexec-file --loadpin-off)."),
+        (Route::Chain, "Chain to the stick's own kernel (untested)", "As above, then the stick's own kernel and a device tree made for this MPC (--chain). One try per power-on."),
     ];
 
     fn flags(self) -> &'static [&'static str] {
@@ -528,7 +581,10 @@ struct Creator {
     job: Option<Job>,
     outcome: Option<(JobKind, Result<String, String>)>,
     last_log: Vec<String>,
-    prefs_open: bool,
+    /// The Advanced section starts open (debug previews only).
+    advanced_open: bool,
+    /// The app's icon, for the header.
+    icon: Option<egui::TextureHandle>,
     prefs: Prefs,
     key_note: Option<String>,
     backup_to: String,
@@ -566,7 +622,8 @@ impl Creator {
             outcome: None,
             last_log: Vec::new(),
             preview_disks: false,
-            prefs_open: false,
+            advanced_open: false,
+            icon: None,
             prefs: Prefs::default(),
             key_note: None,
             backup_to: home().join("MPFree backups").display().to_string(),
@@ -597,9 +654,37 @@ impl Creator {
             if page == "done-update" {
                 c.last_log = vec![format!("note {}", mpfree_stick::stick::KEPT_NOTE)];
             }
-            if page == "prefs-chain" {
-                c.prefs_open = true;
-                c.prefs.route = Route::Chain;
+            if page == "advanced" {
+                c.advanced_open = true;
+            }
+            // Screenshots show a good update file and a stick, made up.
+            if page.starts_with("new") || page == "advanced" || page == "update" {
+                let s = &mpfree_stick::update::SUPPORTED[0];
+                c.update = Some(UpdateCheck {
+                    path: home().join("Downloads").join("MPC-3.10.1-Gen1-update.img"),
+                    build: s.build.into(),
+                    supported: Some(s),
+                    problem: None,
+                });
+            }
+            if page.starts_with("new") || page == "advanced" {
+                c.disks = vec![DiskInfo {
+                    id: "/dev/sdz".into(),
+                    name: "SanDisk Ultra".into(),
+                    bytes: 30_752_000_000,
+                    sector: 512,
+                    mounted: Vec::new(),
+                    mpfree: false,
+                    drives: vec![disks::Drive {
+                        label: "MY STICK".into(),
+                        at: "/media/jay/MY STICK".into(),
+                        used: Some((2_100_000_000, 30_700_000_000)),
+                    }],
+                    place: "USB port 3-1".into(),
+                }];
+                c.chosen = Some("/dev/sdz".into());
+                c.preview_disks = true;
+                c.confirm = page == "new-confirm";
             }
             if page == "update" {
                 c.disks = vec![DiskInfo {
@@ -831,59 +916,64 @@ impl Creator {
     /// The first start's two boxes, ticked unless the musician leaves one out.
     fn first_start_boxes(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(RichText::new("On the first start").strong());
+        ui.label(RichText::new("When the MPC first starts MPFree:").bold());
         let mut backup = !self.prefs.no_backup;
         if ui
-            .checkbox(
-                &mut backup,
-                "Back up my MPC (10 to 20 minutes, about 8 GB on the stick)",
-            )
+            .checkbox(&mut backup, "Back up my MPC (10 to 20 minutes)")
+            .on_hover_text("A full copy of your MPC as it is now, about 8 GB on the stick, so you can always go back. You can make one later in MPFree's Prefs.")
             .changed()
         {
             self.prefs.no_backup = !backup;
         }
-        ui.indent("backup-box", |ui| {
-            ui.label(RichText::new("A full copy of your MPC as it is now, kept on the stick, so you can always go back. You can make one later in MPFree's Prefs.").color(look::DIM));
-        });
         let mut akai = !self.prefs.no_akai_kits;
         if ui
-            .checkbox(
-                &mut akai,
-                "Bring in Akai's drum kits and samples (about 10 minutes)",
-            )
+            .checkbox(&mut akai, "Copy in Akai's drum kits and samples (about 10 minutes)")
+            .on_hover_text("The sounds that came with your MPC, ready in MPFree. You can copy them in later in MPFree's Prefs.")
             .changed()
         {
             self.prefs.no_akai_kits = !akai;
         }
-        ui.indent("akai-box", |ui| {
-            ui.label(RichText::new("The kits and sounds that came with your MPC, ready in MPFree. Leave it off if MPFree's own kits are all you want. You can bring them in later in MPFree's Prefs.").color(look::DIM));
-        });
-        if self.prefs.no_backup && self.prefs.no_akai_kits {
-            ui.label(
-                RichText::new(
-                    "With both off, MPFree is ready to play about a minute after the MPC restarts.",
-                )
+        ui.label(
+            RichText::new("Both are recommended. You can do either later.")
+                .small()
                 .color(look::DIM),
-            );
-        }
+        );
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
+        if self.icon.is_none() {
+            if let Ok(i) = eframe::icon_data::from_png_bytes(ICON) {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [i.width as usize, i.height as usize],
+                    &i.rgba,
+                );
+                self.icon = Some(ui.ctx().load_texture(
+                    "icon",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("MP").size(28.0).strong().color(look::TEXT));
-            ui.add_space(-ui.spacing().item_spacing.x);
-            ui.label(
-                RichText::new("Free")
-                    .size(28.0)
-                    .strong()
-                    .color(look::ACCENT),
-            );
-            ui.label(RichText::new("Installer").size(20.0).color(look::DIM));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Preferences").clicked() {
-                    self.prefs_open = true;
-                }
+            if let Some(icon) = &self.icon {
+                ui.add(egui::Image::new((icon.id(), egui::vec2(44.0, 44.0))).corner_radius(10));
+                ui.add_space(4.0);
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(RichText::new("MP").size(24.0).bold().color(look::TEXT));
+                    ui.label(RichText::new("Free").size(24.0).bold().color(look::ACCENT));
+                    ui.label(RichText::new(" Installer").size(24.0).color(look::TEXT));
+                });
+                ui.label(
+                    RichText::new("Makes an MPFree USB stick for the original MPC One.")
+                        .color(look::DIM),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 ui.hyperlink_to("Help", MANUAL);
                 // No check of its own: the installer makes no network
                 // connection. The link opens the newest release in the browser.
@@ -893,61 +983,59 @@ impl Creator {
                     ));
             });
         });
-        ui.label(
-            RichText::new("Puts MPFree on a USB stick for your MPC One, made from Akai's own update file. Tested on the MPC One (Gen 1) only.")
-                .color(look::DIM),
-        );
-        ui.add_space(10.0);
+        ui.add_space(16.0);
         let idle = self.job.is_none();
-        ui.horizontal(|ui| {
-            let make = matches!(self.page, Page::Make | Page::Done);
-            if tab(ui, idle, make, "Make a stick") {
-                self.page = Page::Make;
-            }
-            if tab(ui, idle, self.page == Page::Backup, "Copy the backup") {
-                self.page = Page::Backup;
-                self.outcome = None;
-            }
-            if tab(
-                ui,
-                idle,
-                self.page == Page::Remove,
-                "Take MPFree off my MPC",
-            ) {
-                self.page = Page::Remove;
-                self.outcome = None;
-            }
-        });
-        ui.add_space(14.0);
+        // The pages, as one segmented control.
+        egui::Frame::new()
+            .fill(look::FIELD)
+            .stroke(egui::Stroke::new(1.0, look::OUTLINE))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::same(4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let make = matches!(self.page, Page::Make | Page::Done);
+                    if tab(ui, idle, make, "Make a stick") {
+                        self.page = Page::Make;
+                    }
+                    if tab(ui, idle, self.page == Page::Backup, "Copy the backup") {
+                        self.page = Page::Backup;
+                        self.outcome = None;
+                    }
+                    if tab(
+                        ui,
+                        idle,
+                        self.page == Page::Remove,
+                        "Take MPFree off my MPC",
+                    ) {
+                        self.page = Page::Remove;
+                        self.outcome = None;
+                    }
+                });
+            });
+        ui.add_space(16.0);
     }
 
     fn disk_picker(&mut self, ui: &mut egui::Ui) {
         if let Some(e) = &self.disks_error {
-            status(ui, Tone::Bad, &format!("Could not list the USB disks: {e}"));
+            status(ui, Tone::Bad, &format!("Couldn't look for USB sticks: {e}"));
         }
-        if self.disks.is_empty() {
-            ui.label(
-                RichText::new(
-                    "No USB stick found yet. Put one into this computer and it shows up here.",
-                )
-                .color(look::DIM),
-            );
+        // A card reader with no card, or a keyboard's built-in drive, shows
+        // up as a USB disk with nothing in it: leave it out.
+        let disks: Vec<DiskInfo> = self.disks.iter().filter(|d| d.bytes > 0).cloned().collect();
+        if disks.is_empty() {
+            ui.label(RichText::new("Plug in a USB stick. It shows up here.").color(look::DIM));
         }
-        for d in self.disks.clone() {
+        for d in disks {
             let small = d.bytes < MIN_STICK;
-            let mut text = d.describe();
+            let picked = self.chosen.as_ref() == Some(&d.id);
+            let mut details = stick_details(&d);
             if small {
-                text.push_str("   (too small: 16 GB or more)");
+                details = format!("Too small: MPFree needs 16 GB or more. {details}");
             }
-            ui.add_enabled_ui(!small, |ui| {
-                ui.radio_value(&mut self.chosen, Some(d.id.clone()), text);
-                // What tells it apart: its drives and where it is plugged in.
-                ui.indent(&d.id, |ui| {
-                    for line in d.details() {
-                        ui.label(RichText::new(line).small().color(look::DIM));
-                    }
-                });
-            });
+            if stick_tile(ui, picked, !small, &stick_name(&d), &details).clicked() {
+                self.chosen = Some(d.id.clone());
+            }
         }
     }
 
@@ -960,7 +1048,7 @@ impl Creator {
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&job.line).strong());
+                    ui.label(RichText::new(&job.line).bold());
                     ui.add_space(4.0);
                     ui.add(
                         egui::ProgressBar::new(job.progress)
@@ -1002,7 +1090,7 @@ impl Creator {
                         };
                         status(ui, Tone::Good, &said)
                     }
-                    Err(e) => status(ui, Tone::Bad, &format!("That did not work: {e}")),
+                    Err(e) => status(ui, Tone::Bad, &format!("That didn't work: {e}")),
                 }
             }
         }
@@ -1010,103 +1098,120 @@ impl Creator {
 
     fn make_page(&mut self, ui: &mut egui::Ui) {
         if self.programs.is_none() {
-            status(
+            banner(
                 ui,
                 Tone::Bad,
-                "This copy of the installer is missing MPFree's programs for the MPC (the stick-programs folder next to it). Download the installer again.",
+                "This copy of the installer is incomplete. Download it again.",
             );
             ui.add_space(10.0);
         }
         self.backup_reminder(ui);
         let mut update_ok = false;
         card(ui, |ui| {
-            let found = self
-                .update
-                .as_ref()
-                .is_some_and(|u| u.problem.is_none() && u.supported.is_some());
-            step_head(ui, 1, "Akai's update file", found);
-            ui.label("Update your MPC One to firmware 3.10.1 with Akai's instructions first. Then pick the update file you downloaded from Akai (the USB update, a .img file), or drop it on this window.");
-            if !found {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Get it from Akai").clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(AKAI));
-                    }
-                    ui.label(RichText::new("Opens Akai's download page in your browser. Choose the MPC One's USB update (a .img file); once it is in Downloads, it shows up here by itself.").color(look::DIM));
-                });
+            let found = self.update_good();
+            step_head(ui, 1, "Get Akai's update file", found);
+            match &self.update {
+                Some(u) if u.problem.is_none() && u.supported.is_some() => {
+                    status(ui, Tone::Good, "Found Akai's 3.10.1 update.");
+                    let file = u.path.file_name().map_or_else(
+                        || u.path.display().to_string(),
+                        |f| f.to_string_lossy().into_owned(),
+                    );
+                    ui.label(RichText::new(file).small().color(look::DIM))
+                        .on_hover_text(format!("{}\nAkai build {}", u.path.display(), u.build));
+                    update_ok = true;
+                }
+                Some(u) if u.problem.is_none() && self.prefs.any_update => {
+                    status(
+                        ui,
+                        Tone::Warn,
+                        &format!(
+                            "Akai build {}: not supported. Used anyway (Advanced).",
+                            u.build
+                        ),
+                    );
+                    update_ok = true;
+                }
+                Some(u) if u.problem.is_none() => {
+                    status(
+                        ui,
+                        Tone::Bad,
+                        "This is the wrong version. MPFree needs Akai's 3.10.1 update.",
+                    );
+                    ui.label(
+                        RichText::new(u.path.display().to_string())
+                            .small()
+                            .color(look::DIM),
+                    );
+                }
+                Some(u) => {
+                    status(ui, Tone::Bad, u.problem.as_deref().unwrap_or_default());
+                    ui.label(
+                        RichText::new(u.path.display().to_string())
+                            .small()
+                            .color(look::DIM),
+                    );
+                }
+                None => {
+                    ui.label("Download the MPC One's 3.10.1 USB update from Akai. It shows up here when it's done.");
+                }
             }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.update_text)
-                        .hint_text("The update file, or the folder it is in")
-                        .desired_width(ui.available_width() - 130.0),
-                );
-                self.typing = r.has_focus();
-                if r.lost_focus() && !self.update_text.trim().is_empty() {
-                    let p = PathBuf::from(self.update_text.trim());
-                    self.set_update(p);
+            if !found {
+                ui.add_space(4.0);
+                if ui.button("Get it from Akai").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(AKAI));
                 }
-                if ui.button("Search again").clicked() {
-                    self.others = find_updates();
-                    if let Some(u) = best_update(&self.others) {
-                        self.update_text = u.path.display().to_string();
-                        self.update = Some(u);
-                    }
-                }
-            });
-            if self.others.len() > 1 {
-                let others = self.others.clone();
-                egui::CollapsingHeader::new(
-                    RichText::new(format!(
-                        "{} update files found on this computer",
-                        others.len()
-                    ))
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Your MPC needs to be on 3.10.1 too.")
+                    .small()
                     .color(look::DIM),
-                )
+            );
+            // Where the file is, typed or picked from the ones found: closed
+            // while a good file is found, so most people never see it.
+            egui::CollapsingHeader::new(RichText::new("Use a different file").color(look::DIM))
+                .id_salt("other-file")
                 .show(ui, |ui| {
-                    for p in others {
+                    ui.label(
+                        RichText::new("Drop the file on this window, or type where it is.")
+                            .small()
+                            .color(look::DIM),
+                    );
+                    ui.horizontal(|ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.update_text)
+                                .hint_text("The update file, or its folder")
+                                .desired_width(ui.available_width() - 110.0),
+                        );
+                        self.typing = r.has_focus();
+                        if r.lost_focus() && !self.update_text.trim().is_empty() {
+                            let p = PathBuf::from(self.update_text.trim());
+                            self.set_update(p);
+                        }
+                        if ui.button("Look again").clicked() {
+                            self.others = find_updates();
+                            if let Some(u) = best_update(&self.others) {
+                                self.update_text = u.path.display().to_string();
+                                self.update = Some(u);
+                            }
+                        }
+                    });
+                    for p in self.others.clone() {
+                        let picked = self.update.as_ref().is_some_and(|u| u.path == p);
                         if ui
-                            .selectable_label(
-                                self.update.as_ref().is_some_and(|u| u.path == p),
-                                p.display().to_string(),
-                            )
+                            .selectable_label(picked, p.display().to_string())
                             .clicked()
                         {
                             self.set_update(p);
                         }
                     }
                 });
-            }
-            ui.add_space(4.0);
-            match &self.update {
-                None => {
-                    ui.label(
-                        RichText::new("No Akai update file found in Downloads, Desktop or Documents. On Akai's download page, choose the USB update (a .img file); if it's somewhere else, type where it is above.")
-                            .color(look::DIM),
-                    );
-                }
-                Some(u) => match (&u.problem, u.supported) {
-                    (Some(p), _) => status(ui, Tone::Bad, p),
-                    (None, Some(s)) => {
-                        status(ui, Tone::Good, &format!("{}, Akai build {}", s.firmware, u.build));
-                        update_ok = true;
-                    }
-                    (None, None) if self.prefs.any_update => {
-                        status(ui, Tone::Warn, &format!("Akai build {}: not a version MPFree supports. Taking it anyway (developer option).", u.build));
-                        update_ok = true;
-                    }
-                    (None, None) => status(
-                        ui,
-                        Tone::Bad,
-                        &format!("This update (Akai build {}) is not one MPFree supports yet. MPFree needs MPC 3.10.1 for the MPC One.", u.build),
-                    ),
-                },
-            }
         });
         ui.add_space(12.0);
         card(ui, |ui| {
-            step_head(ui, 2, "Your USB stick", self.chosen.is_some());
-            ui.label("MPFree runs from this stick and keeps your settings, files and a backup of your MPC on it. Use one of 16 GB or more; 32 GB is best.");
+            step_head(ui, 2, "Pick your USB stick", self.chosen.is_some());
+            ui.label("16 GB or bigger. 32 GB is best.");
             ui.add_space(6.0);
             self.disk_picker(ui);
         });
@@ -1114,54 +1219,45 @@ impl Creator {
         let has_mpfree = self.chosen_disk().is_some_and(|d| self.is_mpfree(d));
         card(ui, |ui| {
             if has_mpfree {
-                step_head(ui, 3, "Update MPFree on this stick", false);
-                ui.label("This stick already has MPFree. Updating puts this version of MPFree on it. It takes a few minutes, and asks for this computer's administrator password.");
-                ui.add_space(8.0);
+                step_head(ui, 3, "Update MPFree", false);
+                ui.label("This stick already has MPFree.");
+                ui.add_space(6.0);
                 ui.radio_value(
                     &mut self.prefs.fresh_data,
                     false,
-                    RichText::new("Keep my backup, settings and files").strong(),
+                    RichText::new("Update and keep my stuff").bold(),
                 );
                 ui.indent("keep", |ui| {
-                    ui.label(RichText::new("The backup of your MPC, your settings, projects and samples, and the Akai kits stay on the stick. The MPC starts straight into MPFree, without the long first start.").color(look::DIM));
+                    ui.label(RichText::new("Your projects, settings and backup stay on the stick.").color(look::DIM));
                     if !self.prefs.fresh_data {
-                        ui.checkbox(&mut self.prefs.new_backup, "Back up my MPC again too");
-                        ui.label(RichText::new("The next start makes a new backup (10 to 20 minutes, about 8 GB on the stick) and keeps the one there. Without it, the MPC says when the backup on the stick was made.").color(look::DIM));
-                        ui.checkbox(&mut self.prefs.akai_again, "Bring in Akai's drum kits and samples too");
-                        ui.label(RichText::new("If they were left out of the first start, the next start brings them in (about 10 minutes). If they are on the stick already, nothing changes.").color(look::DIM));
+                        ui.checkbox(&mut self.prefs.new_backup, "Also make a new backup of my MPC")
+                            .on_hover_text("At the next start: 10 to 20 minutes, about 8 GB. The old backup stays.");
+                        ui.checkbox(&mut self.prefs.akai_again, "Also copy in Akai's kits")
+                            .on_hover_text("Only if they were left out before: about 10 minutes at the next start.");
                     }
                 });
                 ui.add_space(4.0);
                 ui.radio_value(
                     &mut self.prefs.fresh_data,
                     true,
-                    RichText::new("Erase everything and start over").strong(),
+                    RichText::new("Erase it and start fresh").bold(),
                 );
                 ui.indent("fresh", |ui| {
-                    ui.label(RichText::new("Everything on the stick goes, the backup of your MPC too. The first start then sets it up again, as for a new stick.").color(look::DIM));
+                    ui.label(
+                        RichText::new("Everything on the stick is deleted, its backup too.")
+                            .color(look::DIM),
+                    );
                 });
                 if self.prefs.fresh_data {
                     self.first_start_boxes(ui);
                 }
             } else {
                 step_head(ui, 3, "Make the stick", false);
-                ui.label("Erases the stick and puts MPFree on it. It takes a few minutes, and asks for this computer's administrator password.");
+                ui.label("This erases the stick. It takes about 5 minutes and asks for your computer's password.");
                 self.first_start_boxes(ui);
             }
-            if self.prefs.ssh {
-                ui.label(RichText::new("Developer SSH is on (Preferences).").color(look::WARN));
-            }
-            if self.prefs.route != Route::SoftReboot {
-                let name = Route::ALL
-                    .iter()
-                    .find(|r| r.0 == self.prefs.route)
-                    .map_or("", |r| r.1);
-                ui.label(
-                    RichText::new(format!(
-                        "The MPC starts it another way: {name} (Preferences)."
-                    ))
-                    .color(look::WARN),
-                );
+            for line in self.advanced_in_use() {
+                ui.label(RichText::new(line).color(look::WARN));
             }
             ui.add_space(8.0);
             let ready = update_ok
@@ -1176,13 +1272,123 @@ impl Creator {
             } else {
                 "Make the stick"
             };
-            if primary(ui, ready, go).clicked() {
-                self.confirm = true;
-                self.understood = false;
-            }
+            // Why the button can't be pressed yet, beside it.
+            let wait = if !update_ok {
+                Some("Get Akai's update file first.")
+            } else if self.chosen.is_none() {
+                Some("Pick a stick first.")
+            } else {
+                None
+            };
+            ui.horizontal(|ui| {
+                if primary(ui, ready, go).clicked() {
+                    self.confirm = true;
+                    self.understood = false;
+                }
+                if let Some(w) = wait {
+                    ui.label(RichText::new(w).color(look::DIM));
+                }
+            });
             self.progress(ui);
             self.outcome_line(ui, JobKind::Make);
         });
+        ui.add_space(12.0);
+        self.advanced(ui);
+    }
+
+    /// One warning line for each Advanced setting changed from its default,
+    /// shown above the button that makes the stick.
+    fn advanced_in_use(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.prefs.route != Route::SoftReboot {
+            let name = Route::ALL
+                .iter()
+                .find(|r| r.0 == self.prefs.route)
+                .map_or("", |r| r.1);
+            lines.push(format!(
+                "Advanced: the MPC starts it with {name} (untested)."
+            ));
+        }
+        if self.prefs.ssh {
+            lines.push("Advanced: developer SSH is on.".into());
+        }
+        if self.prefs.any_update {
+            lines.push("Advanced: any Akai update is taken (unsupported).".into());
+        }
+        lines
+    }
+
+    /// Settings for MPFree's developers, closed by default under Advanced,
+    /// with a warning: how the MPC starts the stick (the boot routes other
+    /// than the soft-reboot are untested), developer SSH, any Akai update,
+    /// and erasing the data of a stick the window doesn't recognise.
+    fn advanced(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new(RichText::new("Advanced").color(look::DIM))
+            .id_salt("advanced")
+            .default_open(self.advanced_open)
+            .show(ui, |ui| {
+                card(ui, |ui| {
+                    banner(
+                        ui,
+                        Tone::Warn,
+                        "Dangerous and untested. These are for MPFree's developers: a wrong setting can stop the stick from starting. Leave them as they are.",
+                    );
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("How the MPC starts the stick").bold());
+                    for (route, name, what) in Route::ALL {
+                        ui.radio_value(&mut self.prefs.route, route, name);
+                        ui.indent(name, |ui| {
+                            ui.label(RichText::new(what).small().color(look::DIM));
+                        });
+                    }
+                    if self.prefs.route == Route::Chain {
+                        ui.indent("live-dtb", |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("The MPC's running tree:");
+                                ui.text_edit_singleline(&mut self.prefs.live_dtb);
+                            });
+                            match check_live_dtb(&self.prefs.live_dtb) {
+                                Ok(t) => status(ui, Tone::Good, &t),
+                                Err(e) => status(ui, Tone::Bad, &e),
+                            }
+                            ui.label(RichText::new("live.dtb from collect-over-ssh.sh --kexec-preflight, read on the MPC's installed system.").small().color(look::DIM));
+                        });
+                    }
+                    ui.add_space(10.0);
+                    option(ui, &mut self.prefs.ssh, "Developer SSH", "Root login over Ethernet on port 2222, with your SSH key only.");
+                    if self.prefs.ssh {
+                        ui.indent("ssh-key", |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Your public key file:");
+                                ui.text_edit_singleline(&mut self.prefs.ssh_key);
+                            });
+                            let check = std::fs::read_to_string(self.prefs.ssh_key.trim())
+                                .map_err(|e| e.to_string())
+                                .and_then(|t| ssh::check_public_keys(&t).map_err(|e| e.to_string()));
+                            match check {
+                                Ok(_) => status(ui, Tone::Good, "A public key"),
+                                Err(e) => status(ui, Tone::Bad, &e),
+                            }
+                            if ui.button("Make a key for me").clicked() {
+                                self.key_note = Some(match ssh::make_user_key(&home().join(".ssh"), "mpfree_ed25519") {
+                                    Ok((k, p)) => {
+                                        self.prefs.ssh_key = p.display().to_string();
+                                        format!("Made {} (keep it private) and {}.", k.display(), p.display())
+                                    }
+                                    Err(e) => e.to_string(),
+                                });
+                            }
+                            if let Some(n) = &self.key_note {
+                                ui.label(n);
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                    option(ui, &mut self.prefs.any_update, "Take any Akai update (unsupported)", "For trying a new Akai version. The stick may not start.");
+                    ui.add_space(6.0);
+                    option(ui, &mut self.prefs.fresh_data, "Erase MPFree's data on the stick too", "For a stick the installer doesn't recognise as MPFree's. Step 3 asks this itself when it does.");
+                });
+            });
     }
 
     fn done_page(&mut self, ui: &mut egui::Ui) {
@@ -1207,48 +1413,54 @@ impl Creator {
                         "The stick is ready"
                     })
                     .size(22.0)
-                    .strong()
+                    .bold()
                     .color(look::GOOD),
                 );
             });
             ui.add_space(4.0);
-            ui.label("Now, on your MPC:");
-            ui.add_space(8.0);
             if kept {
-                numbered(
-                    ui,
-                    1,
-                    "Eject the stick from this computer and put it back into the MPC's USB port.",
-                );
-                numbered(ui, 2, "Turn the MPC on. MPFree starts from the stick with your settings and files. Your backup and the kits are already on the stick, so there is no long setup this time. If the first start had not finished before, it carries on where it stopped.");
+                ui.label("Eject the stick, put it in the MPC and turn the MPC on. MPFree starts with your projects and settings.");
                 ui.add_space(6.0);
-                ui.label(RichText::new("If Akai's software starts instead, the MPC may have lost MPFree's start-up helper (an update of Akai's software may remove it). Then follow the steps for a new stick:").color(look::DIM));
-                egui::CollapsingHeader::new("Steps for a new stick")
-                    .id_salt("new-stick-steps")
-                    .show(ui, new_stick_steps);
+                egui::CollapsingHeader::new(
+                    RichText::new("Akai's software started instead?").color(look::DIM),
+                )
+                .id_salt("new-stick-steps")
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "An Akai update can remove MPFree's start-up helper. Add it again:",
+                        )
+                        .color(look::DIM),
+                    );
+                    new_stick_steps(ui);
+                });
             } else {
+                ui.label("Now, on your MPC (once):");
+                ui.add_space(6.0);
                 new_stick_steps(ui);
             }
         });
         if !kept {
             ui.add_space(12.0);
             card(ui, |ui| {
-                ui.label(
-                    RichText::new(if self.prefs.no_backup && self.prefs.no_akai_kits {
-                        "The first start is quick"
-                    } else {
-                        "The first start takes a while"
-                    })
-                    .size(17.0)
-                    .strong(),
-                );
+                ui.label(RichText::new("The first start").size(17.0).bold());
                 ui.add_space(4.0);
                 ui.label(first_start_text(
                     self.prefs.no_backup,
                     self.prefs.no_akai_kits,
                 ));
+                if !(self.prefs.no_backup && self.prefs.no_akai_kits) {
+                    ui.label(
+                        "Keep the stick in and the MPC on. The screen shows how long is left.",
+                    );
+                }
                 ui.add_space(4.0);
-                ui.label(RichText::new("After that, MPFree starts whenever the stick is in at power-on. Without the stick, Akai's software starts.").color(look::DIM));
+                ui.label(
+                    RichText::new(
+                        "After that: stick in, MPFree starts. Stick out, Akai's software starts.",
+                    )
+                    .color(look::DIM),
+                );
             });
         }
         if let Some(l) = self
@@ -1260,7 +1472,7 @@ impl Creator {
             card(ui, |ui| {
                 ui.label(
                     RichText::new(l.trim_start_matches("note "))
-                        .strong()
+                        .bold()
                         .color(look::WARN),
                 );
                 ui.label("Connect with: ssh -i (your key) -p 2222 root@(the MPC's address), and check the host key matches.");
@@ -1268,14 +1480,11 @@ impl Creator {
         }
         ui.add_space(12.0);
         ui.label(if kept {
-            "If you haven't yet, copy the backup of your MPC to this computer and keep it safe (Copy the backup, above)."
+            "Tip: keep a copy of your MPC's backup on this computer too (Copy the backup, above)."
         } else {
-            "Then copy the backup of your MPC to this computer and keep it safe (Copy the backup, above)."
+            "Afterwards, copy your MPC's backup to this computer to keep it safe (Copy the backup, above)."
         });
-        ui.hyperlink_to(
-            "The whole process, with pictures, in the user manual",
-            MANUAL,
-        );
+        ui.hyperlink_to("Every step in detail: the user manual", MANUAL);
         ui.add_space(10.0);
         if ui.button("Make another stick").clicked() {
             self.page = Page::Make;
@@ -1288,19 +1497,16 @@ impl Creator {
             ui.label(
                 RichText::new("Copy your MPC's backup to this computer")
                     .size(19.0)
-                    .strong(),
+                    .bold(),
             );
             ui.add_space(4.0);
-            ui.label("At its first start, MPFree backs up your MPC's internal storage onto the stick. Copy it here and keep it safe: it is the way back if anything ever goes wrong.");
-            ui.label(
-                RichText::new("The copy is checked as it is made. Nothing on the stick changes.")
-                    .color(look::DIM),
-            );
+            ui.label("MPFree backs up your MPC onto the stick at its first start. Keep a copy here too, in case anything goes wrong.");
+            ui.label(RichText::new("Nothing on the stick changes.").color(look::DIM));
             ui.add_space(10.0);
-            ui.label(RichText::new("The stick").strong());
+            ui.label(RichText::new("The stick").bold());
             self.disk_picker(ui);
             ui.add_space(8.0);
-            ui.label(RichText::new("Copy into this folder").strong());
+            ui.label(RichText::new("Copy it into").bold());
             ui.add(
                 egui::TextEdit::singleline(&mut self.backup_to).desired_width(ui.available_width()),
             );
@@ -1354,13 +1560,13 @@ impl Creator {
             ui.horizontal(|ui| {
                 sign(ui, Tone::Warn, 18.0);
                 ui.label(
-                    RichText::new("Keep a copy of your MPC's backup on this computer")
+                    RichText::new("Copy your MPC's backup to this computer?")
                         .size(17.0)
-                        .strong(),
+                        .bold(),
                 );
             });
             ui.add_space(4.0);
-            ui.label("If this stick has already started MPFree on your MPC, it holds a backup of your MPC, and this computer has no copy of it yet. It is the way back if anything ever goes wrong, so keep it in two places.");
+            ui.label("If this stick has started MPFree, it holds a backup of your MPC. Keep a second copy here, just in case.");
             ui.add_space(8.0);
             copy = primary(ui, true, "Copy it now").clicked();
         });
@@ -1376,16 +1582,12 @@ impl Creator {
     fn remove_page(&mut self, ui: &mut egui::Ui) {
         let ready = self.chosen.is_some() && self.job.is_none();
         card(ui, |ui| {
-            ui.label(
-                RichText::new("Take MPFree off your MPC")
-                    .size(19.0)
-                    .strong(),
-            );
+            ui.label(RichText::new("Take MPFree off your MPC").size(19.0).bold());
             ui.add_space(4.0);
-            ui.label("MPFree changes one thing on your MPC: a small start-up helper that starts MPFree when the stick is in. Everything else stays as Akai made it. This takes the helper off, with the same stick:");
+            ui.label("MPFree adds one small start-up helper to your MPC. This takes it off again, with the same stick.");
             ui.add_space(10.0);
             step_head(ui, 1, "Make this stick a removal stick", false);
-            ui.label("A removal stick no longer starts MPFree. Your MPFree settings, files and backup on it are kept.");
+            ui.label("Your projects, settings and backup on it are kept.");
             ui.add_space(6.0);
             self.disk_picker(ui);
             ui.add_space(8.0);
@@ -1405,24 +1607,23 @@ impl Creator {
             }
             self.outcome_line(ui, JobKind::RemoveMode);
             ui.add_space(14.0);
-            step_head(ui, 2, "Put it in the MPC and turn the MPC on", false);
-            ui.label("Akai's software starts, not MPFree.");
+            step_head(ui, 2, "Put it in the MPC and turn it on", false);
+            ui.label("Akai's software starts.");
             ui.add_space(14.0);
-            step_head(
-                ui,
-                3,
-                "Tap Yes when the MPC offers to run the stick's script",
-                false,
-            );
-            ui.label("With developer mode on (SHIFT + MENU > Developer), the MPC asks to run autorun.sh. Tap Yes: it takes the helper off, switches developer mode off again and restarts the MPC into Akai's software.");
+            step_head(ui, 3, "Turn on developer mode and tap Yes", false);
+            ui.label("Hold SHIFT, press MENU, choose Developer and switch it on. When the MPC asks to run autorun.sh, tap Yes.");
             ui.add_space(8.0);
-            status(ui, Tone::Good, "That's all: your MPC is back as Akai made it. If the MPC asks again later, tapping Yes does nothing more.");
+            status(
+                ui,
+                Tone::Good,
+                "The MPC restarts into Akai's software, back as Akai made it.",
+            );
         });
         ui.add_space(12.0);
         card(ui, |ui| {
-            ui.label(RichText::new("Changed your mind?").size(17.0).strong());
+            ui.label(RichText::new("Changed your mind?").size(17.0).bold());
             ui.add_space(4.0);
-            ui.label("Make the removal stick an MPFree stick again: it starts MPFree again, with your settings and files. If you already took the helper off the MPC, put the start-up helper back as you did the first time (developer mode on, tap Yes).");
+            ui.label("Make it an MPFree stick again, with your projects and settings. If you already took the helper off, add it again as you did the first time.");
             ui.add_space(8.0);
             if ui
                 .add_enabled(ready, egui::Button::new("Make it an MPFree stick again"))
@@ -1448,74 +1649,6 @@ impl Creator {
         });
     }
 
-    fn prefs_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.prefs_open;
-        egui::Window::new("Preferences")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(460.0)
-            .show(ctx, |ui| {
-                ui.label(RichText::new("Developer options").size(17.0).strong());
-                ui.label(RichText::new("For people working on MPFree. Leave them off to just play.").color(look::DIM));
-                ui.add_space(10.0);
-                option(ui, &mut self.prefs.ssh, "Developer SSH", "Log in to the MPC over Ethernet while MPFree runs: as root, with your SSH key only (no password), on port 2222.");
-                if self.prefs.ssh {
-                    ui.indent("ssh-key", |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Your public key file:");
-                            ui.text_edit_singleline(&mut self.prefs.ssh_key);
-                        });
-                        let check = std::fs::read_to_string(self.prefs.ssh_key.trim())
-                            .map_err(|e| e.to_string())
-                            .and_then(|t| ssh::check_public_keys(&t).map_err(|e| e.to_string()));
-                        match check {
-                            Ok(_) => status(ui, Tone::Good, "A public key"),
-                            Err(e) => status(ui, Tone::Bad, &e),
-                        }
-                        if ui.button("Make a key for me").clicked() {
-                            self.key_note = Some(match ssh::make_user_key(&home().join(".ssh"), "mpfree_ed25519") {
-                                Ok((k, p)) => {
-                                    self.prefs.ssh_key = p.display().to_string();
-                                    format!("Made {} (keep it private) and {}.", k.display(), p.display())
-                                }
-                                Err(e) => e.to_string(),
-                            });
-                        }
-                        if let Some(n) = &self.key_note {
-                            ui.label(n);
-                        }
-                    });
-                }
-                ui.add_space(8.0);
-                option(ui, &mut self.prefs.fresh_data, "Start the stick's data fresh", "When making a stick that already has MPFree: erase its settings, files and backup too. Step 3 asks this itself when it recognises the stick.");
-                ui.add_space(8.0);
-                option(ui, &mut self.prefs.any_update, "Take any Akai update (not supported)", "Only for testing a new Akai version. Such a stick may not start.");
-                ui.add_space(8.0);
-                ui.label(RichText::new("How the MPC starts the stick").strong());
-                ui.indent("route", |ui| {
-                    for (route, name, what) in Route::ALL {
-                        ui.radio_value(&mut self.prefs.route, route, name);
-                        ui.indent(name, |ui| {
-                            ui.label(RichText::new(what).color(look::DIM));
-                        });
-                    }
-                    if self.prefs.route == Route::Chain {
-                        ui.horizontal(|ui| {
-                            ui.label("The MPC's running tree:");
-                            ui.text_edit_singleline(&mut self.prefs.live_dtb);
-                        });
-                        match check_live_dtb(&self.prefs.live_dtb) {
-                            Ok(t) => status(ui, Tone::Good, &t),
-                            Err(e) => status(ui, Tone::Bad, &e),
-                        }
-                        ui.label(RichText::new("live.dtb from collect-over-ssh.sh --kexec-preflight, read on the MPC's installed system. The chain's device tree is made from it and the update's board file.").color(look::DIM));
-                    }
-                });
-            });
-        self.prefs_open = open;
-    }
-
     fn confirm_window(&mut self, ctx: &egui::Context) {
         if !self.confirm {
             return;
@@ -1528,39 +1661,39 @@ impl Creator {
         let mut go = false;
         let r = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
             ui.set_max_width(440.0);
-            if keep {
-                ui.label(RichText::new("Update MPFree on this stick?").size(20.0).strong());
+            let title = if keep {
+                "Update MPFree on this stick?"
             } else {
-                ui.label(RichText::new("Erase this stick?").size(20.0).strong());
-            }
+                "Erase this stick?"
+            };
+            ui.label(RichText::new(title).size(20.0).bold());
             ui.add_space(6.0);
-            ui.label(RichText::new(&name).strong().color(look::ACCENT));
+            ui.label(RichText::new(&name).bold().color(look::ACCENT));
             for line in &details {
                 ui.label(RichText::new(line).color(look::DIM));
             }
-            if !keep {
-                ui.label(RichText::new("Check it is the stick you mean: take out any other USB drive if you're not sure.").color(look::DIM));
-            }
             ui.add_space(6.0);
             if keep {
-                ui.label("MPFree on the stick is replaced by this version.");
-                ui.label(RichText::new("Kept: the backup of your MPC, your settings and files, and the Akai kits and samples.").color(look::DIM));
+                ui.label("Your projects, settings and backup stay.");
                 if self.prefs.new_backup {
-                    ui.label(RichText::new("The next start backs up your MPC again.").color(look::DIM));
+                    ui.label(RichText::new("The next start makes a new backup of your MPC.").color(look::DIM));
                 }
                 if self.prefs.akai_again {
-                    ui.label(RichText::new("The next start brings in Akai's kits and samples, if they were left out.").color(look::DIM));
+                    ui.label(RichText::new("The next start copies in Akai's kits, if they were left out.").color(look::DIM));
                 }
-            } else if has_mpfree {
-                ui.label("Everything on it is erased and replaced by MPFree, including the backup of your MPC and your MPFree settings and files.");
             } else {
-                ui.label("Everything on it is erased and replaced by MPFree.");
-                if !self.prefs.fresh_data {
-                    ui.label(RichText::new("If it is already an MPFree stick, its MPFree settings, files and backups are kept.").color(look::DIM));
+                ui.label(if has_mpfree {
+                    "Everything on it is deleted, the backup of your MPC too."
+                } else {
+                    "Everything on it is deleted."
+                });
+                if !has_mpfree && !self.prefs.fresh_data {
+                    ui.label(RichText::new("(If it turns out to be an MPFree stick, your MPFree projects and backup on it are kept.)").color(look::DIM));
                 }
+                ui.label(RichText::new("Not sure it's the right stick? Unplug the others.").color(look::DIM));
             }
             if self.prefs.route != Route::SoftReboot {
-                ui.label(RichText::new(format!("Developer option: the MPC starts it with {}.", self.prefs.route.flags().join(" "))).color(look::WARN));
+                ui.label(RichText::new(format!("Advanced: the MPC starts it with {} (untested).", self.prefs.route.flags().join(" "))).color(look::WARN));
             }
             ui.add_space(8.0);
             if !keep {
@@ -1612,13 +1745,39 @@ mod look {
 
 /// The window's look: MPFree's colours, larger type, more room between things.
 fn style(ctx: &egui::Context) {
-    use egui::{FontId, Stroke, TextStyle};
+    use egui::{FontFamily, FontId, Stroke, TextStyle};
+    let mut fonts = egui::FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("inter".into(), Arc::new(egui::FontData::from_static(INTER)));
+    fonts.font_data.insert(
+        "inter-semibold".into(),
+        Arc::new(egui::FontData::from_static(INTER_SEMIBOLD)),
+    );
+    // egui's own fonts stay behind Inter, for any sign Inter lacks.
+    let mut normal = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut bold = normal.clone();
+    normal.insert(0, "inter".into());
+    bold.insert(0, "inter-semibold".into());
+    fonts.families.insert(FontFamily::Proportional, normal);
+    fonts.families.insert(FontFamily::Name("bold".into()), bold);
+    ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|s| {
         s.text_styles = [
-            (TextStyle::Heading, FontId::proportional(24.0)),
-            (TextStyle::Body, FontId::proportional(15.0)),
-            (TextStyle::Button, FontId::proportional(15.0)),
+            (
+                TextStyle::Heading,
+                FontId::new(24.0, FontFamily::Name("bold".into())),
+            ),
+            (TextStyle::Body, FontId::proportional(14.5)),
+            (
+                TextStyle::Button,
+                FontId::new(14.5, FontFamily::Name("bold".into())),
+            ),
             (TextStyle::Small, FontId::proportional(12.5)),
             (TextStyle::Monospace, FontId::monospace(12.5)),
         ]
@@ -1626,8 +1785,12 @@ fn style(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(10.0, 7.0);
         s.spacing.button_padding = egui::vec2(14.0, 6.0);
         s.spacing.interact_size.y = 28.0;
+        s.spacing.indent = 26.0;
+        s.spacing.icon_width = 18.0;
+        s.spacing.icon_width_inner = 10.0;
         let v = &mut s.visuals;
         v.dark_mode = true;
+        v.indent_has_left_vline = false;
         v.panel_fill = look::BG;
         v.window_fill = look::SURFACE;
         v.window_stroke = Stroke::new(1.0, look::OUTLINE);
@@ -1714,35 +1877,111 @@ fn step_head(ui: &mut egui::Ui, n: usize, title: &str, done: bool) {
         if done {
             sign(ui, Tone::Good, 28.0);
         } else {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-            ui.painter().circle_filled(r.center(), 14.0, look::ACCENT);
-            ui.painter().text(
-                r.center(),
-                egui::Align2::CENTER_CENTER,
-                n.to_string(),
-                egui::FontId::proportional(15.0),
-                look::BG,
-            );
+            badge(ui, n, 28.0, look::ACCENT, look::BG);
         }
-        ui.label(RichText::new(title).size(18.0).strong());
+        ui.label(RichText::new(title).size(18.0).bold());
     });
     ui.add_space(2.0);
+}
+
+/// A number in a circle of `size` points, in `fill`.
+fn badge(ui: &mut egui::Ui, n: usize, size: f32, fill: egui::Color32, ink: egui::Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), size / 2.0, fill);
+    ui.painter().text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        n.to_string(),
+        egui::FontId::new(
+            (size * 0.55).max(13.0),
+            egui::FontFamily::Name("bold".into()),
+        ),
+        ink,
+    );
 }
 
 /// A numbered line in a list of steps.
 fn numbered(ui: &mut egui::Ui, n: usize, text: &str) {
     ui.horizontal_top(|ui| {
-        let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::hover());
-        ui.painter().text(
-            r.left_center() + egui::vec2(2.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            format!("{n}."),
-            egui::FontId::proportional(15.0),
-            look::ACCENT,
-        );
+        badge(ui, n, 24.0, look::RAISED, look::ACCENT);
+        ui.add_space(2.0);
         ui.add(egui::Label::new(text).wrap());
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
+}
+
+/// A stick in the list: a panel to click, outlined while it is the one picked.
+fn stick_tile(
+    ui: &mut egui::Ui,
+    picked: bool,
+    enabled: bool,
+    name: &str,
+    details: &str,
+) -> egui::Response {
+    let (fill, edge) = if picked {
+        (look::ACCENT.gamma_multiply(0.12), look::ACCENT)
+    } else {
+        (look::FIELD, look::OUTLINE)
+    };
+    let inner = egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(if picked { 1.5 } else { 1.0 }, edge))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                // The radio's ring, drawn: filled while picked.
+                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                let ring = if enabled { look::DIM } else { look::FAINT };
+                ui.painter().circle_stroke(
+                    r.center(),
+                    8.0,
+                    egui::Stroke::new(1.5, if picked { look::ACCENT } else { ring }),
+                );
+                if picked {
+                    ui.painter().circle_filled(r.center(), 4.5, look::ACCENT);
+                }
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let ink = if enabled { look::TEXT } else { look::FAINT };
+                    ui.label(RichText::new(name).bold().color(ink));
+                    ui.label(RichText::new(details).small().color(if enabled {
+                        look::DIM
+                    } else {
+                        look::FAINT
+                    }));
+                });
+            });
+        });
+    let r = inner.response.interact(if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    });
+    if enabled && r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+/// A message in a tinted panel of its tone, for what must not be missed.
+fn banner(ui: &mut egui::Ui, tone: Tone, text: &str) {
+    let colour = match tone {
+        Tone::Good => look::GOOD,
+        Tone::Warn => look::WARN,
+        Tone::Bad => look::BAD,
+    };
+    egui::Frame::new()
+        .fill(colour.gamma_multiply(0.10))
+        .stroke(egui::Stroke::new(1.0, colour.gamma_multiply(0.55)))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            status(ui, tone, text);
+        });
 }
 
 /// A result or a problem, in its colour, with its sign in front.
@@ -1770,9 +2009,9 @@ fn primary(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     };
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(text).strong().size(16.0).color(ink))
+        egui::Button::new(RichText::new(text).bold().size(16.0).color(ink))
             .fill(fill)
-            .min_size(egui::vec2(200.0, 38.0)),
+            .min_size(egui::vec2(210.0, 42.0)),
     )
 }
 
@@ -1783,7 +2022,7 @@ fn tab(ui: &mut egui::Ui, enabled: bool, selected: bool, text: &str) -> bool {
     } else {
         (egui::Color32::TRANSPARENT, look::DIM)
     };
-    let b = egui::Button::new(RichText::new(text).color(ink).strong())
+    let b = egui::Button::new(RichText::new(text).color(ink).bold())
         .fill(fill)
         .stroke(egui::Stroke::new(
             1.0,
@@ -1799,7 +2038,7 @@ fn tab(ui: &mut egui::Ui, enabled: bool, selected: bool, text: &str) -> bool {
 
 /// A checkbox with a line under it saying what it does.
 fn option(ui: &mut egui::Ui, on: &mut bool, name: &str, what: &str) {
-    ui.checkbox(on, RichText::new(name).strong());
+    ui.checkbox(on, RichText::new(name).bold());
     ui.indent(name, |ui| {
         ui.label(RichText::new(what).color(look::DIM));
     });
@@ -1856,29 +2095,31 @@ impl eframe::App for Creator {
                     .inner_margin(egui::Margin::symmetric(0, 16)),
             )
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    // One column, at most 600 points wide, in the middle of the window
-                    // (clear of the scroll bar).
-                    let w = (ui.available_width() - 64.0).clamp(300.0, 600.0);
-                    let side = ((ui.available_width() - w) / 2.0).max(0.0);
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(side);
-                        ui.vertical(|ui| {
-                            ui.set_width(w);
-                            self.header(ui);
-                            match self.page {
-                                Page::Make => self.make_page(ui),
-                                Page::Done => self.done_page(ui),
-                                Page::Backup => self.backup_page(ui),
-                                Page::Remove => self.remove_page(ui),
-                            }
-                            ui.add_space(16.0);
-                            ui.label(RichText::new(CREATOR).small().color(look::FAINT));
+                // Fills the window, so the scroll bar sits at its right edge.
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false; 2])
+                    .show(ui, |ui| {
+                        // One column, at most 600 points wide, in the middle of the window
+                        // (clear of the scroll bar).
+                        let w = (ui.available_width() - 64.0).clamp(300.0, 600.0);
+                        let side = ((ui.available_width() - w) / 2.0).max(0.0);
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(side);
+                            ui.vertical(|ui| {
+                                ui.set_width(w);
+                                self.header(ui);
+                                match self.page {
+                                    Page::Make => self.make_page(ui),
+                                    Page::Done => self.done_page(ui),
+                                    Page::Backup => self.backup_page(ui),
+                                    Page::Remove => self.remove_page(ui),
+                                }
+                                ui.add_space(16.0);
+                                ui.label(RichText::new(CREATOR).small().color(look::FAINT));
+                            });
                         });
                     });
-                });
             });
-        self.prefs_window(&ctx);
         self.confirm_window(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }

@@ -345,7 +345,7 @@ fn makes_and_looks_after_a_stick() {
         "{}",
         text(&o)
     );
-    // --keep-data (the window's "Keep my backup, settings and files"): a stick
+    // --keep-data (the window's "Update and keep my stuff"): a stick
     // whose partition 4 never started holds nothing, so it is written. (The
     // MPC's programs again first: the last check spoilt them.)
     programs_dir(&t.0);
