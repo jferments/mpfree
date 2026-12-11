@@ -24,7 +24,9 @@ function fakeGitHub(releases = []) {
       async updateRelease(p) {
         state.calls.push(['update', p.release_id]);
         const r = state.releases.find(x => x.id === p.release_id);
-        Object.assign(r, { body: p.body, target_commitish: p.target_commitish });
+        // As GitHub does: a draft updated without tag_name loses its tag.
+        const tag_name = p.tag_name ?? (r.draft ? 'untagged-0123456789abcdef' : r.tag_name);
+        Object.assign(r, { body: p.body, target_commitish: p.target_commitish, tag_name, name: p.name ?? r.name });
         return { data: r };
       },
       async deleteReleaseAsset(p) {
@@ -93,8 +95,22 @@ test('an existing draft is reused; a published release is refused', async () => 
                                       { id: 8, tag_name: 'creator-v0.9.0', draft: false }]);
   const release = await assets.draft(ctx, 'creator-v1.0.0', 'n', 'b');
   assert.strictEqual(release.id, 7);
+  assert.strictEqual(release.tag_name, 'creator-v1.0.0', 'the update keeps the tag');
   assert.deepStrictEqual(state.calls, [['update', 7]]);
+  // A second run (the release job, then a run again) still finds it by its tag.
+  assert.strictEqual((await assets.draft(ctx, 'creator-v1.0.0', 'n', 'b2')).id, 7);
   await assert.rejects(assets.draft(ctx, 'creator-v0.9.0', 'n', 'b'), /already published/);
+});
+
+test('a draft GitHub untagged is taken back by its name, and tagged again', async () => {
+  const { ctx, state } = fakeGitHub([
+    { id: 9, tag_name: 'untagged-af658cfb3d1858cd5786', draft: true, name: 'MPFree 0.2.0 (beta)' },
+    { id: 10, tag_name: 'untagged-0000', draft: true, name: 'something else' }]);
+  const release = await assets.draft(ctx, 'v0.2.0', 'MPFree 0.2.0 (beta)', 'b');
+  assert.strictEqual(release.id, 9);
+  assert.strictEqual(release.tag_name, 'v0.2.0');
+  assert.deepStrictEqual(state.calls, [['update', 9]]);
+  assert.strictEqual(state.releases.length, 2, 'no second draft');
 });
 
 test('a short download is refused', async () => {

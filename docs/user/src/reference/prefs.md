@@ -191,14 +191,14 @@ How the MPC is doing, the first start's backup and kits, checks for the buttons 
 
 ### Backup and Akai kits
 
-The first start backs up your MPC and brings in Akai's drum kits and samples, unless you left them out in the USB creator ([Installing MPFree](../getting-started/installing.md#leaving-out-the-backup-or-akais-kits)). The System tab's **Backup and Akai kits** card shows where each stands and lets you ask for it later.
+The first start backs up your MPC and brings in Akai's drum kits and samples, unless you left them out in MPFree Installer ([Installing MPFree](../getting-started/installing.md#leaving-out-the-backup-or-akais-kits)). The System tab's **Backup and Akai kits** card shows where each stands and lets you ask for it later.
 
 | Setting | What it shows, and what its button does |
 |---|---|
 | **Backup of your MPC** | **Made** and the day, **Not made yet**, or **Left out**. **At next start** (or the wheel's push, or **+**) backs up your MPC at the next start (it then says **At the next start**, or **New one at the next start** when there is one already; it is kept). **Take it back**, or **–**, takes the ask back. A backup takes 10 to 20 minutes and about 8 GB on the stick. |
 | **Akai's kits and samples** | **In BROWSE** once they are in, otherwise **Not in yet** or **Left out**. **Bring them in** (or the wheel's push, or **+**) brings them in at the next start (about 10 minutes); **Take it back**, or **–**, takes the ask back. Without a backup on the stick, they are read straight from the MPC, which is only read, never changed. |
 
-Nothing runs while you play: a line says what happens at the next start, with the stick in. To start it now, press the power button and choose **Restart**. On a stick the USB creator didn't make, both say **Not on this stick**, and their buttons are faded.
+Nothing runs while you play: a line says what happens at the next start, with the stick in. To start it now, press the power button and choose **Restart**. On a stick MPFree Installer didn't make, both say **Not on this stick**, and their buttons are faded.
 
 > [!NOTE]
 > Reading Akai's kits straight from the MPC, without a backup, is new and hasn't been checked on an MPC yet.

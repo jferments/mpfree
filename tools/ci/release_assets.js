@@ -21,15 +21,21 @@ async function list({ github, context }, releaseId) {
 }
 
 // The draft for this tag: an existing draft is reused, a published one is refused.
+// An update names the tag again: GitHub turns a draft updated without tag_name
+// into an untagged one ("untagged-…", the first Linux test draft, 5 Dec 2026),
+// which the next run would not find by its tag. A draft of the same name with
+// no tag is taken back for that reason.
 async function draft({ github, context, core }, tag, name, body) {
   const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
-  const existing = releases.find(r => r.tag_name === tag);
-  if (existing && !existing.draft) {
+  const published = releases.find(r => r.tag_name === tag && !r.draft);
+  if (published) {
     throw new Error(`${tag} is already published; raise the version in rust/mpfree-creator/Cargo.toml`);
   }
+  const existing = releases.find(r => r.draft && r.tag_name === tag)
+    || releases.find(r => r.draft && r.name === name && String(r.tag_name).startsWith('untagged-'));
   const release = existing
-    ? (await github.rest.repos.updateRelease({ ...context.repo, release_id: existing.id, body,
-        target_commitish: context.sha })).data
+    ? (await github.rest.repos.updateRelease({ ...context.repo, release_id: existing.id, tag_name: tag,
+        name, body, target_commitish: context.sha })).data
     : (await github.rest.repos.createRelease({ ...context.repo, tag_name: tag, target_commitish: context.sha,
         name, body, draft: true, prerelease: true })).data;
   core.info(`draft release ${tag}: id ${release.id}`);

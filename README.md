@@ -10,13 +10,24 @@ It is made for beatmakers and live performers alike, and it is free to use, chan
 
 ## Where it stands
 
-MPFree is early test software, and there is no public release yet. It runs from a USB stick that you make on your computer with the MPFree USB creator: the MPC starts MPFree from the stick, and the MPC's own system and software are left exactly as they were. [Make an MPFree USB stick](#make-an-mpfree-usb-stick), below, walks you through it.
+MPFree is early test software. It runs from a USB stick that you make on your computer with **MPFree Installer**: the MPC starts MPFree from the stick, and the MPC's own system and software are left exactly as they were. [Make an MPFree USB stick](#make-an-mpfree-usb-stick), below, walks you through it.
+
+**Download:** MPFree Installer for Windows, macOS and Linux comes on the [releases page](https://github.com/jferments/mpfree/releases/latest). The first release, 0.2.0, is a beta, and is being tried on an MPC before it is published; until it is, the page is empty, and you can build the installer yourself (below).
 
 Most of what is described below is built and checked on a computer by MPFree's own automated tests. Trying it on the MPC itself is under way, one feature at a time.
 
 ## Make an MPFree USB stick
 
-Until there is a release to download, you make the stick from this repository on a Linux computer. One command builds the MPFree USB creator with the latest MPFree inside it, and the creator writes the stick. It takes about 20 minutes the first time, most of it waiting.
+Once a release is published, download MPFree Installer for your computer from the [releases page](https://github.com/jferments/mpfree/releases/latest) and follow [Installing MPFree](docs/user/src/getting-started/installing.md):
+
+| Your computer | The file |
+|---|---|
+| Windows 10 or 11 (64-bit) | `MPFree-Installer-X.Y.Z-windows-x64.exe` |
+| Mac with macOS 11 or newer (Apple silicon or Intel) | `MPFree-Installer-X.Y.Z-macos.dmg` |
+| Ubuntu 22.04 or newer, Debian 12, Linux Mint 21 or newer | `mpfree-installer_X.Y.Z_amd64.deb` |
+| Any other 64-bit Linux | `MPFree-Installer-X.Y.Z-x86_64.AppImage` |
+
+Until then, or to try the newest code, you make the stick from this repository on a Linux computer. One command builds the installer (its developer name is the USB creator) with the latest MPFree inside it, and the installer writes the stick. It takes about 20 minutes the first time, most of it waiting.
 
 > [!WARNING]
 > MPFree has only been tested on the **MPC One (Gen 1)**, the original MPC One. Everything on the USB stick is erased. The MPC's own system and software are not changed: switch it on without the stick and the factory software starts as before.
@@ -24,9 +35,9 @@ Until there is a release to download, you make the stick from this repository on
 ### What you need
 
 - An **MPC One (Gen 1)** updated to **MPC 3.10.1**, with Akai's own instructions.
-- Akai's **USB update file for MPC 3.10.1**: a single `.img` file from Akai's download page. When the page asks how you want to update, choose **USB**, not PC or Mac. MPFree never comes with any of Akai's files: the creator uses your copy.
+- Akai's **USB update file for MPC 3.10.1**: a single `.img` file from Akai's download page. When the page asks how you want to update, choose **USB**, not PC or Mac. MPFree never comes with any of Akai's files: the installer uses your copy.
 - A **USB stick of 16 GB or more**. 32 GB is better: MPFree keeps your work and a backup of your MPC (about 8 GB) on it.
-- A **Linux computer** (a 64-bit PC) with an internet connection. The creator itself also runs on Windows and macOS, but building it needs Linux.
+- A **Linux computer** (a 64-bit PC) with an internet connection. The installer itself also runs on Windows and macOS, but building it this way needs Linux.
 
 ### 1. Install the tools (once)
 
@@ -46,7 +57,7 @@ git clone https://github.com/jferments/mpfree.git
 cd mpfree
 ```
 
-### 3. Build the USB creator
+### 3. Build the installer
 
 ```sh
 tools/build-usb-creator.sh
@@ -56,17 +67,17 @@ The first build takes about 10 minutes. It ends with `DONE: the USB creator is r
 
 ### 4. Make the stick
 
-Put the USB stick into the computer, then open the creator:
+Put the USB stick into the computer, then open the installer:
 
 ```sh
 rust/target/usb-creator/mpfree-creator
 ```
 
-1. **Akai's update file:** the creator looks in your Downloads, Desktop and Documents folders and shows the file it found, with a green tick and **MPC 3.10.1 (MPC One, Gen 1)**. If your file is somewhere else, drag it onto the window, or type the full path of the file or its folder and press Enter.
-2. **Your USB stick:** choose your stick. The creator lists only USB sticks, never your computer's own disks.
-3. **Make the stick:** leave the two boxes under **On the first start** ticked. Click **Make the stick**, tick **Yes, erase this stick**, click **Erase and make the stick**, and give your password.
+1. **Get Akai's update file:** the installer looks in your Downloads, Desktop and Documents folders and says **Found Akai's 3.10.1 update** with a green tick. **Get it from Akai** opens Akai's download page, and a download shows up by itself once it lands in Downloads. If your file is somewhere else, open **Use a different file** and drag it onto the window, or type the full path of the file or its folder and press Enter.
+2. **Pick your USB stick:** click your stick. The installer lists only USB sticks, never your computer's own disks, with the drives on each and where it is plugged in.
+3. **Make the stick:** leave the two boxes under **When the MPC first starts MPFree** ticked. Click **Make the stick**, tick **Yes, erase this stick**, click **Erase and make the stick**, and give your password. Leave **Advanced**, at the bottom, closed: its settings are for MPFree's developers, dangerous and untested.
 
-After a few minutes the creator says **The stick is ready**. Eject the stick and take it out.
+After a few minutes the installer says **The stick is ready**. Eject the stick and take it out.
 
 ### 5. Start MPFree on the MPC
 
@@ -87,7 +98,7 @@ tools/build-usb-creator.sh
 rust/target/usb-creator/mpfree-creator
 ```
 
-In the creator, choose the same stick. It sees MPFree on it, and step 3 becomes **Update MPFree on this stick**. Leave **Keep my backup, settings and files** chosen, click **Update MPFree**, and give your password. Your settings, work and backup stay on the stick, so there is no long first start, and you don't need developer mode again.
+In the installer, choose the same stick. It sees MPFree on it, and step 3 becomes **Update MPFree**. Leave **Update and keep my stuff** chosen, click **Update MPFree**, and give your password. Your settings, work and backup stay on the stick, so there is no long first start, and you don't need developer mode again.
 
 ## What you can do with it
 
@@ -142,7 +153,7 @@ MPFree is written mainly in Rust. On a Linux computer with stable Rust installed
 cargo test --manifest-path rust/Cargo.toml --workspace --locked
 ~~~
 
-`tools/build-usb-creator.sh` builds the USB creator ([Make an MPFree USB stick](#make-an-mpfree-usb-stick) above; [Building the USB creator](docs/dev/guides/build-usb-creator.md) has what it does and how it differs from a release). [Testing and CI](docs/dev/guides/testing-and-ci.md) covers the rest of the tests, and [mpfree on the test build](docs/dev/guides/mpfree-app.md) covers running it on an MPC One.
+`tools/build-usb-creator.sh` builds MPFree Installer, the USB creator ([Make an MPFree USB stick](#make-an-mpfree-usb-stick) above; [Building the USB creator](docs/dev/guides/build-usb-creator.md) has what it does and how it differs from a release, which `.github/workflows/release-creator.yml` makes). [Testing and CI](docs/dev/guides/testing-and-ci.md) covers the rest of the tests, and [mpfree on the test build](docs/dev/guides/mpfree-app.md) covers running it on an MPC One.
 
 ## License
 

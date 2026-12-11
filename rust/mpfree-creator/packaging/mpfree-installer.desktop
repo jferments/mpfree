@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MPFree Installer
+GenericName=MPFree USB stick maker
+Comment=Puts MPFree on a USB stick for the MPC One
+Exec=mpfree-installer
+Icon=mpfree-installer
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=MPC;Akai;MPFree;USB;
+StartupWMClass=mpfree-installer

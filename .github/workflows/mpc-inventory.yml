@@ -664,16 +664,20 @@ jobs:
           cargo "+$MPFREE_CLIPPY_TOOLCHAIN" clippy --manifest-path rust/Cargo.toml \
             --workspace --all-targets --locked -- -D warnings \
             -A clippy::needless_range_loop -A clippy::should_implement_trait
-      - name: The USB creator on Linux, Windows and macOS (clippy; no hosted runners, so a compile check)
-        # The creator's window is its own workspace (rust/mpfree-creator). Its disk
+      - name: The installer (USB creator) on Linux, Windows and macOS (clippy, a compile check)
+        # The installer's window is its own workspace (rust/mpfree-creator). Its disk
         # code differs per system, so mpfree-stick and the window are also checked
         # for Windows and macOS; checking needs only each target's standard library.
+        # mpfree-stick also with its disk-image-tests feature, which the
+        # installer-disks workflow runs on GitHub's Linux, Windows and macOS runners.
         run: |
           flock "${RUSTUP_HOME:-$HOME/.rustup}/mpfree-ci.lock" rustup target add --toolchain "$MPFREE_CLIPPY_TOOLCHAIN" x86_64-pc-windows-gnu x86_64-apple-darwin
           for target in x86_64-unknown-linux-gnu x86_64-pc-windows-gnu x86_64-apple-darwin; do
-            cargo "+$MPFREE_CLIPPY_TOOLCHAIN" clippy --manifest-path rust/Cargo.toml -p mpfree-stick \
-              --all-targets --locked --target "$target" -- -D warnings \
-              -A clippy::needless_range_loop -A clippy::should_implement_trait
+            for features in "" "--features disk-image-tests"; do
+              cargo "+$MPFREE_CLIPPY_TOOLCHAIN" clippy --manifest-path rust/Cargo.toml -p mpfree-stick $features \
+                --all-targets --locked --target "$target" -- -D warnings \
+                -A clippy::needless_range_loop -A clippy::should_implement_trait
+            done
             cargo "+$MPFREE_CLIPPY_TOOLCHAIN" clippy --manifest-path rust/mpfree-creator/Cargo.toml \
               --all-targets --locked --target "$target" -- -D warnings \
               -A clippy::needless_range_loop -A clippy::should_implement_trait

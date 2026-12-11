@@ -22,6 +22,7 @@
 "loop strip" = "the loop row (Play's, since the looper redesign's step 5, 2026-11-18)"
 "Key HP" = "SC low cut (renamed 2026-11-18)"
 "Key LP" = "SC high cut (renamed 2026-11-18)"
+"USB creator" = "MPFree Installer (renamed 2026-11-30)"
 
 [names]
 tabs = ["Play", "Sequencer", "Looper", "Sample", "Synth", "Arrange", "Pads", "Mix", "Dev"]
