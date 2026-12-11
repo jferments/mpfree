@@ -178,4 +178,35 @@ The installer can give the stick a way for developers to log in to the MPC over 
 
 Only key logins work: there is no password, and only for root, on port 2222.
 
-The script in step 3 switches Akai's developer mode (and its SSH on port 22) off as it finishes. To keep it on, put an empty file named `keep-developer-mode` on the stick's **MPFREE** drive before you tap **Yes**. A stick made with developer tools keeps it on by itself. Each stick has its own host key, made when the stick is made. To turn it off, untick **Developer SSH** and make the stick again; the stick then has no SSH server at all.
+Each stick has its own host key, made when the stick is made. To turn it off, untick **Developer SSH** and make the stick again; the stick then has no SSH server at all.
+
+### Keeping Akai's developer mode on
+
+The script in step 3 switches Akai's developer mode (and its SSH on port 22) off as it finishes. To keep it on, put an empty file named `keep-developer-mode` on the stick's **MPFREE** drive before you tap **Yes**. A stick made with developer tools keeps it on by itself.
+
+**Warning: as Akai ships it, developer mode's SSH on port 22 lets anyone on the same network log in to the MPC as root, with no key and no password.** This is Akai's SSH, not the stick's: it is open whenever the MPC runs the factory software with developer mode on, and `keep-developer-mode` leaves it on. While it is on:
+
+- Keep the MPC off Wi-Fi and off any network you share: connect it by an Ethernet cable straight to your computer.
+- When you're done, switch developer mode off: hold **SHIFT**, press **MENU**, choose **Developer** and switch it off. The MPC restarts, and Akai's SSH settings go, with any key you added.
+- Or lock it to your key, the way Akai's own login message gives. This changes two files in `/data/ssh` on the MPC (its data partition, never the system), with the MPC on the cable and developer mode on, and `ADDRESS` the MPC's address:
+
+  1. Add your public key (here the one the installer made). On Linux, macOS or Windows (PowerShell):
+
+     ```
+     cat ~/.ssh/mpfree_ed25519.pub | ssh root@ADDRESS 'cat >> /data/ssh/authorized_keys'
+     ```
+
+  2. Empty the file that lets anyone in, and have the SSH server read its settings again:
+
+     ```
+     ssh root@ADDRESS ': > /data/ssh/sshd_config.d/allow-access.conf && systemctl reload sshd.service'
+     ```
+
+  3. Check it. A login with no key must now be refused, and a login with your key must get in:
+
+     ```
+     ssh -o PubkeyAuthentication=no -o IdentityAgent=none root@ADDRESS true
+     ssh -i ~/.ssh/mpfree_ed25519 root@ADDRESS true
+     ```
+
+  Undo, and the way back if your key doesn't get in after step 2: switch developer mode off, then on again. Akai then puts its open settings back, and you can start again from step 1.
