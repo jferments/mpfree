@@ -273,9 +273,151 @@ struct Inputs {
     choices: stick::Choices,
 }
 
-/// The developer routes, as offline-kexec-stick.py takes them, and the
-/// running tree's path with --chain.
-fn route(a: &mut Args) -> io::Result<(stick::Route, Option<PathBuf>)> {
+/// What `write` and `build` ask for, read from their words alone: nothing is
+/// opened, read or written. The window's tests hand every command line it
+/// makes to [`parse_write`], the same parser `write` runs, so the window and
+/// the command line can't drift apart unnoticed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The update file, or a folder to find the supported update in.
+    pub update: PathBuf,
+    /// `--programs`
+    pub programs: Option<PathBuf>,
+    /// `--kits`
+    pub kits: Option<PathBuf>,
+    /// `--ssh-key`: developer SSH.
+    pub ssh_key: Option<PathBuf>,
+    /// `--dev-tools`
+    pub dev_tools: Option<PathBuf>,
+    /// `--any-update`
+    pub any_update: bool,
+    /// How the MPC's hook starts the stick.
+    pub route: AskedRoute,
+    /// `--new-backup`
+    pub new_backup: bool,
+    /// `--no-backup`
+    pub no_backup: bool,
+    /// `--no-akai-kits`
+    pub no_akai_kits: bool,
+    /// `--akai-kits`
+    pub akai_kits: bool,
+    /// `--work`
+    pub work: Option<PathBuf>,
+    /// `--record`
+    pub record: Option<PathBuf>,
+}
+
+/// The route asked for, as offline-kexec-stick.py takes them: a
+/// [`stick::Route`] once `--live-dtb`'s file is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AskedRoute {
+    /// No route option: the soft-reboot.
+    #[default]
+    SoftReboot,
+    /// `--kexec-file`, with or without `--loadpin-off`.
+    KexecFile { loadpin_off: bool },
+    /// `--kexec-file --loadpin-off --chain --live-dtb FILE`.
+    Chain { live_dtb: PathBuf },
+}
+
+/// What `write` does with partition 4 (the musician's settings, files and
+/// backups).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Data {
+    /// No option: kept if the stick already has MPFree's data on it, else new.
+    #[default]
+    KeptIfMpfree,
+    /// `--fresh-data`: new, whatever the stick holds.
+    Fresh,
+    /// `--keep-data`: kept, or nothing is written.
+    Keep,
+}
+
+/// What a `write` command line asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WriteAsked {
+    /// `--device` (and `--yes-erase`): the disk, or `mpfree` for the one
+    /// MPFree stick that is in.
+    pub device: String,
+    pub data: Data,
+    pub asked: Asked,
+}
+
+/// Reads a `write` command line, the words after `write`, exactly as
+/// `mpfree-stick write` does, without opening anything: a wrong or unknown
+/// word is the same error `write` stops with.
+pub fn parse_write(words: &[String]) -> io::Result<WriteAsked> {
+    write_asked(&mut Args {
+        words: words.to_vec(),
+    })
+}
+
+fn write_asked(a: &mut Args) -> io::Result<WriteAsked> {
+    let device = a.need("--device")?;
+    let yes = a.need("--yes-erase")?;
+    if yes != device {
+        return Err(usage("--yes-erase must name the same disk as --device"));
+    }
+    let data = match (a.flag("--fresh-data"), a.flag("--keep-data")) {
+        (true, true) => return Err(usage("--fresh-data and --keep-data: choose one")),
+        (true, false) => Data::Fresh,
+        (false, true) => Data::Keep,
+        (false, false) => Data::KeptIfMpfree,
+    };
+    let asked = parse_asked(a)?;
+    a.done()?;
+    Ok(WriteAsked {
+        device,
+        data,
+        asked,
+    })
+}
+
+/// The options `write` and `build` share, then the update file (the word
+/// left over once every option and its value are taken).
+fn parse_asked(a: &mut Args) -> io::Result<Asked> {
+    let programs = a.value("--programs")?.map(PathBuf::from);
+    let kits = a.value("--kits")?.map(PathBuf::from);
+    let ssh_key = a.value("--ssh-key")?.map(PathBuf::from);
+    let dev_tools = a.value("--dev-tools")?.map(PathBuf::from);
+    let any_update = a.flag("--any-update");
+    let route = parse_route(a)?;
+    let new_backup = a.flag("--new-backup");
+    let no_backup = a.flag("--no-backup");
+    let no_akai_kits = a.flag("--no-akai-kits");
+    let akai_kits = a.flag("--akai-kits");
+    if new_backup && no_backup {
+        return Err(usage(
+            "--new-backup and --no-backup ask for opposite things",
+        ));
+    }
+    if akai_kits && no_akai_kits {
+        return Err(usage(
+            "--akai-kits and --no-akai-kits ask for opposite things",
+        ));
+    }
+    let work = a.value("--work")?.map(PathBuf::from);
+    let record = a.value("--record")?.map(PathBuf::from);
+    let update = PathBuf::from(a.positional("the update file")?);
+    Ok(Asked {
+        update,
+        programs,
+        kits,
+        ssh_key,
+        dev_tools,
+        any_update,
+        route,
+        new_backup,
+        no_backup,
+        no_akai_kits,
+        akai_kits,
+        work,
+        record,
+    })
+}
+
+/// The developer routes, as offline-kexec-stick.py takes them.
+fn parse_route(a: &mut Args) -> io::Result<AskedRoute> {
     let kexec_file = a.flag("--kexec-file");
     let loadpin_off = a.flag("--loadpin-off");
     let chain = a.flag("--chain");
@@ -294,12 +436,9 @@ fn route(a: &mut Args) -> io::Result<(stick::Route, Option<PathBuf>)> {
         ));
     }
     Ok(match (kexec_file, live) {
-        (false, _) => (stick::Route::SoftReboot, None),
-        (true, None) => (stick::Route::KexecFile { loadpin_off }, None),
-        (true, Some(path)) => {
-            let live_dtb = read_small(&path, crate::dtb::MAX_SIZE)?;
-            (stick::Route::Chain { live_dtb }, Some(path))
-        }
+        (false, _) => AskedRoute::SoftReboot,
+        (true, None) => AskedRoute::KexecFile { loadpin_off },
+        (true, Some(live_dtb)) => AskedRoute::Chain { live_dtb },
     })
 }
 
@@ -361,8 +500,8 @@ fn default_kits(programs: &Path, out: &mut Out) -> io::Result<Vec<u8>> {
 }
 
 /// The update file: the path given, or the update to use in a folder.
-fn update_path(given: &str, any_update: bool, out: &mut Out) -> io::Result<PathBuf> {
-    let p = PathBuf::from(given);
+fn update_path(given: &Path, any_update: bool, out: &mut Out) -> io::Result<PathBuf> {
+    let p = given.to_path_buf();
     if !p.is_dir() {
         return Ok(p);
     }
@@ -375,54 +514,45 @@ fn update_path(given: &str, any_update: bool, out: &mut Out) -> io::Result<PathB
     Ok(found)
 }
 
-fn inputs(a: &mut Args, out: &mut Out) -> io::Result<Inputs> {
-    let given = a.positional("the update file")?;
-    let programs_dir = match a.value("--programs")? {
-        Some(p) => PathBuf::from(p),
+fn inputs(asked: &Asked, out: &mut Out) -> io::Result<Inputs> {
+    let named = |p: &Path, e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", p.display()));
+    let programs_dir = match &asked.programs {
+        Some(p) => p.clone(),
         None => default_programs().ok_or_else(|| {
             usage("MPFree's programs for the MPC were not found next to this program; give --programs FOLDER")
         })?,
     };
-    let kits = match a.value("--kits")? {
-        Some(p) => std::fs::read(&p).map_err(|e| io::Error::new(e.kind(), format!("{p}: {e}")))?,
+    let kits = match &asked.kits {
+        Some(p) => std::fs::read(p).map_err(|e| named(p, e))?,
         None => default_kits(&programs_dir, out)?,
     };
-    let ssh_key = a.value("--ssh-key")?;
-    let dev_dir = a.value("--dev-tools")?;
-    let any_update = a.flag("--any-update");
-    let (route, live_path) = route(a)?;
+    let route = match &asked.route {
+        AskedRoute::SoftReboot => stick::Route::SoftReboot,
+        AskedRoute::KexecFile { loadpin_off } => stick::Route::KexecFile {
+            loadpin_off: *loadpin_off,
+        },
+        AskedRoute::Chain { live_dtb } => stick::Route::Chain {
+            live_dtb: read_small(live_dtb, crate::dtb::MAX_SIZE)?,
+        },
+    };
     let choices = stick::Choices {
-        new_backup: a.flag("--new-backup"),
-        no_backup: a.flag("--no-backup"),
-        no_akai_kits: a.flag("--no-akai-kits"),
-        akai_kits: a.flag("--akai-kits"),
+        new_backup: asked.new_backup,
+        no_backup: asked.no_backup,
+        no_akai_kits: asked.no_akai_kits,
+        akai_kits: asked.akai_kits,
         route,
     };
-    if choices.new_backup && choices.no_backup {
-        return Err(usage(
-            "--new-backup and --no-backup ask for opposite things",
-        ));
-    }
-    if choices.akai_kits && choices.no_akai_kits {
-        return Err(usage(
-            "--akai-kits and --no-akai-kits ask for opposite things",
-        ));
-    }
-    let update_path = update_path(&given, any_update, out)?;
-    let work = a
-        .value("--work")?
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let update_path = update_path(&asked.update, asked.any_update, out)?;
+    let work = asked.work.clone().unwrap_or_else(std::env::temp_dir);
     // Everything that needs no unpacking is checked first.
     let programs = Programs::from_dir(&programs_dir)?;
     out.say(Msg::Note(format!(
         "programs for the MPC: {}",
         programs_dir.display()
     )));
-    let (ssh, ssh_fingerprint) = match ssh_key {
+    let (ssh, ssh_fingerprint) = match &asked.ssh_key {
         Some(p) => {
-            let text = std::fs::read_to_string(&p)
-                .map_err(|e| io::Error::new(e.kind(), format!("{p}: {e}")))?;
+            let text = std::fs::read_to_string(p).map_err(|e| named(p, e))?;
             let (s, fingerprint) = ssh::for_stick(&text)?;
             out.say(Msg::Note(format!(
                 "developer SSH on: root, key only, port 2222; the stick's host key is {fingerprint}"
@@ -431,13 +561,13 @@ fn inputs(a: &mut Args, out: &mut Out) -> io::Result<Inputs> {
         }
         None => (None, None),
     };
-    let dev = match dev_dir {
-        Some(d) => Some(DevTools::from_dir(Path::new(&d))?),
+    let dev = match &asked.dev_tools {
+        Some(d) => Some(DevTools::from_dir(d)?),
         None => None,
     };
-    let source = stick::open_update(&update_path, &work, any_update, &mut |m| out.say(m))?;
-    if let Some(p) = &live_path {
-        check_live_release(p, &source.release, out)?;
+    let source = stick::open_update(&update_path, &work, asked.any_update, &mut |m| out.say(m))?;
+    if let AskedRoute::Chain { live_dtb } = &asked.route {
+        check_live_release(live_dtb, &source.release, out)?;
     }
     Ok(Inputs {
         source,
@@ -834,7 +964,7 @@ fn main_inner(words: Vec<String>, out: &mut Out) -> io::Result<String> {
         "--version" | "version" => Ok(CREATOR.to_string()),
         "check" => {
             let any = a.flag("--any-update");
-            let path = update_path(&a.positional("the update file")?, any, out)?;
+            let path = update_path(Path::new(&a.positional("the update file")?), any, out)?;
             out.say(Msg::Note(format!(
                 "update file SHA-256: {}",
                 update::hex(&update::file_sha256(&path)?)
@@ -870,9 +1000,9 @@ fn main_inner(words: Vec<String>, out: &mut Out) -> io::Result<String> {
         }
         "build" => {
             let out_path = PathBuf::from(a.need("--out")?);
-            let record_in = a.value("--record")?.map(PathBuf::from);
-            let i = inputs(&mut a, out)?;
+            let asked = parse_asked(&mut a)?;
             a.done()?;
+            let i = inputs(&asked, out)?;
             let b = Build {
                 source: &i.source,
                 programs: &i.programs,
@@ -885,38 +1015,24 @@ fn main_inner(words: Vec<String>, out: &mut Out) -> io::Result<String> {
             let made = stick::build_image(&b, &out_path, &mut |m| out.say(m))?;
             report(&made, out);
             let done = format!("made {}", out_path.display());
-            if let Some(base) = record_in {
-                record(
-                    &base,
-                    &made,
-                    &i,
-                    &out_path.display().to_string(),
-                    out,
-                    &done,
-                )?;
+            if let Some(base) = &asked.record {
+                record(base, &made, &i, &out_path.display().to_string(), out, &done)?;
             }
             Ok(done)
         }
         "write" => {
-            let mut dev = a.need("--device")?;
-            let yes = a.need("--yes-erase")?;
-            if yes != dev {
-                return Err(usage("--yes-erase must name the same disk as --device"));
-            }
+            // Every word is read before anything is opened: a wrong one stops
+            // here, not after Akai's system is unpacked.
+            let w = write_asked(&mut a)?;
+            let mut dev = w.device.clone();
             // mpfree: the one USB disk that holds an MPFree stick already, found
             // before anything is unpacked, and said before it is written.
             if dev == "mpfree" {
                 dev = disks::find_mpfree()?;
                 out.say(Msg::Note(format!("the one MPFree stick that is in: {dev}")));
             }
-            let fresh = a.flag("--fresh-data");
-            let keep = a.flag("--keep-data");
-            if fresh && keep {
-                return Err(usage("--fresh-data and --keep-data: choose one"));
-            }
-            let record_in = a.value("--record")?.map(PathBuf::from);
-            let i = inputs(&mut a, out)?;
-            a.done()?;
+            let (fresh, keep) = (w.data == Data::Fresh, w.data == Data::Keep);
+            let i = inputs(&w.asked, out)?;
             let target = Target::open(&dev, true)?;
             // An update that must keep the backup never erases it: a partition 4
             // that holds a filesystem this version can't keep stops it here.
@@ -958,8 +1074,8 @@ fn main_inner(words: Vec<String>, out: &mut Out) -> io::Result<String> {
             target.finish()?;
             let done = "the stick is ready: put it in the MPC and follow the creator's next steps"
                 .to_string();
-            if let Some(base) = record_in {
-                record(&base, &made, &i, &dev, out, &done)?;
+            if let Some(base) = &w.asked.record {
+                record(base, &made, &i, &dev, out, &done)?;
             }
             Ok(done)
         }
@@ -1140,5 +1256,86 @@ mod tests {
             "an address only stands alone"
         );
         assert_eq!(redact("päd 1 – ok"), "päd 1 – ok");
+    }
+
+    fn words(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_string).collect()
+    }
+
+    /// `write`'s words, read without opening anything: the options in any
+    /// order, the update file wherever it stands among them.
+    #[test]
+    fn parse_write_reads_every_option() {
+        use super::{parse_write, Asked, AskedRoute, Data, WriteAsked};
+        use std::path::PathBuf;
+        let w = parse_write(&words(
+            "--device /dev/sdx --yes-erase /dev/sdx --programs P --kits K --ssh-key S.pub \
+             --dev-tools D --any-update --kexec-file --loadpin-off --chain --live-dtb L \
+             --new-backup --no-akai-kits --work W --record R --fresh-data U.img",
+        ))
+        .unwrap();
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(
+            w,
+            WriteAsked {
+                device: "/dev/sdx".into(),
+                data: Data::Fresh,
+                asked: Asked {
+                    update: "U.img".into(),
+                    programs: p("P"),
+                    kits: p("K"),
+                    ssh_key: p("S.pub"),
+                    dev_tools: p("D"),
+                    any_update: true,
+                    route: AskedRoute::Chain {
+                        live_dtb: "L".into()
+                    },
+                    new_backup: true,
+                    no_backup: false,
+                    no_akai_kits: true,
+                    akai_kits: false,
+                    work: p("W"),
+                    record: p("R"),
+                },
+            }
+        );
+        let w = parse_write(&words(
+            "U.img --keep-data --device mpfree --yes-erase mpfree",
+        ))
+        .unwrap();
+        assert_eq!((w.device.as_str(), w.data), ("mpfree", Data::Keep));
+        assert_eq!(w.asked.route, AskedRoute::SoftReboot);
+        assert_eq!(w.asked.update, PathBuf::from("U.img"));
+        let w = parse_write(&words("--device d --yes-erase d U.img --kexec-file")).unwrap();
+        assert_eq!(w.data, Data::KeptIfMpfree);
+        assert_eq!(w.asked.route, AskedRoute::KexecFile { loadpin_off: false });
+    }
+
+    /// What `write` stops on before it opens anything.
+    #[test]
+    fn parse_write_refuses_what_write_refuses() {
+        use super::parse_write;
+        let refused = |s: &str| parse_write(&words(s)).expect_err(s).to_string();
+        let base = "U.img --device d --yes-erase d";
+        assert!(refused("U.img --device d --yes-erase e").contains("same disk"));
+        assert!(refused("U.img --device d").contains("--yes-erase is needed"));
+        assert!(refused(&format!("{base} --fresh-data --keep-data")).contains("choose one"));
+        assert!(refused(&format!("{base} --new-backup --no-backup")).contains("opposite"));
+        assert!(refused(&format!("{base} --akai-kits --no-akai-kits")).contains("opposite"));
+        assert!(refused(&format!("{base} --loadpin-off")).contains("goes with --kexec-file"));
+        assert!(
+            refused(&format!("{base} --kexec-file --chain --live-dtb L"))
+                .contains("--chain goes with")
+        );
+        assert!(
+            refused(&format!("{base} --kexec-file --loadpin-off --chain"))
+                .contains("--live-dtb FILE")
+        );
+        assert!(
+            refused(&format!("{base} --keep-backup")).contains("--keep-backup is not understood")
+        );
+        assert!(refused(&format!("{base} V.img")).contains("V.img is not understood"));
+        assert!(refused("--device d --yes-erase d").contains("the update file is needed"));
+        assert!(refused(&format!("{base} --ssh-key")).contains("--ssh-key needs a value"));
     }
 }

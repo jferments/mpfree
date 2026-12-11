@@ -510,6 +510,64 @@ struct Prefs {
     akai_again: bool,
 }
 
+/// The `write` command line the window runs (as `--cli`) for its choices,
+/// on a stick that is MPFree's (`mpfree`) or not. A function of its own so
+/// the tests can hand every combination to the command line's own parser,
+/// [`mpfree_stick::cli::parse_write`].
+fn write_args(
+    update: &Path,
+    disk: &str,
+    programs: Option<&Path>,
+    prefs: &Prefs,
+    mpfree: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "write".to_string(),
+        update.display().to_string(),
+        "--device".into(),
+        disk.into(),
+        "--yes-erase".into(),
+        disk.into(),
+    ];
+    if let Some(p) = programs {
+        args.extend(["--programs".into(), p.display().to_string()]);
+    }
+    if prefs.ssh {
+        args.extend(["--ssh-key".into(), prefs.ssh_key.clone()]);
+    }
+    if prefs.any_update {
+        args.push("--any-update".into());
+    }
+    // The MPC always starts the stick by the soft-reboot: the window
+    // offers none of the command line's developer routes (--kexec-file,
+    // --loadpin-off, --chain), untested and left out of the public
+    // installer (Jay, 11 Dec 2026).
+    if prefs.fresh_data {
+        args.push("--fresh-data".into());
+    } else if mpfree {
+        // "Update and keep my stuff": stop rather than erase a partition 4
+        // this version can't keep, or a stick that isn't MPFree's.
+        args.push("--keep-data".into());
+        if prefs.new_backup {
+            args.push("--new-backup".into());
+        }
+        if prefs.akai_again {
+            args.push("--akai-kits".into());
+        }
+    }
+    // A new partition 4 (a new stick, or one erased and started over): the
+    // first start's two boxes.
+    if prefs.fresh_data || !mpfree {
+        if prefs.no_backup {
+            args.push("--no-backup".into());
+        }
+        if prefs.no_akai_kits {
+            args.push("--no-akai-kits".into());
+        }
+    }
+    args
+}
+
 struct Creator {
     page: Page,
     update_text: String,
@@ -806,55 +864,9 @@ impl Creator {
         let (Some(u), Some(id)) = (&self.update, &self.chosen) else {
             return;
         };
-        let mut args = vec![
-            "write".to_string(),
-            u.path.display().to_string(),
-            "--device".into(),
-            id.clone(),
-            "--yes-erase".into(),
-            id.clone(),
-        ];
-        if let Some(p) = &self.programs {
-            args.extend(["--programs".into(), p.display().to_string()]);
-        }
-        if self.prefs.ssh {
-            args.extend(["--ssh-key".into(), self.prefs.ssh_key.clone()]);
-        }
-        if self.prefs.any_update {
-            args.push("--any-update".into());
-        }
-        // The MPC always starts the stick by the soft-reboot: the window
-        // offers none of the command line's developer routes (--kexec-file,
-        // --loadpin-off, --chain), untested and left out of the public
-        // installer (Jay, 11 Dec 2026).
-        if self.prefs.fresh_data {
-            args.push("--fresh-data".into());
-        } else if self.chosen_disk().is_some_and(|d| self.is_mpfree(d)) {
-            // "Keep my backup, settings and files": stop rather than erase a
-            // partition 4 this version can't keep, or a stick that isn't MPFree's.
-            args.push("--keep-data".into());
-            if self.prefs.new_backup {
-                args.push("--new-backup".into());
-            }
-            if self.prefs.akai_again {
-                args.push("--akai-kits".into());
-            }
-        }
-        if self.new_data() {
-            if self.prefs.no_backup {
-                args.push("--no-backup".into());
-            }
-            if self.prefs.no_akai_kits {
-                args.push("--no-akai-kits".into());
-            }
-        }
+        let mpfree = self.chosen_disk().is_some_and(|d| self.is_mpfree(d));
+        let args = write_args(&u.path, id, self.programs.as_deref(), &self.prefs, mpfree);
         self.start(JobKind::Make, args);
-    }
-
-    /// Whether the stick gets a new partition 4, so a first start that asks
-    /// what to bring in: a new stick, or one erased and started over.
-    fn new_data(&self) -> bool {
-        self.prefs.fresh_data || !self.chosen_disk().is_some_and(|d| self.is_mpfree(d))
     }
 
     /// The first start's two boxes, ticked unless the musician leaves one out.
@@ -2078,5 +2090,68 @@ mod tests {
             why_it_ended(None, &[]),
             "It stopped without saying why (exit code none)."
         );
+    }
+
+    /// Every combination of the window's choices is a `write` command line
+    /// that the command line's own parser reads as the window means it, so
+    /// the two can't drift apart unnoticed (Hermes's point 8, 11 Dec 2026).
+    #[test]
+    fn every_choice_in_the_window_is_a_command_line_the_writer_reads_as_meant() {
+        use super::{write_args, Prefs};
+        use mpfree_stick::cli::{parse_write, AskedRoute, Data};
+        use std::path::{Path, PathBuf};
+        let update = Path::new("/home/a musician/Downloads/MPC-3.10.1-Gen1-update.img");
+        let programs = Path::new("/tmp/mpfree-programs-1234");
+        let key = "/home/a musician/.ssh/mpfree_ed25519.pub";
+        for bits in 0u32..1 << 9 {
+            let on = |i: u32| bits & (1 << i) != 0;
+            let prefs = Prefs {
+                ssh: on(0),
+                ssh_key: key.into(),
+                any_update: on(1),
+                fresh_data: on(2),
+                new_backup: on(3),
+                no_backup: on(4),
+                no_akai_kits: on(5),
+                akai_again: on(6),
+            };
+            let mpfree = on(7);
+            let progs = on(8).then_some(programs);
+            let args = write_args(update, "/dev/sdx", progs, &prefs, mpfree);
+            assert_eq!(args[0], "write");
+            let w = parse_write(&args[1..]).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            // "Update and keep my stuff" keeps partition 4; anything else
+            // gives the stick a new one, with the first start's two boxes.
+            let keep = mpfree && !prefs.fresh_data;
+            let new = !keep;
+            let a = &w.asked;
+            assert_eq!(w.device, "/dev/sdx", "{args:?}");
+            assert_eq!(a.update, update, "{args:?}");
+            let data = if prefs.fresh_data {
+                Data::Fresh
+            } else if mpfree {
+                Data::Keep
+            } else {
+                // A stick the window doesn't know as MPFree's: the erase
+                // question says MPFree's data is kept if it turns out to be.
+                Data::KeptIfMpfree
+            };
+            assert_eq!(w.data, data, "{args:?}");
+            assert_eq!(a.programs.as_deref(), progs, "{args:?}");
+            assert_eq!(a.ssh_key, prefs.ssh.then(|| PathBuf::from(key)), "{args:?}");
+            assert_eq!(a.any_update, prefs.any_update, "{args:?}");
+            assert_eq!(
+                a.route,
+                AskedRoute::SoftReboot,
+                "soft-reboot only: {args:?}"
+            );
+            assert_eq!(a.new_backup, keep && prefs.new_backup, "{args:?}");
+            assert_eq!(a.akai_kits, keep && prefs.akai_again, "{args:?}");
+            assert_eq!(a.no_backup, new && prefs.no_backup, "{args:?}");
+            assert_eq!(a.no_akai_kits, new && prefs.no_akai_kits, "{args:?}");
+            assert_eq!(a.kits, None, "{args:?}");
+            assert_eq!(a.dev_tools, None, "the window never adds developer tools");
+            assert_eq!((&a.work, &a.record), (&None, &None), "{args:?}");
+        }
     }
 }
