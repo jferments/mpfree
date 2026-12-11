@@ -154,7 +154,6 @@ Then check that developer mode is off, as in step 5.
 
 **Advanced**, at the bottom of the installer's **Make a stick** page, is closed to begin with. Its settings are for MPFree's developers: they are dangerous and untested, and a wrong one can stop the stick from starting MPFree. Leave it closed to make a stick for playing.
 
-- **How the MPC starts the stick:** **Soft-reboot** is the normal way, and the only one MPFree supports. The others (Akai's kernel by kexec-file, the same with LoadPin off, and a chain to the stick's own kernel) are experiments, described for developers in [the boot design](https://github.com/jferments/mpfree/blob/main/docs/dev/hardware/soft-reboot-boot.md).
 - **Developer SSH:** a way in over Ethernet ([below](#developer-ssh-for-developers)).
 - **Take any Akai update (unsupported):** makes a stick from an Akai version MPFree doesn't support yet. Such a stick may not start.
 - **Erase MPFree's data on the stick too:** for an MPFree stick the installer doesn't recognise; step 3 asks this itself when it does.

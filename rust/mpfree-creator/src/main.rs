@@ -508,62 +508,6 @@ struct Prefs {
     /// An update brings in Akai's kits and samples if they were left out
     /// (`--akai-kits`).
     akai_again: bool,
-    /// How the MPC's startup hook starts the stick (developer option).
-    route: Route,
-    /// With the chain: the MPC's running tree (`--live-dtb`).
-    live_dtb: String,
-}
-
-/// The startup hook's routes into the stick, as `mpfree-stick` takes them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Route {
-    #[default]
-    SoftReboot,
-    KexecFile,
-    LoadpinOff,
-    Chain,
-}
-
-impl Route {
-    const ALL: [(Route, &'static str, &'static str); 4] = [
-        (Route::SoftReboot, "Soft-reboot (the normal way)", "The MPC restarts into the stick's system. The only way MPFree supports."),
-        (Route::KexecFile, "Akai's kernel by kexec-file (untested)", "Akai's kernel with the stick as its root; soft-reboots if refused (--kexec-file)."),
-        (Route::LoadpinOff, "Akai's kernel, LoadPin off (untested)", "As above, with loadpin.enforce=0 (--kexec-file --loadpin-off)."),
-        (Route::Chain, "Chain to the stick's own kernel (untested)", "As above, then the stick's own kernel and a device tree made for this MPC (--chain). One try per power-on."),
-    ];
-
-    fn flags(self) -> &'static [&'static str] {
-        match self {
-            Route::SoftReboot => &[],
-            Route::KexecFile => &["--kexec-file"],
-            Route::LoadpinOff => &["--kexec-file", "--loadpin-off"],
-            Route::Chain => &["--kexec-file", "--loadpin-off", "--chain"],
-        }
-    }
-}
-
-/// Whether `path` holds a device tree, for the Preferences panel.
-fn check_live_dtb(path: &str) -> Result<String, String> {
-    if path.trim().is_empty() {
-        return Err("Type where live.dtb is".into());
-    }
-    let p = Path::new(path.trim());
-    let mut head = [0u8; 4];
-    std::fs::File::open(p)
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-        .map_err(|e| e.to_string())?;
-    if head != [0xd0, 0x0d, 0xfe, 0xed] {
-        return Err("Not a device tree".into());
-    }
-    Ok(
-        match std::fs::read_to_string(p.with_file_name("release.txt")) {
-            Ok(r) => format!("A device tree, read on an MPC running {}", r.trim()),
-            Err(_) => {
-                "A device tree (no release.txt beside it to say which release it was read on)"
-                    .into()
-            }
-        },
-    )
 }
 
 struct Creator {
@@ -879,10 +823,10 @@ impl Creator {
         if self.prefs.any_update {
             args.push("--any-update".into());
         }
-        args.extend(self.prefs.route.flags().iter().map(|f| f.to_string()));
-        if self.prefs.route == Route::Chain {
-            args.extend(["--live-dtb".into(), self.prefs.live_dtb.trim().to_string()]);
-        }
+        // The MPC always starts the stick by the soft-reboot: the window
+        // offers none of the command line's developer routes (--kexec-file,
+        // --loadpin-off, --chain), untested and left out of the public
+        // installer (Jay, 11 Dec 2026).
         if self.prefs.fresh_data {
             args.push("--fresh-data".into());
         } else if self.chosen_disk().is_some_and(|d| self.is_mpfree(d)) {
@@ -1264,9 +1208,7 @@ impl Creator {
                 && self.chosen.is_some()
                 && self.job.is_none()
                 && self.programs.is_some()
-                && (!self.prefs.ssh || !self.prefs.ssh_key.is_empty())
-                && (self.prefs.route != Route::Chain
-                    || check_live_dtb(&self.prefs.live_dtb).is_ok());
+                && (!self.prefs.ssh || !self.prefs.ssh_key.is_empty());
             let go = if has_mpfree && !self.prefs.fresh_data {
                 "Update MPFree"
             } else {
@@ -1300,15 +1242,6 @@ impl Creator {
     /// shown above the button that makes the stick.
     fn advanced_in_use(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if self.prefs.route != Route::SoftReboot {
-            let name = Route::ALL
-                .iter()
-                .find(|r| r.0 == self.prefs.route)
-                .map_or("", |r| r.1);
-            lines.push(format!(
-                "Advanced: the MPC starts it with {name} (untested)."
-            ));
-        }
         if self.prefs.ssh {
             lines.push("Advanced: developer SSH is on.".into());
         }
@@ -1319,9 +1252,9 @@ impl Creator {
     }
 
     /// Settings for MPFree's developers, closed by default under Advanced,
-    /// with a warning: how the MPC starts the stick (the boot routes other
-    /// than the soft-reboot are untested), developer SSH, any Akai update,
-    /// and erasing the data of a stick the window doesn't recognise.
+    /// with a warning: developer SSH, any Akai update, and erasing the data
+    /// of a stick the window doesn't recognise. (No boot routes: the stick
+    /// always starts by the soft-reboot.)
     fn advanced(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(RichText::new("Advanced").color(look::DIM))
             .id_salt("advanced")
@@ -1333,27 +1266,6 @@ impl Creator {
                         Tone::Warn,
                         "Dangerous and untested. These are for MPFree's developers: a wrong setting can stop the stick from starting. Leave them as they are.",
                     );
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("How the MPC starts the stick").bold());
-                    for (route, name, what) in Route::ALL {
-                        ui.radio_value(&mut self.prefs.route, route, name);
-                        ui.indent(name, |ui| {
-                            ui.label(RichText::new(what).small().color(look::DIM));
-                        });
-                    }
-                    if self.prefs.route == Route::Chain {
-                        ui.indent("live-dtb", |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label("The MPC's running tree:");
-                                ui.text_edit_singleline(&mut self.prefs.live_dtb);
-                            });
-                            match check_live_dtb(&self.prefs.live_dtb) {
-                                Ok(t) => status(ui, Tone::Good, &t),
-                                Err(e) => status(ui, Tone::Bad, &e),
-                            }
-                            ui.label(RichText::new("live.dtb from collect-over-ssh.sh --kexec-preflight, read on the MPC's installed system.").small().color(look::DIM));
-                        });
-                    }
                     ui.add_space(10.0);
                     option(ui, &mut self.prefs.ssh, "Developer SSH", "Root login over Ethernet on port 2222, with your SSH key only.");
                     if self.prefs.ssh {
@@ -1692,8 +1604,8 @@ impl Creator {
                 }
                 ui.label(RichText::new("Not sure it's the right stick? Unplug the others.").color(look::DIM));
             }
-            if self.prefs.route != Route::SoftReboot {
-                ui.label(RichText::new(format!("Advanced: the MPC starts it with {} (untested).", self.prefs.route.flags().join(" "))).color(look::WARN));
+            for line in self.advanced_in_use() {
+                ui.label(RichText::new(line).color(look::WARN));
             }
             ui.add_space(8.0);
             if !keep {
